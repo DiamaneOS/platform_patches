@@ -1,0 +1,23 @@
+diff --git a/src/com/android/server/telecom/CallsManager.java b/src/com/android/server/telecom/CallsManager.java
+index 160ee06f920a15a27d998e208549d0cee7d39b2c..d464c30fa5f9e04c4716768cef3be9be14e002a3 100644
+--- a/src/com/android/server/telecom/CallsManager.java
++++ b/src/com/android/server/telecom/CallsManager.java
+@@ -1057,15 +1057,17 @@ public class CallsManager extends Call.ListenerBase
+             isInEmergencySmsMode = false;
+         }
+         if (incomingCall.hasProperty(Connection.PROPERTY_EMERGENCY_CALLBACK_MODE) ||
++                (incomingCall.isInECBM() && !incomingCall.isSelfManaged()) ||
+                 incomingCall.hasProperty(Connection.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL) ||
+                 isInEmergencySmsMode ||
+                 (!com.android.internal.telecom.flags.Flags.voipDndFocus()
+                         && incomingCall.isSelfManaged())) {
+-            Log.i(this, "Skipping call filtering for %s (ecm=%b, "
++            Log.i(this, "Skipping call filtering for %s (ecm=%b, inEcbm=%b, "
+                             + "networkIdentifiedEmergencyCall = %b, emergencySmsMode = %b, "
+                             + "selfMgd=%b, skipExtra=%b)",
+                     incomingCall.getId(),
+                     incomingCall.hasProperty(Connection.PROPERTY_EMERGENCY_CALLBACK_MODE),
++                    incomingCall.isInECBM(),
+                     incomingCall.hasProperty(Connection.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL),
+                     isInEmergencySmsMode,
+                     incomingCall.isSelfManaged(),

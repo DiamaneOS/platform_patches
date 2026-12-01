@@ -5657,6 +5657,22 @@
    },
    "test": "BlobStoreManagerTest and CtsBlobStoreTestCases pass, and a lease description longer than the limit is cut",
    "drop_when": "BlobStoreManagerService bounds lease descriptions and prunes expired entries upstream"
+  },
+  {
+   "id": "0098",
+   "project": "packages/services/Telecomm",
+   "file": "patches/packages/services/Telecomm/0098-telecom-emergency-callback-filter.patch",
+   "sha256": "22172876fd12cafc9352fa64bf70c2d74c0093ccba7ac65ad464009edbf2cb21",
+   "title": "Skip incoming call filtering on the SIM of a recent emergency call",
+   "kind": "fix",
+   "files": {
+    "src/com/android/server/telecom/CallsManager.java": [
+     "100644 160ee06f920a15a27d998e208549d0cee7d39b2c",
+     "100644 d464c30fa5f9e04c4716768cef3be9be14e002a3"
+    ]
+   },
+   "test": "Within the callback window after an emergency call, a callback from a blocked or screened number on that SIM rings, and normal filtering returns after the window",
+   "drop_when": "Telecom skips call filtering for managed calls in the emergency callback window upstream"
   }
  ]
 }
