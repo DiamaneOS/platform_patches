@@ -1,0 +1,40 @@
+diff --git a/private/device.te b/private/device.te
+index 69c26b3c566a47b9938a13b371dd030bb20ed522..88a13402d391a019712774f853d5183bc3479da3 100644
+--- a/private/device.te
++++ b/private/device.te
+@@ -1,4 +1,7 @@
+ # Device types
++
++# System-wide ashmem compatibility controls.
++type ashmem_toggle_device, dev_type;
+ type udmabuf_device, dev_type, mlstrustedobject;
+ 
+ # DM device created by apexd to represent an APEX file
+diff --git a/private/domain.te b/private/domain.te
+index 4c49bef10fbe342dbfea0e6285f7e22580fa8c15..e74f150f9bfb094f3aa78f63fdda585f2e481171 100644
+--- a/private/domain.te
++++ b/private/domain.te
+@@ -1660,6 +1660,9 @@ neverallow {
+   -hal_omx_server
+ } hal_codec2_hwservice:hwservice_manager add;
+ 
++# Prevent userspace from changing system-wide ashmem compatibility controls.
++neverallow domain ashmem_toggle_device:chr_file { ioctl read write map open };
++
+ # Only apps targetting < Q are allowed to open /dev/ashmem directly.
+ # Apps must use ASharedMemory NDK API. Native code must use libcutils API.
+ neverallow {
+diff --git a/private/file_contexts b/private/file_contexts
+index d9987aa66cb704785fb474230c4bdec4aa5045de..bbcf78bb283ceb128dcd31d996e9a7966ce6153f 100644
+--- a/private/file_contexts
++++ b/private/file_contexts
+@@ -99,6 +99,9 @@
+ /dev/adf-overlay-engine[0-9]*\.[0-9]*	u:object_r:graphics_device:s0
+ /dev/ashmem		u:object_r:ashmem_device:s0
+ /dev/ashmem(.*)?	u:object_r:ashmem_libcutils_device:s0
++/dev/ashmem_ignore_unset_prot_exec	u:object_r:ashmem_toggle_device:s0
++/dev/ashmem_ignore_unset_prot_read	u:object_r:ashmem_toggle_device:s0
++/dev/ashmem_unpinning_enable	u:object_r:ashmem_toggle_device:s0
+ /dev/audio.*		u:object_r:audio_device:s0
+ /dev/binder		u:object_r:binder_device:s0
+ /dev/block(/.*)?	u:object_r:block_device:s0

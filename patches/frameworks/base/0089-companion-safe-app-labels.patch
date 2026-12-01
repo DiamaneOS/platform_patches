@@ -1,0 +1,23 @@
+diff --git a/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/Utils.java b/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/Utils.java
+index 5b4732189e9e145d4e56418a60b8b88d1a2e9c32..e692f39e2dcd78ff076388f6ec5831b67aa56b16 100644
+--- a/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/Utils.java
++++ b/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/Utils.java
+@@ -22,6 +22,8 @@ import static android.companion.CompanionDeviceManager.REASON_USER_REJECTED;
+ import static android.companion.CompanionDeviceManager.RESULT_CANCELED;
+ import static android.companion.CompanionDeviceManager.RESULT_DISCOVERY_TIMEOUT;
+ import static android.companion.CompanionDeviceManager.RESULT_USER_REJECTED;
++import static android.content.pm.PackageItemInfo.SAFE_LABEL_FLAG_FIRST_LINE;
++import static android.content.pm.PackageItemInfo.SAFE_LABEL_FLAG_TRIM;
+ 
+ import static java.util.Collections.unmodifiableMap;
+ 
+@@ -88,7 +90,8 @@ class Utils {
+         final ApplicationInfo appInfo = packageManager.getApplicationInfoAsUser(
+                 packageName, PackageManager.ApplicationInfoFlags.of(0), userId);
+ 
+-        return packageManager.getApplicationLabel(appInfo);
++        return appInfo.loadSafeLabel(packageManager, 1000f,
++                SAFE_LABEL_FLAG_TRIM | SAFE_LABEL_FLAG_FIRST_LINE);
+     }
+ 
+     static @NonNull Drawable getApplicationIcon(@NonNull Context context,

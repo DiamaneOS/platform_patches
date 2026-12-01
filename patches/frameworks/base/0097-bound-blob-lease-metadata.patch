@@ -1,0 +1,114 @@
+diff --git a/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java b/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java
+index 4a0d57f5508612753efbd03de166c6be8f165d2f..2974c708154b00966f7455252f212595d4ba25b1 100644
+--- a/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java
++++ b/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java
+@@ -224,9 +224,9 @@ class BlobMetadata {
+         }
+     }
+ 
+-    void removeExpiredLeases() {
++    boolean removeExpiredLeases() {
+         synchronized (mMetadataLock) {
+-            mLeasees.removeIf(leasee -> !leasee.isStillValid());
++            return mLeasees.removeIf(leasee -> !leasee.isStillValid());
+         }
+     }
+ 
+@@ -829,9 +829,9 @@ class BlobMetadata {
+                     UserHandle.getUserId(uid));
+             this.descriptionResEntryName = getResourceEntryName(packageResources, descriptionResId);
+             this.expiryTimeMillis = expiryTimeMillis;
+-            this.description = description == null
++            this.description = BlobStoreConfig.getTruncatedLeaseDescription(description == null
+                     ? getDescription(packageResources, descriptionResId)
+-                    : description;
++                    : description);
+         }
+ 
+         Leasee(String packageName, int uid, @Nullable String descriptionResEntryName,
+@@ -839,7 +839,7 @@ class BlobMetadata {
+             super(packageName, uid);
+             this.descriptionResEntryName = descriptionResEntryName;
+             this.expiryTimeMillis = expiryTimeMillis;
+-            this.description = description;
++            this.description = BlobStoreConfig.getTruncatedLeaseDescription(description);
+         }
+ 
+         @Nullable
+@@ -888,7 +888,7 @@ class BlobMetadata {
+         private String getDescriptionToDump(@NonNull Context context) {
+             String desc = getDescription(context, descriptionResEntryName, packageName,
+                     UserHandle.getUserId(uid));
+-            if (desc == null) {
++            if (desc == null && description != null) {
+                 desc = description.toString();
+             }
+             return desc == null ? "<none>" : desc;
+diff --git a/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java b/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java
+index 754924fb88563376246d2b03e86252e529117332..dd0f99cffa49321cd67c0b33bc59fe0e549b2230 100644
+--- a/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java
++++ b/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java
+@@ -462,6 +462,13 @@ public class BlobStoreManagerService extends SystemService {
+                 throw new LimitExceededException("Too many leased blobs for the caller: "
+                         + leasesCount);
+             }
++            if (leaseExpiryTimeMillis != 0
++                    && leaseExpiryTimeMillis < System.currentTimeMillis()) {
++                FrameworkStatsLog.write(FrameworkStatsLog.BLOB_LEASED, callingUid,
++                        INVALID_BLOB_ID, INVALID_BLOB_SIZE,
++                        FrameworkStatsLog.BLOB_LEASED__RESULT__LEASE_EXPIRY_INVALID);
++                throw new IllegalArgumentException("Lease expiry cannot be in the past");
++            }
+             if (leaseExpiryTimeMillis != 0 && blobHandle.expiryTimeMillis != 0
+                     && leaseExpiryTimeMillis > blobHandle.expiryTimeMillis) {
+                 FrameworkStatsLog.write(FrameworkStatsLog.BLOB_LEASED, callingUid,
+@@ -891,8 +898,13 @@ public class BlobStoreManagerService extends SystemService {
+             XmlUtils.writeIntAttribute(out, ATTR_VERSION, XML_VERSION_CURRENT);
+ 
+             for (int i = 0, count = mBlobsMap.size(); i < count; ++i) {
++                final BlobMetadata blobMetadata = mBlobsMap.valueAt(i);
++                if (blobMetadata.getBlobHandle().isExpired()) {
++                    continue;
++                }
++                blobMetadata.removeExpiredLeases();
+                 out.startTag(null, TAG_BLOB);
+-                mBlobsMap.valueAt(i).writeToXml(out);
++                blobMetadata.writeToXml(out);
+                 out.endTag(null, TAG_BLOB);
+             }
+ 
+@@ -929,6 +941,7 @@ public class BlobStoreManagerService extends SystemService {
+             in.setInput(fis, StandardCharsets.UTF_8.name());
+             XmlUtils.beginDocument(in, TAG_BLOBS);
+             final int version = XmlUtils.readIntAttribute(in, ATTR_VERSION);
++            boolean needsWriteBack = false;
+             while (true) {
+                 XmlUtils.nextElement(in);
+                 if (in.getEventType() == XmlPullParser.END_DOCUMENT) {
+@@ -938,6 +951,16 @@ public class BlobStoreManagerService extends SystemService {
+                 if (TAG_BLOB.equals(in.getName())) {
+                     final BlobMetadata blobMetadata = BlobMetadata.createFromXml(
+                             in, version, mContext);
++                    if (blobMetadata == null) {
++                        continue;
++                    }
++                    if (blobMetadata.getBlobHandle().isExpired()) {
++                        needsWriteBack = true;
++                        continue;
++                    }
++                    if (blobMetadata.removeExpiredLeases()) {
++                        needsWriteBack = true;
++                    }
+                     blobMetadata.removeCommittersFromUnknownPkgs(allPackages);
+                     blobMetadata.removeLeaseesFromUnknownPkgs(allPackages);
+                     mCurrentMaxSessionId = Math.max(mCurrentMaxSessionId, blobMetadata.getBlobId());
+@@ -958,6 +981,9 @@ public class BlobStoreManagerService extends SystemService {
+             if (LOGV) {
+                 Slog.v(TAG, "Finished reading blobs data");
+             }
++            if (needsWriteBack) {
++                writeBlobsInfoAsync();
++            }
+         } catch (Exception e) {
+             Slog.wtf(TAG, "Error reading blobs data", e);
+         }

@@ -1,0 +1,120 @@
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index 6a62bed623d60f7448c020403ce952bbf35cde44..5458910e69d7628c17e38944729470f39cac53f2 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -19579,6 +19579,7 @@ public class ActivityManagerService extends IActivityManager.Stub
+      * all currently running apps.
+      */
+     void waitForApplicationBarrier(@NonNull PrintWriter pw) {
++        enforceCallingPermission(android.Manifest.permission.DUMP, "waitForApplicationBarrier()");
+         final CountDownLatch finishedLatch = new CountDownLatch(1);
+         final AtomicInteger pingCount = new AtomicInteger(0);
+         final AtomicInteger pongCount = new AtomicInteger(0);
+diff --git a/services/core/java/com/android/server/am/ActivityManagerShellCommand.java b/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31ce460d2b 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
++++ b/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+@@ -525,6 +525,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+     }
+ 
+     int runSetAppZygotePreloadTimeout(PrintWriter pw) throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.SET_PROCESS_LIMIT,
++                "runSetAppZygotePreloadTimeout()");
+         final String timeout = getNextArgRequired();
+         final int timeoutMs = Integer.parseInt(timeout);
+ 
+@@ -1433,6 +1435,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+ 
+     @NeverCompile
+     int runCompact(PrintWriter pw) throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.SET_PROCESS_LIMIT,
++                "runCompact()");
+         ProcessRecord app;
+         String op = getNextArgRequired();
+         boolean isFullCompact = op.equals("full");
+@@ -1499,6 +1503,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+ 
+     @NeverCompile
+     int runFreeze(PrintWriter pw, boolean freeze) throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.SET_PROCESS_LIMIT,
++                freeze ? "freeze" : "unfreeze");
+         String freezerOpt = getNextOption();
+         boolean isSticky = false;
+ 
+@@ -1527,6 +1533,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+ 
+     @NeverCompile
+     int isFrozen(PrintWriter pw) throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.DUMP,
++                "isFrozen()");
+         ProcessRecord proc = getProcessFromShell();
+         if (proc == null) {
+             return -1;
+@@ -3253,6 +3261,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+     }
+ 
+     int runIsUserStopped(PrintWriter pw) {
++        mInternal.enforceCallingPermission(android.Manifest.permission.DUMP,
++                "runIsUserStopped()");
+         int userId = UserHandle.parseUserArg(getNextArgRequired());
+         boolean stopped = mInternal.isUserStopped(userId);
+         pw.println(stopped);
+@@ -4248,6 +4258,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+     }
+ 
+     int runRefreshSettingsCache() throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS,
++                "runRefreshSettingsCache()");
+         mInternal.refreshSettingsCache();
+         return 0;
+     }
+@@ -4600,6 +4612,13 @@ final class ActivityManagerShellCommand extends ShellCommand {
+ 
+     // TODO(b/203105544) STOPSHIP - For debugging only, to be removed before shipping.
+     private int runSetBgAbusiveUids(PrintWriter pw) throws RemoteException {
++        final int callingUid = Binder.getCallingUid();
++        if (callingUid != android.os.Process.ROOT_UID
++                && callingUid != android.os.Process.SYSTEM_UID
++                && callingUid != android.os.Process.SHELL_UID) {
++            throw new SecurityException("Permission Denial: runSetBgAbusiveUids() from uid="
++                    + callingUid + " requires root, shell or system");
++        }
+         final String arg = getNextArg();
+         final AppBatteryTracker batteryTracker =
+                 mInternal.mAppRestrictionController.getAppStateTracker(AppBatteryTracker.class);
+@@ -4641,6 +4660,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+     }
+ 
+     private int runListBgExemptionsConfig(PrintWriter pw) throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.DUMP,
++                "runListBgExemptionsConfig()");
+         final ArraySet<String> sysConfigs = mInternal.mAppRestrictionController
+                 .mBgRestrictionExemptioFromSysConfig;
+         if (sysConfigs != null) {
+@@ -4770,6 +4791,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+     }
+ 
+     int runResetDropboxRateLimiter() throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS,
++                "runResetDropboxRateLimiter()");
+         mInternal.resetDropboxRateLimiter();
+         return 0;
+     }
+@@ -4784,6 +4807,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+     }
+ 
+     int runClearBadProcess(PrintWriter pw) throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.SET_PROCESS_LIMIT,
++                "runClearBadProcess()");
+         int userId = UserHandle.USER_CURRENT;
+         String opt;
+         while ((opt = getNextOption()) != null) {
+@@ -4816,6 +4841,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+     }
+ 
+     int runMemoryLimiter(PrintWriter pw) {
++        mInternal.enforceCallingPermission(android.Manifest.permission.SET_PROCESS_LIMIT,
++                "memory-limiter");
+         try {
+             String cmd = getNextArgRequired();
+             MemoryLimiter limiter = mInternal.getMemoryLimiter();

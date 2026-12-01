@@ -1,0 +1,38 @@
+diff --git a/src/com/android/certinstaller/CertInstaller.java b/src/com/android/certinstaller/CertInstaller.java
+index 1eff53fcb6fb3d80e74f249f1c9869d5a02479b4..75782bc8528ec74c4219c2f3050c39e47b8be041 100644
+--- a/src/com/android/certinstaller/CertInstaller.java
++++ b/src/com/android/certinstaller/CertInstaller.java
+@@ -391,6 +391,9 @@ public class CertInstaller extends Activity {
+     }
+ 
+     private void createRedirectOrSelectUsageDialog() {
++        if (!TextUtils.isEmpty(mCredentials.getCertUsageSelected())) {
++            mCredentials.setCertUsageSelectedAndUid(Credentials.CERTIFICATE_USAGE_USER);
++        }
+         if (mCredentials.hasOnlyVpnAndAppsTrustAnchors()) {
+             showDialog(REDIRECT_CA_CERTIFICATE_DIALOG);
+         } else {
+@@ -436,6 +439,7 @@ public class CertInstaller extends Activity {
+         mView.setView(view);
+ 
+         RadioGroup radioGroup = view.findViewById(R.id.certificate_usage);
++        mCredentials.setCertUsageSelectedAndUid(Credentials.CERTIFICATE_USAGE_USER);
+         radioGroup.setOnCheckedChangeListener((group, checkedId) -> {
+             switch (checkedId) {
+                 case R.id.user_certificate:
+@@ -443,6 +447,7 @@ public class CertInstaller extends Activity {
+                     break;
+                 case R.id.wifi_certificate:
+                     mCredentials.setCertUsageSelectedAndUid(Credentials.CERTIFICATE_USAGE_WIFI);
++                    break;
+                 default:
+                     Slog.i(TAG, "Unknown selection for scope");
+             }
+@@ -453,6 +458,7 @@ public class CertInstaller extends Activity {
+         Dialog d = new AlertDialog.Builder(this)
+                 .setView(view)
+                 .setPositiveButton(android.R.string.ok, (dialog, id) -> {
++                    removeDialog(SELECT_CERTIFICATE_USAGE_DIALOG);
+                     showDialog(NAME_CREDENTIAL_DIALOG);
+                 })
+                 .setNegativeButton(android.R.string.cancel,

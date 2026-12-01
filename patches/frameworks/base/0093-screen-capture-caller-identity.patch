@@ -1,0 +1,70 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/mediaprojection/permission/MediaProjectionPermissionActivity.java b/packages/SystemUI/src/com/android/systemui/mediaprojection/permission/MediaProjectionPermissionActivity.java
+index 47d8a9d7e6f69a81bf792f8210c28304774aacf3..a0a38c411b7cea6a79b3d8573c42892bf55f5887 100644
+--- a/packages/SystemUI/src/com/android/systemui/mediaprojection/permission/MediaProjectionPermissionActivity.java
++++ b/packages/SystemUI/src/com/android/systemui/mediaprojection/permission/MediaProjectionPermissionActivity.java
+@@ -47,6 +47,7 @@ import android.media.projection.MediaProjectionConfig;
+ import android.media.projection.MediaProjectionManager;
+ import android.media.projection.ReviewGrantedConsentResult;
+ import android.os.Bundle;
++import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.UserHandle;
+ import android.text.BidiFormatter;
+@@ -125,25 +126,30 @@ public class MediaProjectionPermissionActivity extends Activity {
+         super.onCreate(savedInstanceState);
+ 
+         final Intent launchingIntent = getIntent();
+-        mReviewGrantedConsentRequired = launchingIntent.getBooleanExtra(
+-                EXTRA_USER_REVIEW_GRANTED_CONSENT, false);
+-
+-        // The original requester of this activity start
+-        mPackageName = getLaunchedFromPackage();
+-
+-        // This activity is launched directly by using startActivity(),
+-        // thus getCallingPackage() will be null.
+-        if (getCallingPackage() == null) {
+-            // System server provides the package name through the intent if so and is able to get
+-            // the result back. Other applications can't.
+-            if (launchingIntent.hasExtra(EXTRA_PACKAGE_REUSING_GRANTED_CONSENT)) {
+-                mPackageName = launchingIntent.getStringExtra(
+-                        EXTRA_PACKAGE_REUSING_GRANTED_CONSENT);
+-            } else {
+-                // The activity was not launched for result, we abort here
++        if (launchingIntent == null) {
++            finishAsCancelled();
++            return;
++        }
++
++        final int launchingUid = getLaunchedFromUid();
++        final String callingPackage = getCallingPackage();
++        if (callingPackage == null) {
++            // Only system server may request a review for a different package.
++            if (launchingUid != Process.SYSTEM_UID
++                    || !launchingIntent.hasExtra(EXTRA_PACKAGE_REUSING_GRANTED_CONSENT)) {
+                 finishAsCancelled();
+                 return;
+             }
++            mPackageName = launchingIntent.getStringExtra(EXTRA_PACKAGE_REUSING_GRANTED_CONSENT);
++            mReviewGrantedConsentRequired = launchingIntent.getBooleanExtra(
++                    EXTRA_USER_REVIEW_GRANTED_CONSENT, false);
++        } else {
++            mPackageName = getLaunchedFromPackage();
++            mReviewGrantedConsentRequired = false;
++        }
++        if (TextUtils.isEmpty(mPackageName)) {
++            finishAsCancelled();
++            return;
+         }
+ 
+         PackageManager packageManager = getPackageManager();
+@@ -151,6 +157,10 @@ public class MediaProjectionPermissionActivity extends Activity {
+         try {
+             aInfo = packageManager.getApplicationInfo(mPackageName, 0);
+             mUid = aInfo.uid;
++            if (callingPackage != null && mUid != launchingUid) {
++                finishAsCancelled();
++                return;
++            }
+         } catch (PackageManager.NameNotFoundException e) {
+             Log.e(TAG, "Unable to look up package name", e);
+             finishAsCancelled();

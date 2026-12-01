@@ -5428,6 +5428,235 @@
    },
    "test": "Select all in a PDF form text field selects the whole text",
    "drop_when": "MediaProvider sends FWL_VKEY_A for select all upstream"
+  },
+  {
+   "id": "0085",
+   "project": "packages/modules/Bluetooth",
+   "file": "patches/packages/modules/Bluetooth/0085-bluetooth-ag-sdp-lifetime.patch",
+   "sha256": "8169a743a05bc4b96ab42be839a13b592b4b9a374127ccdc647a531f1d1033e5",
+   "title": "Cancel audio gateway service discovery when the RFCOMM link closes",
+   "kind": "fix",
+   "files": {
+    "system/bta/ag/bta_ag_act.cc": [
+     "100644 cd4c29202456a171514d2afec71e7dabb56fc035",
+     "100644 d043580a987460f60939b5e6454770dbc72fd1ff"
+    ],
+    "system/bta/ag/bta_ag_sdp.cc": [
+     "100644 4f57abb5efdcbd5637bd5b55ee00861f4e223878",
+     "100644 5a1b0ee244d0e1b0d9e1041ada97680e4e9d3f49"
+    ]
+   },
+   "test": "A headset connects, disconnects and reconnects during call setup with call audio on it each time, and the log shows no SDP result after a close",
+   "drop_when": "The audio gateway cancels its SDP search on RFCOMM close upstream"
+  },
+  {
+   "id": "0086",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0086-long-counter-parcel-state-count.patch",
+   "sha256": "438bbcfd831a1b0b3d032c4650f8e42dc26e495b10aca787bddb66f8ca7f5436",
+   "title": "Reject a zero state count when reading a multi-state counter from a parcel",
+   "kind": "fix",
+   "files": {
+    "core/jni/com_android_internal_os_LongMultiStateCounter.cpp": [
+     "100644 b3bfd0bc5e0964ee99da58da6f379e6765f49d1b",
+     "100644 bda919d0f295d0466df1b43d8c177d595cd9dd26"
+    ]
+   },
+   "test": "LongMultiStateCounterTest passes, and a parcel with state count 0 throws BadParcelableException",
+   "drop_when": "LongMultiStateCounter rejects a zero state count from a parcel upstream"
+  },
+  {
+   "id": "0087",
+   "project": "system/sepolicy",
+   "file": "patches/system/sepolicy/0087-isolate-ashmem-compatibility-controls.patch",
+   "sha256": "d3a27c72761a75c75b4ba3823295db7fbf49bc5cd26800df134d004fb577ea76",
+   "title": "Give the ashmem compatibility toggles their own type that no domain may open",
+   "kind": "fix",
+   "files": {
+    "private/device.te": [
+     "100644 69c26b3c566a47b9938a13b371dd030bb20ed522",
+     "100644 88a13402d391a019712774f853d5183bc3479da3"
+    ],
+    "private/domain.te": [
+     "100644 4c49bef10fbe342dbfea0e6285f7e22580fa8c15",
+     "100644 e74f150f9bfb094f3aa78f63fdda585f2e481171"
+    ],
+    "private/file_contexts": [
+     "100644 d9987aa66cb704785fb474230c4bdec4aa5045de",
+     "100644 bbcf78bb283ceb128dcd31d996e9a7966ce6153f"
+    ]
+   },
+   "test": "ls -Z /dev/ashmem_* shows ashmem_toggle_device on the three toggles, an app cannot open them, and shared memory works as before",
+   "drop_when": "system/sepolicy labels the ashmem toggles upstream"
+  },
+  {
+   "id": "0088",
+   "project": "external/conscrypt",
+   "file": "patches/external/conscrypt/0088-expand-builtin-public-key-distrust.patch",
+   "sha256": "06aee14bf46b81a05660f5a80b38eb3230b402b0b7248f25b87e7f47729edaec",
+   "title": "Block the misissued Uganda Google certificates and the compromised eMudhra intermediates",
+   "kind": "backport",
+   "upstream": "google/conscrypt c549700eed52, Chromium net/cert/cert_verify_proc_blocklist.inc",
+   "files": {
+    "constants/src/gen/java/cert_verify_proc_blocklist.inc": [
+     "100644 3e6dcdb5d95c341705e98461bfd118edd462252e",
+     "100644 2699dddb1b5fb285d43a9944babe577dfd340266"
+    ]
+   },
+   "test": "CtsLibcoreTestCases passes, and a chain through an eMudhra G3 intermediate is rejected",
+   "drop_when": "The conscrypt blocklist carries these 14 keys upstream"
+  },
+  {
+   "id": "0089",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0089-companion-safe-app-labels.patch",
+   "sha256": "32567ba4ae8358ca161b02d4f5e4867bf4b0a4ac9e00bed09910926d66a3200e",
+   "title": "Show safe application labels in companion device dialogs",
+   "kind": "fix",
+   "files": {
+    "packages/CompanionDeviceManager/src/com/android/companiondevicemanager/Utils.java": [
+     "100644 5b4732189e9e145d4e56418a60b8b88d1a2e9c32",
+     "100644 e692f39e2dcd78ff076388f6ec5831b67aa56b16"
+    ]
+   },
+   "test": "Pairing a watch shows the app name as before, and an app label with a line break shows only its first line",
+   "drop_when": "CompanionDeviceManager uses safe labels upstream"
+  },
+  {
+   "id": "0090",
+   "project": "packages/apps/CertInstaller",
+   "file": "patches/packages/apps/CertInstaller/0090-certificate-install-uid.patch",
+   "sha256": "ce70bbfaaba09d801d9fd053b9e3ef494fefea2b2a6596ec7ecfe2e4be0ad354",
+   "title": "Remove the installation UID from certificate install intents outside the protected alias",
+   "kind": "fix",
+   "files": {
+    "src/com/android/certinstaller/CertInstallerMain.java": [
+     "100644 61f3000d1172973b8267fa8af3d00f34dde4080c",
+     "100644 3f762a58071585a42850f383d03d0aed06ccce98"
+    ]
+   },
+   "test": "Wi-Fi and user certificates install from Settings as before, and android.credentials.INSTALL with EXTRA_INSTALL_AS_UID 1010 from an app does not install for Wi-Fi",
+   "drop_when": "CertInstallerMain removes the extra from the forwarded intent upstream"
+  },
+  {
+   "id": "0091",
+   "project": "packages/apps/CertInstaller",
+   "file": "patches/packages/apps/CertInstaller/0091-certificate-usage-selection.patch",
+   "sha256": "2f1cb7a181f49d0dffa6d1ffe23cdbe4a3f3bd7b9913d4228b77cfad1786c80c",
+   "title": "Match the installed certificate usage to the selected radio button",
+   "kind": "fix",
+   "files": {
+    "src/com/android/certinstaller/CertInstaller.java": [
+     "100644 1eff53fcb6fb3d80e74f249f1c9869d5a02479b4",
+     "100644 75782bc8528ec74c4219c2f3050c39e47b8be041"
+    ]
+   },
+   "test": "A PKCS#12 file opened from Files installs for VPN and apps with the default choice, and for Wi-Fi when Wi-Fi is chosen",
+   "drop_when": "CertInstaller sets the default usage and fixes the Wi-Fi fallthrough upstream"
+  },
+  {
+   "id": "0092",
+   "project": "packages/providers/ContactsProvider",
+   "file": "patches/packages/providers/ContactsProvider/0092-voicemail-json-error-boundary.patch",
+   "sha256": "6b42f5cb167c4d4cc96e1b5b89da0f7826854e1a30d6a794cdcc40e21c79ec4a",
+   "title": "Strip JSON database errors from voicemail provider replies to restricted callers",
+   "kind": "fix",
+   "files": {
+    "src/com/android/providers/contacts/VoicemailContentProvider.java": [
+     "100644 ef7a3758670515faf15d5c86cb40b9a2c1fa5366",
+     "100644 71ed52537ce237b8fc20de62b9e91e33e9cf6cf3"
+    ]
+   },
+   "test": "Voicemail in the dialer works as before, and a json() selection from an app with only ADD_VOICEMAIL gets the generic error",
+   "drop_when": "VoicemailContentProvider strips JSON SQLite errors upstream"
+  },
+  {
+   "id": "0093",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0093-screen-capture-caller-identity.patch",
+   "sha256": "325b57ade97325f49a971a1093e918cd8aaa309de8dd14857a60fa55f4d3491c",
+   "title": "Accept screen capture consent extras only from the system",
+   "kind": "fix",
+   "files": {
+    "packages/SystemUI/src/com/android/systemui/mediaprojection/permission/MediaProjectionPermissionActivity.java": [
+     "100644 47d8a9d7e6f69a81bf792f8210c28304774aacf3",
+     "100644 a0a38c411b7cea6a79b3d8573c42892bf55f5887"
+    ]
+   },
+   "test": "Screen recording asks for consent as before, and an app starting the consent activity with EXTRA_PACKAGE_REUSING_GRANTED_CONSENT gets no dialog",
+   "drop_when": "MediaProjectionPermissionActivity checks the launching UID upstream"
+  },
+  {
+   "id": "0094",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0094-accessibility-cache-disclosure.patch",
+   "sha256": "13406dd191993e707dc1a45a1c46642a4506d0da356b1ceea1dcc927ce064a1c",
+   "title": "Keep sensitive accessibility events from non-tool services during cache updates",
+   "kind": "fix",
+   "files": {
+    "services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java": [
+     "100644 fc131c6f8b8673c16d1936483beb9a18f1d553c7",
+     "100644 43e82153cfce165ccbfe9e2b4d3c8b0e0c3a39b0"
+    ]
+   },
+   "test": "TalkBack reads apps as before, and a non-tool service using the cache gets no event from a view marked accessibilityDataSensitive",
+   "drop_when": "Cache consistency events honour accessibilityDataSensitive upstream"
+  },
+  {
+   "id": "0095",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0095-activity-shell-permissions.patch",
+   "sha256": "3fd877876ec89a3aa80a31b70299e8b5c02a6eb017b34d666e532c4630170aa9",
+   "title": "Require permissions for activity manager maintenance shell commands",
+   "kind": "fix",
+   "files": {
+    "services/core/java/com/android/server/am/ActivityManagerService.java": [
+     "100644 6a62bed623d60f7448c020403ce952bbf35cde44",
+     "100644 5458910e69d7628c17e38944729470f39cac53f2"
+    ],
+    "services/core/java/com/android/server/am/ActivityManagerShellCommand.java": [
+     "100644 f858fe6818a15917168fb3e36a4b4673613532cd",
+     "100644 5c0da96cda426be4c6da4467c935cc31ce460d2b"
+    ]
+   },
+   "test": "adb shell am compact, freeze, unfreeze and refresh-settings-cache work as before, and the same shell transactions from an app throw SecurityException",
+   "drop_when": "ActivityManagerShellCommand checks these commands upstream"
+  },
+  {
+   "id": "0096",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0096-audio-routing-policy-permission.patch",
+   "sha256": "c11abd78cd09eef19bd28d37ec2e977c2cec2e5ef193baee4ea64666f3130803",
+   "title": "Require MODIFY_AUDIO_ROUTING for audio policy mixes outside playback capture and call redirection",
+   "kind": "fix",
+   "files": {
+    "services/core/java/com/android/server/audio/AudioService.java": [
+     "100644 4b4004217df755241a6dea87adbd35c7e43a3633",
+     "100644 f398656b6160ed684a357854bbd887f403416706"
+    ]
+   },
+   "test": "Screen recording with app audio, calls and Bluetooth audio work as before, and a render mix from an app without the permission is refused",
+   "drop_when": "AudioService requires MODIFY_AUDIO_ROUTING for every other mix upstream"
+  },
+  {
+   "id": "0097",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0097-bound-blob-lease-metadata.patch",
+   "sha256": "a34162b152ad8e320185994624da26b664805a2e79898604f73f34330402b092",
+   "title": "Bound blob lease descriptions and drop expired blobs and leases from the index",
+   "kind": "fix",
+   "files": {
+    "apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java": [
+     "100644 4a0d57f5508612753efbd03de166c6be8f165d2f",
+     "100644 2974c708154b00966f7455252f212595d4ba25b1"
+    ],
+    "apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java": [
+     "100644 754924fb88563376246d2b03e86252e529117332",
+     "100644 dd0f99cffa49321cd67c0b33bc59fe0e549b2230"
+    ]
+   },
+   "test": "BlobStoreManagerTest and CtsBlobStoreTestCases pass, and a lease description longer than the limit is cut",
+   "drop_when": "BlobStoreManagerService bounds lease descriptions and prunes expired entries upstream"
   }
  ]
 }

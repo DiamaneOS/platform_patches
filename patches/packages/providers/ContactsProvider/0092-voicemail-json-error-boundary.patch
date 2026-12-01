@@ -1,0 +1,120 @@
+diff --git a/src/com/android/providers/contacts/VoicemailContentProvider.java b/src/com/android/providers/contacts/VoicemailContentProvider.java
+index ef7a3758670515faf15d5c86cb40b9a2c1fa5366..71ed52537ce237b8fc20de62b9e91e33e9cf6cf3 100644
+--- a/src/com/android/providers/contacts/VoicemailContentProvider.java
++++ b/src/com/android/providers/contacts/VoicemailContentProvider.java
+@@ -30,6 +30,7 @@ import android.content.ContentValues;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.database.Cursor;
++import android.database.sqlite.SQLiteException;
+ import android.net.Uri;
+ import android.os.Binder;
+ import android.os.IBinder;
+@@ -53,6 +54,7 @@ import com.google.common.annotations.VisibleForTesting;
+ import java.io.FileNotFoundException;
+ import java.util.Arrays;
+ import java.util.List;
++import java.util.Locale;
+ 
+ /**
+  * An implementation of the Voicemail content provider. This class in the entry point for both
+@@ -184,13 +186,21 @@ public class VoicemailContentProvider extends ContentProvider
+                     " CUID=" + Binder.getCallingUid());
+         }
+         UriData uriData = checkPermissionsAndCreateUriDataForWrite(uri, values);
+-        return getTableDelegate(uriData).insert(uriData, values);
++        try {
++            return getTableDelegate(uriData).insert(uriData, values);
++        } catch (SQLiteException e) {
++            throw maybeStripJsonErrorMessage(e, false);
++        }
+     }
+ 
+     @Override
+     public int bulkInsert(@NonNull Uri uri, @NonNull ContentValues[] values) {
+         UriData uriData = checkPermissionsAndCreateUriDataForWrite(uri, values);
+-        return getTableDelegate(uriData).bulkInsert(uriData, values);
++        try {
++            return getTableDelegate(uriData).bulkInsert(uriData, values);
++        } catch (SQLiteException e) {
++            throw maybeStripJsonErrorMessage(e, false);
++        }
+     }
+ 
+     @Override
+@@ -206,8 +216,25 @@ public class VoicemailContentProvider extends ContentProvider
+         UriData uriData = checkPermissionsAndCreateUriDataForRead(uri);
+         SelectionBuilder selectionBuilder = new SelectionBuilder(selection);
+         selectionBuilder.addClause(getPackageRestrictionClause(true/*isQuery*/));
+-        return getTableDelegate(uriData).query(uriData, projection, selectionBuilder.build(),
+-                selectionArgs, sortOrder);
++        try {
++            Cursor cursor = getTableDelegate(uriData).query(uriData, projection,
++                    selectionBuilder.build(), selectionArgs, sortOrder);
++            if (cursor != null) {
++                boolean evaluated = false;
++                try {
++                    // Evaluate while caller-aware error handling still applies.
++                    cursor.getCount();
++                    evaluated = true;
++                } finally {
++                    if (!evaluated) {
++                        cursor.close();
++                    }
++                }
++            }
++            return cursor;
++        } catch (SQLiteException e) {
++            throw maybeStripJsonErrorMessage(e, true);
++        }
+     }
+ 
+     @Override
+@@ -222,8 +249,12 @@ public class VoicemailContentProvider extends ContentProvider
+         UriData uriData = checkPermissionsAndCreateUriDataForWrite(uri, values);
+         SelectionBuilder selectionBuilder = new SelectionBuilder(selection);
+         selectionBuilder.addClause(getPackageRestrictionClause(false/*isQuery*/));
+-        return getTableDelegate(uriData).update(uriData, values, selectionBuilder.build(),
+-                selectionArgs);
++        try {
++            return getTableDelegate(uriData).update(uriData, values, selectionBuilder.build(),
++                    selectionArgs);
++        } catch (SQLiteException e) {
++            throw maybeStripJsonErrorMessage(e, false);
++        }
+     }
+ 
+     @Override
+@@ -238,7 +269,11 @@ public class VoicemailContentProvider extends ContentProvider
+         UriData uriData = checkPermissionsAndCreateUriDataForWrite(uri);
+         SelectionBuilder selectionBuilder = new SelectionBuilder(selection);
+         selectionBuilder.addClause(getPackageRestrictionClause(false/*isQuery*/));
+-        return getTableDelegate(uriData).delete(uriData, selectionBuilder.build(), selectionArgs);
++        try {
++            return getTableDelegate(uriData).delete(uriData, selectionBuilder.build(), selectionArgs);
++        } catch (SQLiteException e) {
++            throw maybeStripJsonErrorMessage(e, false);
++        }
+     }
+ 
+     @Override
+@@ -514,6 +549,19 @@ public class VoicemailContentProvider extends ContentProvider
+             mVoicemailPermissions.callerHasWriteAccess(getCallingPackage());
+     }
+ 
++    private SQLiteException maybeStripJsonErrorMessage(SQLiteException error, boolean read) {
++        if (hasReadWritePermission(read)) {
++            return error;
++        }
++        String message = error.getMessage();
++        if (message != null && message.toLowerCase(Locale.ROOT).contains("json")) {
++            Log.w(TAG, "Stripped JSON database error for caller uid " + Binder.getCallingUid());
++            return new SQLiteException(
++                    "Database error details are unavailable without the required permission");
++        }
++        return error;
++    }
++
+     /** Remove all records from a given source package. */
+     public void removeBySourcePackage(String packageName) {
+         delete(Voicemails.buildSourceUri(packageName), null, null);

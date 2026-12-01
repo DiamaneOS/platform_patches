@@ -1,0 +1,13 @@
+diff --git a/core/jni/com_android_internal_os_LongMultiStateCounter.cpp b/core/jni/com_android_internal_os_LongMultiStateCounter.cpp
+index b3bfd0bc5e0964ee99da58da6f379e6765f49d1b..bda919d0f295d0466df1b43d8c177d595cd9dd26 100644
+--- a/core/jni/com_android_internal_os_LongMultiStateCounter.cpp
++++ b/core/jni/com_android_internal_os_LongMultiStateCounter.cpp
+@@ -146,7 +146,7 @@ static jlong native_initFromParcel(JNIEnv *env, jclass theClass, jobject jParcel
+     int32_t stateCount;
+     THROW_AND_RETURN_ON_READ_ERROR(AParcel_readInt32(parcel.get(), &stateCount));
+ 
+-    if (stateCount < 0 || stateCount > 0xEFFF) {
++    if (stateCount <= 0 || stateCount > 0xEFFF) {
+         throwReadException(env, STATUS_INVALID_OPERATION);
+         return 0L;
+     }

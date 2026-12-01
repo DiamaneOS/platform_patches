@@ -1,0 +1,14 @@
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index 4b4004217df755241a6dea87adbd35c7e43a3633..f398656b6160ed684a357854bbd887f403416706 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -15282,8 +15282,7 @@ public class AudioService extends IAudioService.Stub
+                 requireValidProjection |= true;
+             } else if (mix.isForCallRedirection()) {
+                 requireCallAudioInterception |= true;
+-            } else if (mix.containsMatchAttributeRuleForUsage(
+-                            AudioAttributes.USAGE_VOICE_COMMUNICATION)) {
++            } else {
+                 requireModifyRouting |= true;
+             }
+         }

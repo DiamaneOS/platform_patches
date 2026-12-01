@@ -1,0 +1,28 @@
+diff --git a/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java b/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java
+index fc131c6f8b8673c16d1936483beb9a18f1d553c7..43e82153cfce165ccbfe9e2b4d3c8b0e0c3a39b0 100644
+--- a/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java
++++ b/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java
+@@ -1821,6 +1821,11 @@ abstract class AbstractAccessibilityServiceConnection extends IAccessibilityServ
+ 
+     public void notifyAccessibilityEvent(AccessibilityEvent event) {
+         synchronized (mLock) {
++            // Sensitive events reach accessibility tools only, for cache maintenance too.
++            if (event.isAccessibilityDataSensitive() && (mFetchFlags
++                    & AccessibilityNodeInfo.FLAG_SERVICE_IS_ACCESSIBILITY_TOOL) == 0) {
++                return;
++            }
+             final int eventType = event.getEventType();
+ 
+             final boolean clientWantsEvent = clientWantsEventLocked(event);
+@@ -1878,11 +1883,6 @@ abstract class AbstractAccessibilityServiceConnection extends IAccessibilityServ
+             return false;
+         }
+ 
+-        if (event.isAccessibilityDataSensitive()
+-                && (mFetchFlags & AccessibilityNodeInfo.FLAG_SERVICE_IS_ACCESSIBILITY_TOOL) == 0) {
+-            return false;
+-        }
+-
+         int eventType = event.getEventType();
+         if ((mEventTypes & eventType) != eventType) {
+             return false;

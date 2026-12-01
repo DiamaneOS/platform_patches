@@ -1,0 +1,34 @@
+diff --git a/system/bta/ag/bta_ag_act.cc b/system/bta/ag/bta_ag_act.cc
+index cd4c29202456a171514d2afec71e7dabb56fc035..d043580a987460f60939b5e6454770dbc72fd1ff 100644
+--- a/system/bta/ag/bta_ag_act.cc
++++ b/system/bta/ag/bta_ag_act.cc
+@@ -452,6 +452,14 @@ void bta_ag_rfc_close(tBTA_AG_SCB* p_scb, const tBTA_AG_DATA& /* data */) {
+   alarm_cancel(p_scb->codec_negotiation_timer);
+   alarm_cancel(p_scb->collision_timer);
+ 
++  // Cancel discovery before this control block can be reused.
++  if (p_scb->p_disc_db) {
++    if (!get_legacy_stack_sdp_api()->SDP_CancelServiceSearch(p_scb->p_disc_db)) {
++      log::warn("Unable to cancel SDP service discovery search peer:{}", p_scb->peer_addr);
++    }
++    bta_ag_free_db(p_scb, tBTA_AG_DATA::kEmpty);
++  }
++
+   close.hdr.handle = bta_ag_scb_to_idx(p_scb);
+   close.hdr.app_id = p_scb->app_id;
+   close.bd_addr = p_scb->peer_addr;
+diff --git a/system/bta/ag/bta_ag_sdp.cc b/system/bta/ag/bta_ag_sdp.cc
+index 4f57abb5efdcbd5637bd5b55ee00861f4e223878..5a1b0ee244d0e1b0d9e1041ada97680e4e9d3f49 100644
+--- a/system/bta/ag/bta_ag_sdp.cc
++++ b/system/bta/ag/bta_ag_sdp.cc
+@@ -99,6 +99,10 @@ static const tBTA_AG_SDP_CBACK bta_ag_sdp_cback_tbl[] = {bta_ag_sdp_cback_1, bta
+  ******************************************************************************/
+ static void bta_ag_sdp_cback(tSDP_STATUS status, uint8_t idx) {
+   log::verbose("status:0x{:x}", status);
++  if (status == tSDP_STATUS::SDP_CANCEL) {
++    log::debug("Ignore SDP_CANCEL status for idx:{}", idx);
++    return;
++  }
+   tBTA_AG_SCB* p_scb = bta_ag_scb_by_idx(idx);
+   if (p_scb) {
+     uint16_t event;
