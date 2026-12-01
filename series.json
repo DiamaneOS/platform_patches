@@ -5677,6 +5677,22 @@
    },
    "test": "Within the callback window after an emergency call, a callback from a blocked or screened number on that SIM rings, and normal filtering returns after the window",
    "drop_when": "Telecom skips call filtering for managed calls in the emergency callback window upstream"
+  },
+  {
+   "id": "0099",
+   "project": "frameworks/av",
+   "file": "patches/frameworks/av/0099-aac-full-frame-output-capacity.patch",
+   "sha256": "65d7cad53fe85357b3442edfcaf0f608c13964cd0ec92837d064e2e675e97e0a",
+   "title": "Size AAC decoder output for full USAC frames and bound frame dimensions",
+   "kind": "fix",
+   "files": {
+    "media/codec2/components/aac/C2SoftAacDec.cpp": [
+     "100644 e026aafa24c426c7221e99567e3502e5859a44da",
+     "100644 2a629cb6a92a72fecc5e39e8d312264bd5ff7e27"
+    ]
+   },
+   "test": "aacprobe: clean ADTS and MP4, seek to EOS, 20 corrupt frames in the middle and at the start all decode to EOS with no codec error, the corrupt start as silence first",
+   "drop_when": "C2SoftAacDec sizes its output buffers for 4096-sample frames and bounds frameSize and numChannels upstream"
   }
  ]
 }
