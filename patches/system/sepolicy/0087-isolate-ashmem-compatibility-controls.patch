@@ -1,3 +1,17 @@
+diff --git a/contexts/file_contexts_test_data b/contexts/file_contexts_test_data
+index 20a06c79eff08401c042a880dd13d1b0ddac0428..0f56d0affd60f97a8672395b3285e881dd30ee95 100644
+--- a/contexts/file_contexts_test_data
++++ b/contexts/file_contexts_test_data
+@@ -89,6 +89,9 @@
+ /dev/ashmemtest                                                   ashmem_libcutils_device
+ /dev/ashmem-test                                                  ashmem_libcutils_device
+ /dev/ashmem/test                                                  ashmem_libcutils_device
++/dev/ashmem_ignore_unset_prot_exec                                ashmem_toggle_device
++/dev/ashmem_ignore_unset_prot_read                                ashmem_toggle_device
++/dev/ashmem_unpinning_enable                                      ashmem_toggle_device
+ /dev/audio                                                        audio_device
+ /dev/audiotest                                                    audio_device
+ /dev/audio-test                                                   audio_device
 diff --git a/private/device.te b/private/device.te
 index 69c26b3c566a47b9938a13b371dd030bb20ed522..88a13402d391a019712774f853d5183bc3479da3 100644
 --- a/private/device.te

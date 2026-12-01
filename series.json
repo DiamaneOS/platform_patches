@@ -5469,10 +5469,14 @@
    "id": "0087",
    "project": "system/sepolicy",
    "file": "patches/system/sepolicy/0087-isolate-ashmem-compatibility-controls.patch",
-   "sha256": "d3a27c72761a75c75b4ba3823295db7fbf49bc5cd26800df134d004fb577ea76",
+   "sha256": "ac3965ceb027382778e35e8de47518be86e71f99db2b92033b0e77b735ed4fb7",
    "title": "Give the ashmem compatibility toggles their own type that no domain may open",
    "kind": "fix",
    "files": {
+    "contexts/file_contexts_test_data": [
+     "100644 20a06c79eff08401c042a880dd13d1b0ddac0428",
+     "100644 0f56d0affd60f97a8672395b3285e881dd30ee95"
+    ],
     "private/device.te": [
      "100644 69c26b3c566a47b9938a13b371dd030bb20ed522",
      "100644 88a13402d391a019712774f853d5183bc3479da3"
