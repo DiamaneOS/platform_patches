@@ -860,12 +860,12 @@
    "kind": "fix",
    "files": {
     "NfcNci/src/com/android/nfc/NfcInjector.java": [
-     "100644 143c25df418048aee65a2fcca1221fa119bb70ac",
-     "100644 ac133533b187986755b6efe4703ab05f8f849897"
+     "100644 debb57089008efb17fbe547fd100c535f5c18ce3",
+     "100644 6aa87663e4722006b020150e5596e8a7fbb171b6"
     ],
     "NfcNci/src/com/android/nfc/NfcService.java": [
-     "100644 c04257c8763723b59637a32d785827f560d8066e",
-     "100644 567b6a5580f732ad4c55ba630569fba14c2e67a8"
+     "100644 b12e59cc3ab1696695fcfc98fe5eeb6889bfb5ae",
+     "100644 1ab36714a72649eb790c5d53b42ba1daf3c93763"
     ]
    }
   },
@@ -5107,8 +5107,8 @@
      "100644 6062f7cbeb6f5210b00b1c1d66084fea1973c182"
     ],
     "services/core/java/com/android/server/am/ActivityManagerService.java": [
-     "100644 e07dbc3f76a3cbfd1c1edf3f5291b45f872d6a86",
-     "100644 6a62bed623d60f7448c020403ce952bbf35cde44"
+     "100644 9ad973ddd9df3da59dbf54e82d2dad3dc09656d7",
+     "100644 534e6eb6f5247e96fc5b5c53c41f65c61f9e4687"
     ],
     "services/core/java/com/android/server/wm/ActivityTaskManagerService.java": [
      "100644 7625683d2b6dc207a71a1eb19045c808840d21a8",
@@ -5615,8 +5615,8 @@
    "kind": "fix",
    "files": {
     "services/core/java/com/android/server/am/ActivityManagerService.java": [
-     "100644 6a62bed623d60f7448c020403ce952bbf35cde44",
-     "100644 5458910e69d7628c17e38944729470f39cac53f2"
+     "100644 534e6eb6f5247e96fc5b5c53c41f65c61f9e4687",
+     "100644 a7366857fd6171f513d95af4745cb1b564a6d31d"
     ],
     "services/core/java/com/android/server/am/ActivityManagerShellCommand.java": [
      "100644 f858fe6818a15917168fb3e36a4b4673613532cd",
