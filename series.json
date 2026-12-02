@@ -5693,6 +5693,23 @@
    },
    "test": "aacprobe: clean ADTS and MP4, seek to EOS, 20 corrupt frames in the middle and at the start all decode to EOS with no codec error, the corrupt start as silence first",
    "drop_when": "C2SoftAacDec sizes its output buffers for 4096-sample frames and bounds frameSize and numChannels upstream"
+  },
+  {
+   "id": "0100",
+   "project": "frameworks/base",
+   "file": "patches/frameworks/base/0100-drag-launch-checks.patch",
+   "sha256": "b30023e27d9d0cbb86bc097718df0f2133b64af9e7302c4738839339ea10e0b3",
+   "title": "Check the target user and the activity options of an activity drag",
+   "kind": "backport",
+   "upstream": "GrapheneOS platform_frameworks_base 17-qpr2 b69ef2398166 (Validate user & activity options in drag payload), Session.java",
+   "files": {
+    "services/core/java/com/android/server/wm/Session.java": [
+     "100644 179fc298697f118827159781a3cc03e5c212f32b",
+     "100644 d528cc9f96816e888b28837c1dc4d0aa5bd97bbe"
+    ]
+   },
+   "test": "An activity drag naming a user the app may not act for, or activity options it may not use, is refused, and Launcher3 drags work as before",
+   "drop_when": "frameworks/base carries b69ef2398166 (GrapheneOS 17-qpr2)"
   }
  ]
 }
