@@ -1,8 +1,8 @@
 diff --git a/system/stack/btm/btm_sec.cc b/system/stack/btm/btm_sec.cc
-index bfaa099e997d5c82fb0207f913139c68fce0618f..fa8b9a04378c1572d56d0bc35feb0a43e9361e66 100644
+index 6ef89e781d9be338f28faa97fb3e016f4dc96b15..7098ff1b1b7007060c73d3aac591c0234315d49d 100644
 --- a/system/stack/btm/btm_sec.cc
 +++ b/system/stack/btm/btm_sec.cc
-@@ -4099,7 +4099,8 @@ static void read_encryption_key_size_complete_after_key_refresh(uint8_t encr_ena
+@@ -3573,7 +3573,8 @@ static void read_encryption_key_size_complete_after_key_refresh(uint8_t encr_ena
      return;
    }
  
@@ -11,4 +11,4 @@ index bfaa099e997d5c82fb0207f913139c68fce0618f..fa8b9a04378c1572d56d0bc35feb0a43
 +                         true /* from_key_refresh */);
  }
  
- void btm_sec_encryption_key_refresh_complete(uint16_t handle, tHCI_STATUS status) {
+ void btm_sec_encryption_key_refresh_complete(uint16_t handle, tHCI_STATUS status,

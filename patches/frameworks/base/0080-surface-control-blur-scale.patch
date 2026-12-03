@@ -1,9 +1,9 @@
 diff --git a/core/java/android/view/SurfaceControl.java b/core/java/android/view/SurfaceControl.java
-index c94e6998867525f7b4d910f46cfbf1fe9fa3e0d3..994c881ce695e1b24ec592166043137806272262 100644
+index 155e0583dc6c0fb0d4155590ce16d02e6872df02..dc341466baea1ddc920dac20921f2d828b28534a 100644
 --- a/core/java/android/view/SurfaceControl.java
 +++ b/core/java/android/view/SurfaceControl.java
-@@ -4225,6 +4225,9 @@ public final class SurfaceControl implements Parcelable {
-          */
+@@ -4482,6 +4482,9 @@ public final class SurfaceControl implements Parcelable {
+         @Hide
          public Transaction setBackgroundBlurScale(SurfaceControl sc, float scale) {
              checkPreconditions(sc);
 +            if (scale < 0.0f) {

@@ -1,5 +1,5 @@
 diff --git a/core/java/android/view/autofill/AutofillPopupWindow.java b/core/java/android/view/autofill/AutofillPopupWindow.java
-index 3161c3c498cfd1d27238b4cea4c10bedf48d4b0d..135dbd1bc4acbb0209dd67e5746da8c8edb68f0c 100644
+index 9f4183c43e1b434f7a15e4f9a25ee989f836fbdb..e04c5851c9e845da5e921505380d69e39fa37c3c 100644
 --- a/core/java/android/view/autofill/AutofillPopupWindow.java
 +++ b/core/java/android/view/autofill/AutofillPopupWindow.java
 @@ -114,8 +114,7 @@ public class AutofillPopupWindow extends PopupWindow {
@@ -13,26 +13,25 @@ index 3161c3c498cfd1d27238b4cea4c10bedf48d4b0d..135dbd1bc4acbb0209dd67e5746da8c8
          // delegates to the anchor but present itself with the same bounds as the
          // virtual view. This ensures that the location logic in popup works
 diff --git a/core/java/android/view/autofill/Helper.java b/core/java/android/view/autofill/Helper.java
-index 2f12bb28e7d64f3926521658048b30be48d6cbab..f97d0630843f8fc2a9b0bbbb453a78c5af9be024 100644
+index e782f87a6296c361d22dcc57826cfbd64c96d827..d94519a26f1602a3b18d4dbd305e67614814133f 100644
 --- a/core/java/android/view/autofill/Helper.java
 +++ b/core/java/android/view/autofill/Helper.java
-@@ -25,6 +25,11 @@ import java.util.Set;
- 
- /** @hide */
+@@ -28,6 +28,10 @@ import java.util.Set;
+ @Hide
+ @RavenwoodKeepWholeClass
  public final class Helper {
 +    public static int getLayoutType(boolean fullScreen) {
 +        return fullScreen ? android.view.WindowManager.LayoutParams.TYPE_SYSTEM_DIALOG
 +                : android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ABOVE_SUB_PANEL;
 +    }
-+
  
      // Debug-level flags are defined when service is bound.
      public static boolean sDebug = false;
 diff --git a/services/autofill/java/com/android/server/autofill/ui/FillUi.java b/services/autofill/java/com/android/server/autofill/ui/FillUi.java
-index 4214ee59367c0f1ccbe81f82950e18c52d6bf3a2..f1409a4e8da4ee571ad041f6e1b4bcfbb4f380ea 100644
+index d954274f546d5f85176a9ef15e16ebb9270d6a16..82481cfd438379bb9b157a6f51ce99a3e59ef749 100644
 --- a/services/autofill/java/com/android/server/autofill/ui/FillUi.java
 +++ b/services/autofill/java/com/android/server/autofill/ui/FillUi.java
-@@ -773,7 +773,14 @@ final class FillUi {
+@@ -783,7 +783,14 @@ final class FillUi {
              try {
                  params.packageName = "android";
                  params.setTitle("Autofill UI"); // Title is set for debugging purposes

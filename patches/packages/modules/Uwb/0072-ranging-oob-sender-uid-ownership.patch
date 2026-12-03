@@ -1,5 +1,5 @@
 diff --git a/ranging/service/java/com/android/server/ranging/oob/OobController.java b/ranging/service/java/com/android/server/ranging/oob/OobController.java
-index 47c62eb0f504ab6d0a2cc92f1de51c2de307c13f..59a04f556656b33d0614bf397871c5b7c9323033 100644
+index addb44adc21628cd26eb83fbc3953ae4257c1b20..c509ad4b29cedb341536d9b4b074551bc2a09aa1 100644
 --- a/ranging/service/java/com/android/server/ranging/oob/OobController.java
 +++ b/ranging/service/java/com/android/server/ranging/oob/OobController.java
 @@ -18,6 +18,8 @@ package com.android.server.ranging.oob;
@@ -85,7 +85,7 @@ index 47c62eb0f504ab6d0a2cc92f1de51c2de307c13f..59a04f556656b33d0614bf397871c5b7
                          future.setFuture(Futures.immediateVoidFuture());
                      } catch (RemoteException e) {
                          future.setException(e);
-@@ -253,11 +281,29 @@ public class OobController {
+@@ -253,16 +281,34 @@ public class OobController {
          mAlarmManager = mInjector.getContext().getSystemService(AlarmManager.class);
      }
  
@@ -111,6 +111,12 @@ index 47c62eb0f504ab6d0a2cc92f1de51c2de307c13f..59a04f556656b33d0614bf397871c5b7
 +            Log.w(TAG, "OOB sender died before registration for uid " + uid, e);
          }
 -        mOobDataSender = oobDataSender;
+     }
+ 
+     @Nullable
+     public IOobSendDataListener getOobDataSender() {
+-        return mOobDataSender;
++        return getOobDataSender(Binder.getCallingUid());
 +    }
 +
 +    private @Nullable IOobSendDataListener getOobDataSender(int uid) {

@@ -1,24 +1,24 @@
 diff --git a/ranging/service/java/com/android/server/ranging/RangingServiceImpl.java b/ranging/service/java/com/android/server/ranging/RangingServiceImpl.java
-index 35e9460ae91fc016b92ef8855aa244d48b13a35c..572103070416c483c9d72307b4634d54542d7598 100644
+index f0f3ddb220f040ec388352f3536b5932c17675f8..99a30a37356c6a31d69abe1f2b47b9e27e9cf917 100644
 --- a/ranging/service/java/com/android/server/ranging/RangingServiceImpl.java
 +++ b/ranging/service/java/com/android/server/ranging/RangingServiceImpl.java
-@@ -37,6 +37,7 @@ import android.ranging.raw.RawResponderRangingConfig;
- 
- import java.io.FileDescriptor;
+@@ -45,6 +45,7 @@ import java.io.FileDescriptor;
  import java.io.PrintWriter;
+ import java.util.ArrayList;
+ import java.util.List;
 +import java.util.Objects;
  
  public class RangingServiceImpl extends IRangingAdapter.Stub {
  
-@@ -75,6 +76,7 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
+@@ -83,6 +84,7 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
      @Override
      public void startRanging(AttributionSource attributionSource, SessionHandle sessionHandle,
              RangingPreference rangingPreference, IRangingCallbacks callbacks) {
 +        enforceSessionHandleOwner(sessionHandle, attributionSource);
-         mRangingInjector.enforceRangingPermissionForPreflight(attributionSource);
-         mRangingInjector.getRangingServiceManager().startRanging(attributionSource, sessionHandle,
-                 rangingPreference, callbacks);
-@@ -83,6 +85,7 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
+         boolean requiresRanging = false;
+         boolean requiresLocation = false;
+ 
+@@ -130,6 +132,7 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
      @Override
      public void reconfigureRangingInterval(SessionHandle sessionHandle, int intervalSkipCount) {
          enforceRangingPermission();
@@ -26,7 +26,22 @@ index 35e9460ae91fc016b92ef8855aa244d48b13a35c..572103070416c483c9d72307b4634d54
          mRangingInjector.getRangingServiceManager().reconfigureInterval(sessionHandle,
                  intervalSkipCount);
      }
-@@ -90,48 +93,56 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
+@@ -137,6 +140,7 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
+     @Override
+     public void updateRangingRoundsDtTag(SessionHandle sessionHandle, byte[] rangingRoundIndexes) {
+         enforceRangingPermission();
++        enforceSessionHandleOwner(sessionHandle);
+         mRangingInjector.getRangingServiceManager().updateRangingRoundsDtTag(sessionHandle,
+                 rangingRoundIndexes);
+     }
+@@ -144,36 +148,42 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
+     @Override
+     public void addOdometry(SessionHandle sessionHandle, Odometry odometry) {
+         enforceRangingPermission();
++        enforceSessionHandleOwner(sessionHandle);
+         mRangingInjector.getRangingServiceManager().addOdometry(sessionHandle, odometry);
+     }
+ 
      @Override
      public void addRawDevice(SessionHandle sessionHandle, RawResponderRangingConfig rangingParams) {
          enforceRangingPermission();
@@ -59,9 +74,10 @@ index 35e9460ae91fc016b92ef8855aa244d48b13a35c..572103070416c483c9d72307b4634d54
      public void oobDataReceived(OobHandle oobHandle, byte[] data) {
          enforceRangingPermission();
 +        enforceOobHandleOwner(oobHandle);
-         mRangingInjector.getRangingServiceManager().oobDataReceived(oobHandle, data);
-     }
- 
+         final long identity = Binder.clearCallingIdentity();
+         try {
+             mRangingInjector.getRangingServiceManager().oobDataReceived(oobHandle, data);
+@@ -185,18 +195,21 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
      @Override
      public void deviceOobDisconnected(OobHandle oobHandle) {
          enforceRangingPermission();
@@ -83,8 +99,21 @@ index 35e9460ae91fc016b92ef8855aa244d48b13a35c..572103070416c483c9d72307b4634d54
          mRangingInjector.getRangingServiceManager().deviceOobClosed(oobHandle);
      }
  
-@@ -142,6 +153,28 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
-                 oobSendDataListener);
+@@ -211,6 +224,7 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
+     public void updateForegroundStateForTesting(SessionHandle sessionHandle,
+             boolean appInForeground) {
+         enforceRangingPermission();
++        enforceSessionHandleOwner(sessionHandle);
+         mRangingInjector
+                 .getRangingServiceManager()
+                 .updateForegroundStateForTesting(sessionHandle, appInForeground);
+@@ -220,10 +234,33 @@ public class RangingServiceImpl extends IRangingAdapter.Stub {
+     public void injectDataForTesting(SessionHandle sessionHandle, RangingDevice rangingDevice,
+             List<RangingData> rangingData) {
+         enforceRangingPermission();
++        enforceSessionHandleOwner(sessionHandle);
+         mRangingInjector.getRangingServiceManager().injectDataForTesting(
+                 sessionHandle, rangingDevice, rangingData);
      }
  
 +    private void enforceSessionHandleOwner(SessionHandle handle) {

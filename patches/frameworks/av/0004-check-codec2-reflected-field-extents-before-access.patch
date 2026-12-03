@@ -1,5 +1,5 @@
 diff --git a/media/codec2/sfplugin/ReflectedParamUpdater.cpp b/media/codec2/sfplugin/ReflectedParamUpdater.cpp
-index d14b9b0a60f473049a3d4714c8dbbe0948abf3f7..341accd80e87b81f1a31d4bfbd569ba197f2e745 100644
+index 6f7fffc98025929c5a343c5ec36abab840b048a9..341accd80e87b81f1a31d4bfbd569ba197f2e745 100644
 --- a/media/codec2/sfplugin/ReflectedParamUpdater.cpp
 +++ b/media/codec2/sfplugin/ReflectedParamUpdater.cpp
 @@ -19,6 +19,7 @@
@@ -22,7 +22,7 @@ index d14b9b0a60f473049a3d4714c8dbbe0948abf3f7..341accd80e87b81f1a31d4bfbd569ba1
              continue;
          }
  
-@@ -340,19 +342,21 @@ void ReflectedParamUpdater::updateParamsFromMessage(
+@@ -340,18 +342,19 @@ void ReflectedParamUpdater::updateParamsFromMessage(
                  // is not part of the header
                  if (desc.fieldDesc) {
                      minOffset = sizeof(C2Param);
@@ -45,13 +45,10 @@ index d14b9b0a60f473049a3d4714c8dbbe0948abf3f7..341accd80e87b81f1a31d4bfbd569ba1
 -                            // size too long or offset too early - abandon
 -                            return;
 -                        }
--                        C2Param *newParam = (C2Param *)::operator new(offset + size);
-+                        C2Param *newParam = (C2Param *)::operator new(
-+                                std::max(sizeof(C2Param), offset + size));
+                         C2Param *newParam = (C2Param *)::operator new(
+                                 std::max(sizeof(C2Param), offset + size));
                          new (newParam) _C2Param(offset + size, param->get()->index());
-                         if (offset > sizeof(C2Param)) {
-                             memcpy(newParam + 1, param->get() + 1, offset - sizeof(C2Param));
-@@ -365,11 +369,14 @@ void ReflectedParamUpdater::updateParamsFromMessage(
+@@ -366,11 +369,14 @@ void ReflectedParamUpdater::updateParamsFromMessage(
                  } else if (desc.fieldDesc->type() == C2FieldDescriptor::BLOB) {
                      // zero fill blobs if updating with smaller blob
                      if (desc.fieldDesc->extent() > size) {
@@ -66,7 +63,7 @@ index d14b9b0a60f473049a3d4714c8dbbe0948abf3f7..341accd80e87b81f1a31d4bfbd569ba1
                  memcpy((uint8_t *)(param->get()) + offset, ptr, size);
              });
  }
-@@ -525,8 +532,12 @@ ReflectedParamUpdater::getParams(const std::vector<C2Param*> &params) const {
+@@ -526,8 +532,12 @@ ReflectedParamUpdater::getParams(const std::vector<C2Param*> &params) const {
              continue;
          }
  

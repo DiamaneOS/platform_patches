@@ -1,5 +1,5 @@
 diff --git a/core/java/android/content/pm/IPackageManager.aidl b/core/java/android/content/pm/IPackageManager.aidl
-index 81ef17444ea4b4a6c3f1d3ee71accaabb697278e..d94ce8e7c5f7fbbc3459de5f0621d89a4a2e3ea1 100644
+index bfb653d2fd7034a08124c1d7ffc27570f4947e9e..023f3de6b3ddfcdf2a265c73b9ae46e9968b60e6 100644
 --- a/core/java/android/content/pm/IPackageManager.aidl
 +++ b/core/java/android/content/pm/IPackageManager.aidl
 @@ -414,11 +414,6 @@ interface IPackageManager {
@@ -15,10 +15,10 @@ index 81ef17444ea4b4a6c3f1d3ee71accaabb697278e..d94ce8e7c5f7fbbc3459de5f0621d89a
       * As per {@link android.content.pm.PackageManager#flushPackageRestrictionsAsUser}.
       */
 diff --git a/services/core/java/android/content/pm/PackageManagerInternal.java b/services/core/java/android/content/pm/PackageManagerInternal.java
-index 595494a040969d82c3ef7dd9089fdf38e1959157..edf4e0d9f39ec63e19f01fe154e25ae76c035af7 100644
+index 42518b60a41db49fd1cb370c46686b59b7cbbe7c..a5fd6192fb734a801efa4130ab187d2aa11252b6 100644
 --- a/services/core/java/android/content/pm/PackageManagerInternal.java
 +++ b/services/core/java/android/content/pm/PackageManagerInternal.java
-@@ -1436,6 +1436,10 @@ public abstract class PackageManagerInternal {
+@@ -1508,6 +1508,10 @@ public abstract class PackageManagerInternal {
      public abstract void setPackageStoppedState(@NonNull String packageName, boolean stopped,
              @UserIdInt int userId);
  
@@ -30,10 +30,10 @@ index 595494a040969d82c3ef7dd9089fdf38e1959157..edf4e0d9f39ec63e19f01fe154e25ae7
       * Tells PackageManager when a component of the package is used
       * and the package should get out of stopped state and be enabled.
 diff --git a/services/core/java/com/android/server/am/ProcessList.java b/services/core/java/com/android/server/am/ProcessList.java
-index b6bc4c3e0d2176a0b412bc49201401cd39686733..39ca953ed0cfae385d568b7e5efa04919ba792dc 100644
+index 0d81cab9bd746847402d935754fd767859bd7d8f..d83da959e7de8b97dada5855ba3e804d175cc573 100644
 --- a/services/core/java/com/android/server/am/ProcessList.java
 +++ b/services/core/java/com/android/server/am/ProcessList.java
-@@ -3054,10 +3054,6 @@ public final class ProcessList extends ProcessListInternal
+@@ -3160,12 +3160,8 @@ public final class ProcessList extends ProcessListInternal
                  app.processName, app.getHostingRecord().getType(),
                  app.getHostingRecord().getName() != null ? app.getHostingRecord().getName() : "");
  
@@ -46,11 +46,13 @@ index b6bc4c3e0d2176a0b412bc49201401cd39686733..39ca953ed0cfae385d568b7e5efa0491
 +        mService.getPackageManagerInternal().logAppProcessStartIfNeeded(app.info.packageName,
 +                app.processName, app.uid, app.getSeInfo(), app.info.sourceDir, pid);
  
+         Watchdog.getInstance().processStarted(app.processName, pid);
+ 
 diff --git a/services/core/java/com/android/server/pm/PackageManagerInternalBase.java b/services/core/java/com/android/server/pm/PackageManagerInternalBase.java
-index 8d56c2f990b2b151763b8dd262c5c4338222c699..4bff681834272fc627a753871a8c9d71a9c0693c 100644
+index d1c781c2ade6a991bc4bb66bdde4f42edbde990d..0f8f61518d61c86198a1873d5e845f229296b8c9 100644
 --- a/services/core/java/com/android/server/pm/PackageManagerInternalBase.java
 +++ b/services/core/java/com/android/server/pm/PackageManagerInternalBase.java
-@@ -781,6 +781,12 @@ abstract class PackageManagerInternalBase extends PackageManagerInternal {
+@@ -794,6 +794,12 @@ abstract class PackageManagerInternalBase extends PackageManagerInternal {
          mService.setPackageStoppedState(snapshot(), packageName, stopped, userId);
      }
  
@@ -64,10 +66,10 @@ index 8d56c2f990b2b151763b8dd262c5c4338222c699..4bff681834272fc627a753871a8c9d71
      public void notifyComponentUsed(@NonNull String packageName, @UserIdInt int userId,
              @Nullable String recentCallingPackage, @NonNull String debugInfo) {
 diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
-index 201d99aa9e9afe6c7558bc733cc3bee77bce97d3..511a73dd99d6dbafbc42709446118d0a0478903a 100644
+index cadcfd6b4bb6b54173a9a4c929008226e5d9301c..69508f1ed510caf1a0f444078b8cc370501795d4 100644
 --- a/services/core/java/com/android/server/pm/PackageManagerService.java
 +++ b/services/core/java/com/android/server/pm/PackageManagerService.java
-@@ -5086,6 +5086,15 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+@@ -5442,6 +5442,15 @@ public class PackageManagerService implements PackageSender, TestUtilityService
          return UserHandle.getUid(userId, setting.getAppId());
      }
  
@@ -83,14 +85,14 @@ index 201d99aa9e9afe6c7558bc733cc3bee77bce97d3..511a73dd99d6dbafbc42709446118d0a
      public class IPackageManagerImpl extends IPackageManagerBase {
  
          public IPackageManagerImpl() {
-@@ -5938,24 +5947,6 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+@@ -6317,25 +6326,6 @@ public class PackageManagerService implements PackageSender, TestUtilityService
              }
          }
  
 -        /**
 -         * Logs process start information (including base APK hash) to the security log.
--         * @hide
 -         */
+-        @Hide
 -        @Override
 -        public void logAppProcessStartIfNeeded(String packageName, String processName, int uid,
 -                String seinfo, String apkFile, int pid) {
@@ -105,6 +107,7 @@ index 201d99aa9e9afe6c7558bc733cc3bee77bce97d3..511a73dd99d6dbafbc42709446118d0a
 -                    LocalServices.getService(PackageManagerInternal.class), apkFile, packageName,
 -                    processName, uid, seinfo, pid);
 -        }
- 
+-
          @android.annotation.EnforcePermission(android.Manifest.permission.MOVE_PACKAGE)
          @Override
+         public int movePackage(final String packageName, final String volumeUuid) {

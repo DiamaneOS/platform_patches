@@ -1,8 +1,8 @@
 diff --git a/src/com/android/settings/bluetooth/BluetoothPairingController.java b/src/com/android/settings/bluetooth/BluetoothPairingController.java
-index 27e4f3335e0bc40452bdb759cd607789589557b7..d318af518f85afd8bb7e78527659c2775eb72df4 100644
+index a9c1a190bce8f6bb60c6a6ea401b251bbd9d1474..502c139bcfc4dd5044b32a7fb94532ec14372b87 100644
 --- a/src/com/android/settings/bluetooth/BluetoothPairingController.java
 +++ b/src/com/android/settings/bluetooth/BluetoothPairingController.java
-@@ -61,6 +61,7 @@ public class BluetoothPairingController implements OnCheckedChangeListener,
+@@ -63,6 +63,7 @@ public class BluetoothPairingController implements OnCheckedChangeListener,
      private BluetoothDevice mDevice;
      @VisibleForTesting
      int mType;
@@ -10,7 +10,7 @@ index 27e4f3335e0bc40452bdb759cd607789589557b7..d318af518f85afd8bb7e78527659c277
      private String mUserInput;
      private String mPasskeyFormatted;
      private int mPasskey;
-@@ -92,6 +93,8 @@ public class BluetoothPairingController implements OnCheckedChangeListener,
+@@ -95,6 +96,8 @@ public class BluetoothPairingController implements OnCheckedChangeListener,
          }
  
          mType = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, BluetoothDevice.ERROR);
@@ -19,7 +19,7 @@ index 27e4f3335e0bc40452bdb759cd607789589557b7..d318af518f85afd8bb7e78527659c277
          mPasskey = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_KEY, BluetoothDevice.ERROR);
          mInitiator =
                  intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_INITIATOR, BluetoothDevice.ERROR);
-@@ -212,6 +215,19 @@ public class BluetoothPairingController implements OnCheckedChangeListener,
+@@ -224,6 +227,19 @@ public class BluetoothPairingController implements OnCheckedChangeListener,
          return mIsLeAudio;
      }
  
@@ -40,26 +40,36 @@ index 27e4f3335e0bc40452bdb759cd607789589557b7..d318af518f85afd8bb7e78527659c277
       * A method whether the device allows to show the contact sharing toggle.
       *
 diff --git a/src/com/android/settings/bluetooth/BluetoothPairingDialog.java b/src/com/android/settings/bluetooth/BluetoothPairingDialog.java
-index cf78037301675dbf8358f51fe0a977d1cf78ecca..5d32518a78db88fe95b916308e310f40c4d3cf51 100644
+index 6c6626d6d7dff4c1e9def501c631c263dd30a3e7..a7258cb8477a1eb5b2583f71ab6cb3f65d724afe 100644
 --- a/src/com/android/settings/bluetooth/BluetoothPairingDialog.java
 +++ b/src/com/android/settings/bluetooth/BluetoothPairingDialog.java
-@@ -55,10 +55,11 @@ public class BluetoothPairingDialog extends FragmentActivity {
+@@ -24,6 +24,7 @@ import android.content.Context;
+ import android.content.Intent;
+ import android.content.IntentFilter;
+ import android.os.Bundle;
++import android.widget.Toast;
+ 
+ import androidx.annotation.Nullable;
+ import androidx.annotation.VisibleForTesting;
+@@ -53,6 +54,17 @@ public class BluetoothPairingDialog extends FragmentActivity {
              if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action)) {
                  int bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE,
                          BluetoothDevice.ERROR);
--                if (Flags.addProgressBarToThePositiveButtonInPasskeyOrPingDialog()
--                        && bondState == BluetoothDevice.BOND_BONDED
--                        && mBluetoothPairingController.getDialogType()
--                        == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG) {
 +                BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
 +                if (device == null || !mBluetoothPairingController.deviceEquals(device)) {
 +                    return;
 +                }
 +                if (shouldShowSuccessToast(bondState)) {
-                     Toast.makeText(
-                             context, context.getString(
-                                     R.string.bluetooth_pairing_pin_success_message,
-@@ -84,6 +85,13 @@ public class BluetoothPairingDialog extends FragmentActivity {
++                    Toast.makeText(
++                            context, context.getString(
++                                    R.string.bluetooth_pairing_pin_success_message,
++                                    mBluetoothPairingController.getDeviceName()),
++                            Toast.LENGTH_SHORT).show();
++                }
+                 if (bondState == BluetoothDevice.BOND_BONDED ||
+                         bondState == BluetoothDevice.BOND_NONE) {
+                     dismiss();
+@@ -71,6 +83,13 @@ public class BluetoothPairingDialog extends FragmentActivity {
          }
      };
  
@@ -74,7 +84,7 @@ index cf78037301675dbf8358f51fe0a977d1cf78ecca..5d32518a78db88fe95b916308e310f40
       * Used in testing to get a BroadcastReceiver in dialog.
       *
 diff --git a/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java b/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java
-index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18652b9842 100644
+index 9e1d1a33311d7272dae6bcdbd0d3be1ddb5f3acc..e927f0342b2dc23142941203d2a2709f193d56e5 100644
 --- a/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java
 +++ b/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java
 @@ -17,7 +17,9 @@ package com.android.settings.bluetooth;
@@ -87,7 +97,15 @@ index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18
  import android.os.Bundle;
  import android.text.Editable;
  import android.text.InputFilter;
-@@ -52,6 +54,7 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+@@ -44,6 +46,7 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+ import com.android.settings.R;
+ import com.android.settings.core.instrumentation.InstrumentedDialogFragment;
+ import com.android.settings.flags.Flags;
++import com.google.android.material.progressindicator.CircularProgressIndicator;
+ 
+ /**
+  * A dialogFragment used by {@link BluetoothPairingDialog} to create an appropriately styled dialog
+@@ -53,6 +56,7 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
          TextWatcher {
  
      private static final String TAG = "BTPairingDialogFragment";
@@ -95,7 +113,7 @@ index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18
  
      private AlertDialog.Builder mBuilder;
      private AlertDialog mDialog;
-@@ -59,6 +62,7 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+@@ -60,6 +64,7 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
      private BluetoothPairingDialog mPairingDialogActivity;
      private EditText mPairingView;
      private boolean mPositiveClicked = false;
@@ -103,7 +121,7 @@ index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18
      /**
       * The interface we expect a listener to implement. Typically this should be done by
       * the controller.
-@@ -80,6 +84,13 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+@@ -81,6 +86,13 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
              throw new IllegalStateException(
                  "Must call setPairingDialogActivity() before showing dialog");
          }
@@ -117,26 +135,29 @@ index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18
          mBuilder = new AlertDialog.Builder(getActivity());
          mDialog = setupDialog();
          mDialog.setCanceledOnTouchOutside(false);
-@@ -93,12 +104,36 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+@@ -94,15 +106,38 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
           * orientation change. */
          boolean shouldCancelPairing =
                  !mPositiveClicked && !getActivity().isChangingConfigurations();
--        if (mPairingController.getDialogType() != BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
--                && shouldCancelPairing) {
 +        if (!shouldCancelPairing) {
 +            return;
 +        }
-+        if (mPairingController.getDialogType()
-+                != BluetoothPairingController.DISPLAY_PASSKEY_DIALOG) {
-             mPairingController.onCancel();
-+        } else if (mPairingController.isPasskeyDisplayPairing()
+         int dialogType = mPairingController.getDialogType();
+-
+         if (dialogType != BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
+-                && dialogType != BluetoothPairingController.DISPLAY_PIN_DIALOG
+-                && shouldCancelPairing) {
++                && dialogType != BluetoothPairingController.DISPLAY_PIN_DIALOG) {
++            mPairingController.onCancel();
++        } else if (dialogType == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
++                && mPairingController.isPasskeyDisplayPairing()
 +                && mPairingController.isBonding()) {
 +            // The other device can complete a displayed passkey on its own. Cancel only a
 +            // request that is still pending, never a pairing that has already finished.
-+            mPairingController.onCancel();
-+        }
-+    }
-+
+             mPairingController.onCancel();
+         }
+     }
+ 
 +    @Override
 +    public void onCancel(DialogInterface dialog) {
 +        super.onCancel(dialog);
@@ -144,9 +165,9 @@ index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18
 +                && mPairingController.getDialogType()
 +                        == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG) {
 +            mPositiveClicked = false;
-         }
-     }
- 
++        }
++    }
++
 +    @Override
 +    public void onSaveInstanceState(Bundle outState) {
 +        super.onSaveInstanceState(outState);
@@ -156,65 +177,62 @@ index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18
      @Override
      public void beforeTextChanged(CharSequence s, int start, int count, int after) {
      }
-@@ -127,6 +162,16 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+@@ -125,6 +160,31 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+         mPairingDialogActivity.dismiss();
      }
  
-     protected void onPassKeyOrPinDialogAcceptButtonClicked(View view) {
++    protected void onPassKeyOrPinDialogAcceptButtonClicked(View view) {
 +        if (mPairingLocallyApproved) {
 +            return;
 +        }
 +        mPairingLocallyApproved = true;
 +        mPositiveClicked = true;
 +        updatePositiveButtonToPairing(view);
-+        mPairingController.notifyDialogDisplayed();
++        mPairingController.onPasskeyDisplayPairingAccepted();
 +    }
 +
 +    private void updatePositiveButtonToPairing(View view) {
-         CircularProgressIndicator progressBar =
-                 view.findViewById(R.id.positive_button_progress_bar);
-         progressBar.setVisibility(View.VISIBLE);
-@@ -135,8 +180,9 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
-         TextView positivePairingText = view.findViewById(R.id.positive_button_pairing_text);
-         positivePairingText.setVisibility(View.VISIBLE);
- 
--        // Tell the controller the dialog has been created.
--        mPairingController.notifyDialogDisplayed();
++        CircularProgressIndicator progressBar =
++                view.findViewById(R.id.positive_button_progress_bar);
++        progressBar.setVisibility(View.VISIBLE);
++        TextView positiveText = view.findViewById(R.id.positive_button_text);
++        positiveText.setVisibility(View.GONE);
++        TextView positivePairingText = view.findViewById(R.id.positive_button_pairing_text);
++        positivePairingText.setVisibility(View.VISIBLE);
++
 +        ConstraintLayout positiveContainer = view.findViewById(R.id.positive_button_container);
++        positiveContainer.setContentDescription(positivePairingText.getText());
 +        positiveContainer.setEnabled(false);
 +        positiveContainer.setClickable(false);
-     }
- 
-     @Override
-@@ -353,9 +399,12 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
++    }
++
+     protected void onDeclineButtonClicked() {
+         mPairingController.onDialogNegativeClick(this);
+         mPairingDialogActivity.dismiss();
+@@ -347,8 +407,13 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
          mBuilder.setView(createView());
          AlertDialog dialog = mBuilder.create();
  
--        if (!Flags.addProgressBarToThePositiveButtonInPasskeyOrPingDialog()) {
--            // Tell the controller the dialog has been created.
+-        // Tell the controller the dialog has been created.
+-        mPairingController.onPasskeyDisplayPairingAccepted();
 +        if (!mPairingController.isPasskeyDisplayPairing()) {
-             mPairingController.notifyDialogDisplayed();
++            mPairingController.onPasskeyDisplayPairingAccepted();
 +        } else if (mPairingController.getPairingAlgorithm()
 +                == BluetoothDevice.PAIRING_ALGORITHM_SC) {
-+            mPairingController.notifyDialogDisplayed();
++            mPairingController.onPasskeyDisplayPairingAccepted();
 +            mPositiveClicked = true;
-         }
++        }
  
          return dialog;
-@@ -414,14 +463,17 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
-             ConstraintLayout positiveContainer = view.findViewById(R.id.positive_button_container);
-             positiveContainer.setVisibility(View.VISIBLE);
-             positiveContainer.setOnClickListener(v -> onAcceptButtonClicked());
--        } else if (mPairingController.getDialogType()
--                == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
--                && Flags.addProgressBarToThePositiveButtonInPasskeyOrPingDialog()) {
+     }
+@@ -420,6 +485,13 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+         negativeButton.setOnClickListener(v -> onDeclineButtonClicked());
+         if (mPairingController.getDialogType() == BluetoothPairingController.CONFIRMATION_DIALOG) {
+             setupPositiveButton(view, v -> onAcceptButtonClicked());
 +        } else if (mPairingController.isPasskeyDisplayPairing()
 +                && mPairingController.getPairingAlgorithm()
 +                        != BluetoothDevice.PAIRING_ALGORITHM_SC) {
-             ConstraintLayout positiveContainer = view.findViewById(R.id.positive_button_container);
-             positiveContainer.setVisibility(View.VISIBLE);
-             positiveContainer.setOnClickListener(
-                     v -> onPassKeyOrPinDialogAcceptButtonClicked(view)
-             );
++            setupPositiveButton(view, v -> onPassKeyOrPinDialogAcceptButtonClicked(view));
 +            if (mPairingLocallyApproved) {
 +                updatePositiveButtonToPairing(view);
 +            }
@@ -222,7 +240,7 @@ index 6c0dba36fc2a484aeca7ae87f4dc24d6550e1e6e..2fcc85230f764c9ba9a2f7053e2d3d18
  
          return view;
 diff --git a/src/com/android/settings/bluetooth/BluetoothPairingService.java b/src/com/android/settings/bluetooth/BluetoothPairingService.java
-index cbef2844be5c48766bbbe653bb3423d078796219..75f4c9946b7a01c4843e6fa1d641d2b5f929b601 100644
+index d7b29ee35026db736e5f1e4df13d30cbc6cf99e7..8614e77b33198c44ca69aeb59f78d2571f70812b 100644
 --- a/src/com/android/settings/bluetooth/BluetoothPairingService.java
 +++ b/src/com/android/settings/bluetooth/BluetoothPairingService.java
 @@ -72,6 +72,8 @@ public final class BluetoothPairingService extends Service {

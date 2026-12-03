@@ -1,8 +1,8 @@
 diff --git a/libs/gui/LayerState.cpp b/libs/gui/LayerState.cpp
-index 54a42782ea22e57ca47881be565b3761cb010190..c8957872923c9bd2f73b7d4f2c718c6f150e36a7 100644
+index 6a358f496c11c096d752d64a8550d2b86266d2a2..3917fa3173092111bbd89fc6921f4e400f9e2c57 100644
 --- a/libs/gui/LayerState.cpp
 +++ b/libs/gui/LayerState.cpp
-@@ -672,6 +672,16 @@ void layer_state_t::sanitize(int32_t permissions) {
+@@ -716,6 +716,16 @@ void layer_state_t::sanitize(int32_t permissions) {
              ALOGE("Stripped attempt to set eCompositionFilterFlagChanged in sanitize");
          }
      }
@@ -20,7 +20,7 @@ index 54a42782ea22e57ca47881be565b3761cb010190..c8957872923c9bd2f73b7d4f2c718c6f
  
  void layer_state_t::merge(const layer_state_t& other) {
 diff --git a/libs/renderengine/skia/filters/BlurFilter.cpp b/libs/renderengine/skia/filters/BlurFilter.cpp
-index b460e0735994cdf6ecb3b9cb9cb9d1173f4834fa..5e3c4f933f7e140b0ee13452d712e142dd98bba5 100644
+index 12653aa90e7e2e6382546b05568936f260cbb72c..13dc8e85eef781985002cb7145b2442df932c0cd 100644
 --- a/libs/renderengine/skia/filters/BlurFilter.cpp
 +++ b/libs/renderengine/skia/filters/BlurFilter.cpp
 @@ -29,6 +29,8 @@
@@ -32,19 +32,42 @@ index b460e0735994cdf6ecb3b9cb9cb9d1173f4834fa..5e3c4f933f7e140b0ee13452d712e142
  #include "RuntimeEffectManager.h"
  
  namespace android {
-@@ -78,12 +80,14 @@ float BlurFilter::getMaxCrossFadeRadius() const {
- }
+@@ -46,7 +48,8 @@ const SkString kEffectSource_BlurFilter_MixEffect(R"(
+ )");
  
- void BlurFilter::drawBlurRegion(SkCanvas* canvas, const SkRRect& effectRegion,
--                                const uint32_t blurRadius, const float zoomScale,
-+                                const uint32_t blurRadius, float zoomScale,
-                                 const float blurAlpha,
-                                 const SkRect& blurRect, sk_sp<SkImage> blurredImage,
-                                 sk_sp<SkImage> input) {
-     SFTRACE_CALL();
- 
+ static SkMatrix getShaderTransform(const SkCanvas* canvas, const SkRect& blurRect,
+-                                   const float scale, const float zoomScale) {
++                                   const float scale, float zoomScale) {
 +    zoomScale = std::max(zoomScale, 0.0f);
-+
+     // 1. Apply the blur shader matrix, which scales up the blurred surface to its real size
+     auto matrix = SkMatrix::Scale(scale, scale);
+     // 2. Since the blurred surface has the size of the layer, we align it with the
+@@ -81,10 +84,11 @@ SkPaint BlurFilter::setupBlurPaint(SkCanvas* canvas, const uint32_t blurRadius,
+                                    const float zoomScale, const float blurAlpha,
+                                    const SkRect& blurRect, sk_sp<SkImage> blurredImage,
+                                    sk_sp<SkImage> input) {
++    const float clampedZoomScale = std::max(zoomScale, 0.0f);
      SkPaint paint;
      paint.setAlphaf(blurAlpha);
  
+-    auto blurMatrix = getShaderTransform(canvas, blurRect, kInverseInputScale, zoomScale);
++    auto blurMatrix = getShaderTransform(canvas, blurRect, kInverseInputScale, clampedZoomScale);
+ 
+     SkSamplingOptions linearSampling(SkFilterMode::kLinear, SkMipmapMode::kNone);
+     const auto blurShader = blurredImage->makeShader(SkTileMode::kMirror, SkTileMode::kMirror,
+@@ -99,11 +103,11 @@ SkPaint BlurFilter::setupBlurPaint(SkCanvas* canvas, const uint32_t blurRadius,
+         if (!canvas->getTotalMatrix().invert(&inputMatrix)) {
+             ALOGE("matrix was unable to be inverted");
+         }
+-        if (zoomScale != 1.0f) {
++        if (clampedZoomScale != 1.0f) {
+             inputMatrix.preTranslate(
+-                    blurRect.width() * (1 - zoomScale) / 2.0f,
+-                    blurRect.height() * (1 - zoomScale) / 2.0f);
+-            inputMatrix.preScale(zoomScale, zoomScale);
++                    blurRect.width() * (1 - clampedZoomScale) / 2.0f,
++                    blurRect.height() * (1 - clampedZoomScale) / 2.0f);
++            inputMatrix.preScale(clampedZoomScale, clampedZoomScale);
+         }
+ 
+         SkRuntimeShaderBuilder blurBuilder(mMixEffect);

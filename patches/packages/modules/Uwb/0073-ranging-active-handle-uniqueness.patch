@@ -1,9 +1,9 @@
 diff --git a/ranging/service/java/com/android/server/ranging/RangingServiceManager.java b/ranging/service/java/com/android/server/ranging/RangingServiceManager.java
-index 21ab51257d35d04d746263e3d0f1eb20cf84e36b..fee4a10d465da6eb72a159e63f41e18d60af599f 100644
+index efb58f0aee5630019cba6e1b1b7288409d0de013..1258ac9a8cd20762748d80669314f4155ecb2ed3 100644
 --- a/ranging/service/java/com/android/server/ranging/RangingServiceManager.java
 +++ b/ranging/service/java/com/android/server/ranging/RangingServiceManager.java
-@@ -469,6 +469,12 @@ public final class RangingServiceManager implements ActivityManager.OnUidImporta
-         }
+@@ -628,6 +628,12 @@ public final class RangingServiceManager implements ActivityManager.OnUidImporta
+                 IRangingCallbacks callbacks) {}
  
          public void handleStartRanging(StartRangingArgs args) {
 +            // Starts are serialized on this handler. Do not replace an active

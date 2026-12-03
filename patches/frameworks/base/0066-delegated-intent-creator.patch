@@ -1,27 +1,27 @@
 diff --git a/core/java/android/app/ActivityManagerInternal.java b/core/java/android/app/ActivityManagerInternal.java
-index cc9a8b092203e26ae32c3fc2ea16e6cbc30cee14..6062f7cbeb6f5210b00b1c1d66084fea1973c182 100644
+index b1c4411a1cb946051fb00acea864628fc2a345b0..f00b47cfe13b091e88fdd034459cca6aef849f0b 100644
 --- a/core/java/android/app/ActivityManagerInternal.java
 +++ b/core/java/android/app/ActivityManagerInternal.java
-@@ -1468,6 +1468,13 @@ public abstract class ActivityManagerInternal {
-      */
-     public abstract void addCreatorToken(Intent intent, String creatorPackage);
+@@ -1529,6 +1529,13 @@ public abstract class ActivityManagerInternal {
+         addCreatorToken(intent, creatorPackage);
+     }
  
 +    /**
 +     * Adds nested-intent creator tokens using an identity already authorized by the caller.
 +     * This overload is for trusted in-process callers acting on behalf of another UID.
-+     * @hide
 +     */
++    @Hide
 +    public abstract void addCreatorToken(Intent intent, String creatorPackage, int creatorUid);
 +
      /**
       * Returns whether {@code clientUid} has a service binding or provider client to
       * {@code uid}.
 diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
-index e07dbc3f76a3cbfd1c1edf3f5291b45f872d6a86..6a62bed623d60f7448c020403ce952bbf35cde44 100644
+index 49fe3ee0940f3c338bc70049f716824a38e7cdf3..4b36470916d77c07b0b874b81b232b0a77af099e 100644
 --- a/services/core/java/com/android/server/am/ActivityManagerService.java
 +++ b/services/core/java/com/android/server/am/ActivityManagerService.java
-@@ -19404,6 +19404,11 @@ public class ActivityManagerService extends IActivityManager.Stub
-             ActivityManagerService.this.addCreatorToken(intent, creatorPackage);
+@@ -20217,6 +20217,11 @@ public class ActivityManagerService extends IActivityManager.Stub
+             ActivityManagerService.this.addCreatorToken(intent, creatorPackage, alwaysStamp);
          }
  
 +        @Override
@@ -32,26 +32,30 @@ index e07dbc3f76a3cbfd1c1edf3f5291b45f872d6a86..6a62bed623d60f7448c020403ce952bb
          @Override
          public boolean hasServiceBindingOrProviderUse(int uid, int clientUid) {
              synchronized (mGlobalLock) {
-@@ -21198,10 +21203,13 @@ public class ActivityManagerService extends IActivityManager.Stub
-      * @param intent The given intent
+@@ -22176,9 +22181,16 @@ public class ActivityManagerService extends IActivityManager.Stub
       */
-     public void addCreatorToken(@Nullable Intent intent, String creatorPackage) {
-+        addCreatorToken(intent, creatorPackage, Binder.getCallingUid());
+     public void addCreatorToken(@Nullable Intent intent, String creatorPackage,
+             boolean alwaysStamp) {
+-        if (intent == null) return;
++        addCreatorToken(intent, creatorPackage, alwaysStamp, Binder.getCallingUid());
 +    }
 +
 +    private void addCreatorToken(@Nullable Intent intent, String creatorPackage, int callingUid) {
-         if (!preventIntentRedirect()) return;
-         if (intent == null) return;
++        addCreatorToken(intent, creatorPackage, false, callingUid);
++    }
  
 -        int callingUid = Binder.getCallingUid();
++    private void addCreatorToken(@Nullable Intent intent, String creatorPackage,
++            boolean alwaysStamp, int callingUid) {
++        if (intent == null) return;
          if (((intent.getExtendedFlags() & Intent.EXTENDED_FLAG_NESTED_INTENT_KEYS_COLLECTED) == 0)
                  && intent.getExtras() != null && intent.getExtras().hasIntent()) {
-             Slog.wtf(
+             Slog.w(
 diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
-index 7625683d2b6dc207a71a1eb19045c808840d21a8..780f833efae5ff15244364c13ec03e6529b5b934 100644
+index b3844c359fc4f5cf4c2b733a80947fd4a2dbb0ea..4e40e396d93e663463d5cae9383dc14c7c6c1dd0 100644
 --- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
 +++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
-@@ -1805,6 +1805,9 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+@@ -1833,6 +1833,9 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
              userId = UserHandle.getUserId(sourceRecord.app.mUid);
          }
  

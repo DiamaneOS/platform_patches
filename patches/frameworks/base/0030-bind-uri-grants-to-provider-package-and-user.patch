@@ -1,8 +1,8 @@
 diff --git a/services/core/java/com/android/server/uri/UriGrantsManagerService.java b/services/core/java/com/android/server/uri/UriGrantsManagerService.java
-index 895781c5d2b69e24835d66eb01e776ff7d95d4e9..1437b12960619b923b75481714d2f767be9f1508 100644
+index df714370c56cf4c5d9f6b4e8e340d47abcec9044..9ca3fd78c985c14f184cc67580842b8fafe39286 100644
 --- a/services/core/java/com/android/server/uri/UriGrantsManagerService.java
 +++ b/services/core/java/com/android/server/uri/UriGrantsManagerService.java
-@@ -586,9 +586,10 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
+@@ -603,9 +603,10 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
          final ArrayMap<GrantUri, UriPermission> perms = mGrantedUriPermissions.get(callingUid);
          if (perms != null) {
              for (int i = perms.size() - 1; i >= 0; i--) {
@@ -16,7 +16,7 @@ index 895781c5d2b69e24835d66eb01e776ff7d95d4e9..1437b12960619b923b75481714d2f767
                          return true;
                      }
                  }
-@@ -1507,7 +1508,7 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
+@@ -1543,7 +1544,7 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
              // Require they hold a strong enough Uri permission
              final boolean res;
              synchronized (mLock) {
@@ -25,16 +25,16 @@ index 895781c5d2b69e24835d66eb01e776ff7d95d4e9..1437b12960619b923b75481714d2f767
              }
              if (!res) {
                  if (android.Manifest.permission.MANAGE_DOCUMENTS.equals(pi.readPermission)) {
-@@ -1580,7 +1581,7 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
- 
+@@ -1626,7 +1627,7 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
          // Check if it has explicitly granted permissions to the URI
+         boolean hasPermission = false;
          synchronized (mLock) {
--            return checkUriPermissionLocked(grantUri, uid, modeFlags);
-+            return checkUriPermissionLocked(grantUri, uid, modeFlags, pi.packageName);
+-            hasPermission = checkUriPermissionLocked(grantUri, uid, modeFlags);
++            hasPermission = checkUriPermissionLocked(grantUri, uid, modeFlags, pi.packageName);
          }
-     }
- 
-@@ -1594,7 +1595,8 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
+         hasPermission = hasPermission && isUriPermissionCheckAllowedByDlp(grantUri, uid, modeFlags);
+         return hasPermission;
+@@ -1642,7 +1643,8 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
      }
  
      @GuardedBy("mLock")
@@ -44,7 +44,7 @@ index 895781c5d2b69e24835d66eb01e776ff7d95d4e9..1437b12960619b923b75481714d2f767
          final boolean persistable = (modeFlags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0;
          final int minStrength = persistable ? UriPermission.STRENGTH_PERSISTABLE
                  : UriPermission.STRENGTH_OWNED;
-@@ -1607,9 +1609,12 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
+@@ -1655,9 +1657,12 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
          final ArrayMap<GrantUri, UriPermission> perms = mGrantedUriPermissions.get(uid);
          if (perms == null) return false;
  
@@ -58,7 +58,7 @@ index 895781c5d2b69e24835d66eb01e776ff7d95d4e9..1437b12960619b923b75481714d2f767
              return true;
          }
  
-@@ -1617,7 +1622,9 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
+@@ -1665,7 +1670,9 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
          final int N = perms.size();
          for (int i = 0; i < N; i++) {
              final UriPermission perm = perms.valueAt(i);
@@ -69,7 +69,7 @@ index 895781c5d2b69e24835d66eb01e776ff7d95d4e9..1437b12960619b923b75481714d2f767
                      && perm.getStrength(modeFlags) >= minStrength) {
                  return true;
              }
-@@ -1818,9 +1825,13 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
+@@ -1871,11 +1878,15 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
                  return UriGrantsManagerService.this.checkContentUriPermissionFullUnlocked(grantUri,
                          uid, modeFlags);
              }
@@ -77,10 +77,12 @@ index 895781c5d2b69e24835d66eb01e776ff7d95d4e9..1437b12960619b923b75481714d2f767
 +            final ProviderInfo provider = getProviderInfo(grantUri.uri.getAuthority(),
 +                    grantUri.sourceUserId, MATCH_DIRECT_BOOT_AUTO, SYSTEM_UID);
 +            final String sourcePackage = provider == null ? null : provider.packageName;
+             boolean hasPermission = false;
              synchronized (mLock) {
-                 return UriGrantsManagerService.this.checkUriPermissionLocked(grantUri, uid,
--                        modeFlags);
-+                        modeFlags, sourcePackage);
+                 hasPermission =
+                         UriGrantsManagerService.this.checkUriPermissionLocked(
+-                                grantUri, uid, modeFlags);
++                                grantUri, uid, modeFlags, sourcePackage);
              }
-         }
- 
+             hasPermission =
+                     hasPermission && isUriPermissionCheckAllowedByDlp(grantUri, uid, modeFlags);

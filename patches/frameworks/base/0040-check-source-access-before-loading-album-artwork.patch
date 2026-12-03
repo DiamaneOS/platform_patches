@@ -1,8 +1,8 @@
 diff --git a/packages/SystemUI/src/com/android/systemui/media/controls/domain/pipeline/MediaDataLoader.kt b/packages/SystemUI/src/com/android/systemui/media/controls/domain/pipeline/MediaDataLoader.kt
-index 257767622086f5f486326a27bc335e3f4e797a4c..f3a47295f045527e8d33feced00090e65544aa86 100644
+index e5ad01a64bb0a360f63cf3a3c18e7992f1cae484..66e985cff53ed768549e0021fd2e1f8a17078520 100644
 --- a/packages/SystemUI/src/com/android/systemui/media/controls/domain/pipeline/MediaDataLoader.kt
 +++ b/packages/SystemUI/src/com/android/systemui/media/controls/domain/pipeline/MediaDataLoader.kt
-@@ -22,7 +22,6 @@ import android.app.Notification
+@@ -23,7 +23,6 @@ import android.app.Notification
  import android.app.Notification.EXTRA_SUBSTITUTE_APP_NAME
  import android.app.PendingIntent
  import android.app.StatusBarManager
@@ -10,38 +10,11 @@ index 257767622086f5f486326a27bc335e3f4e797a4c..f3a47295f045527e8d33feced00090e6
  import android.content.ContentProvider
  import android.content.ContentResolver
  import android.content.Context
-@@ -206,7 +205,9 @@ constructor(
-             coroutineContext.ensureActive()
- 
-             // Album art
--            var artworkBitmap = metadata?.let { loadBitmapFromUri(it, sbn.user) }
-+            var artworkBitmap = metadata?.let {
-+                loadBitmapFromUri(it, sbn.user.identifier, sbn.uid, sbn.packageName)
-+            }
-             if (artworkBitmap == null) {
-                 artworkBitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-             }
-@@ -453,11 +454,13 @@ constructor(
-     }
- 
-     /** Load a bitmap from the various Art metadata URIs */
--    private suspend fun loadBitmapFromUri(metadata: MediaMetadata, user: UserHandle): Bitmap? {
-+    private suspend fun loadBitmapFromUri(
-+        metadata: MediaMetadata, userId: Int, appUid: Int, packageName: String,
-+    ): Bitmap? {
-         for (uri in ART_URIS) {
-             val uriString = metadata.getString(uri)
-             if (!TextUtils.isEmpty(uriString)) {
--                val albumArt = loadBitmapFromUriAsUser(Uri.parse(uriString), user)
-+                val albumArt = loadBitmapFromUriChecked(Uri.parse(uriString), userId, appUid, packageName)
-                 // If we got cancelled during slow album art load, cancel the rest of the process.
-                 coroutineContext.ensureActive()
-                 if (albumArt != null) {
-@@ -507,14 +510,16 @@ constructor(
+@@ -520,14 +519,17 @@ constructor(
          packageName: String,
      ): Bitmap? {
          try {
--            val ugm = UriGrantsManager.getService()
+-            val ugm = uriGrantsManager ?: UriGrantsManager.getService()
 -            ugm.checkGrantUriPermission_ignoreNonSystem(
 -                appUid,
 -                packageName,
@@ -51,10 +24,11 @@ index 257767622086f5f486326a27bc335e3f4e797a4c..f3a47295f045527e8d33feced00090e6
 -            )
 +            if (uri.scheme != ContentResolver.SCHEME_ANDROID_RESOURCE) {
 +                if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
++                if (appUid < 0) return null
 +                val qualifiedUri = ContentProvider.maybeAddUserId(uri, userId)
 +                if (context.checkContentUriPermissionFull(
 +                        qualifiedUri, -1, appUid, Intent.FLAG_GRANT_READ_URI_PERMISSION,
-+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
++                    ) != PackageManager.PERMISSION_GRANTED) {
 +                    Log.w(TAG, "Artwork URI denied for $packageName")
 +                    return null
 +                }

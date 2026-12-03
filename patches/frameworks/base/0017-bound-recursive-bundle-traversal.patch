@@ -1,18 +1,18 @@
 diff --git a/core/java/android/os/BaseBundle.java b/core/java/android/os/BaseBundle.java
-index ab670c016efe88637b01d5b370e18f84789d8afa..05949adcf7ceee06da245713552ebc4c92719e00 100644
+index f392d94bea6f7c806b9284c39a3c5acda4b6f8e6..12295cc82f37789f6cb35454bab8cb0f09fd62f8 100644
 --- a/core/java/android/os/BaseBundle.java
 +++ b/core/java/android/os/BaseBundle.java
-@@ -54,6 +54,7 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
-     /** @hide */
+@@ -56,6 +56,7 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
+     @Hide
      protected static final String TAG = "Bundle";
      static final boolean DEBUG = false;
 +    static final int MAX_NESTED_BUNDLE_DEPTH = 100;
  
      /**
       * Keep them in sync with frameworks/native/libs/binder/PersistableBundle.cpp.
-@@ -224,6 +225,10 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
-      * @hide
+@@ -269,6 +270,10 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
       */
+     @Hide
      BaseBundle(BaseBundle from, boolean deep) {
 +        this(from, deep, 0);
 +    }
@@ -20,8 +20,8 @@ index ab670c016efe88637b01d5b370e18f84789d8afa..05949adcf7ceee06da245713552ebc4c
 +    BaseBundle(BaseBundle from, boolean deep, int depth) {
          synchronized (from) {
              mClassLoader = from.mClassLoader;
- 
-@@ -238,7 +243,7 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
+             mFlags = from.mFlags;
+@@ -284,7 +289,7 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
                      final int n = fromMap.size();
                      mMap = new ArrayMap<>(n);
                      for (int i = 0; i < n; i++) {
@@ -30,7 +30,7 @@ index ab670c016efe88637b01d5b370e18f84789d8afa..05949adcf7ceee06da245713552ebc4c
                      }
                  }
              } else {
-@@ -698,16 +703,16 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
+@@ -723,16 +728,16 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
          mMap.clear();
      }
  
@@ -52,7 +52,7 @@ index ab670c016efe88637b01d5b370e18f84789d8afa..05949adcf7ceee06da245713552ebc4c
          } else if (value.getClass().isArray()) {
              if (value instanceof int[]) {
                  return ((int[])value).clone();
-@@ -730,11 +735,11 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
+@@ -755,11 +760,11 @@ public class BaseBundle implements Parcel.ClassLoaderProvider {
          return value;
      }
  
@@ -67,10 +67,10 @@ index ab670c016efe88637b01d5b370e18f84789d8afa..05949adcf7ceee06da245713552ebc4c
          return out;
      }
 diff --git a/core/java/android/os/Bundle.java b/core/java/android/os/Bundle.java
-index db27dd5f41fa46236c661bf57382954a32f05543..d2c42624adb5e598acb4199dca246a03ece60c65 100644
+index 96f2a5ae8d69a931f8e7ede16e9438d902016b27..2eaab9a0ca6c8e040adf3a0d712e96c806e0c37f 100644
 --- a/core/java/android/os/Bundle.java
 +++ b/core/java/android/os/Bundle.java
-@@ -190,6 +190,10 @@ public final class Bundle extends BaseBundle implements Cloneable, Parcelable {
+@@ -193,6 +193,10 @@ public final class Bundle extends BaseBundle implements Cloneable, Parcelable {
          super(from, deep);
      }
  
@@ -95,10 +95,10 @@ index db27dd5f41fa46236c661bf57382954a32f05543..d2c42624adb5e598acb4199dca246a03
  
      /**
 diff --git a/core/java/android/os/PersistableBundle.java b/core/java/android/os/PersistableBundle.java
-index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee466b0787 100644
+index b41fdb1e9f0f05ccd5d773b043188552d25764bd..5f8438609a2099c27acc6994698c73912af906ed 100644
 --- a/core/java/android/os/PersistableBundle.java
 +++ b/core/java/android/os/PersistableBundle.java
-@@ -195,6 +195,10 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+@@ -181,6 +181,10 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
          super(from, deep);
      }
  
@@ -108,8 +108,8 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
 +
      /**
       * Make a PersistableBundle for a single key/value pair.
-      *
-@@ -223,7 +227,11 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+      */
+@@ -208,7 +212,11 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
       * are referenced as-is and not copied in any way.
       */
      public PersistableBundle deepCopy() {
@@ -122,7 +122,7 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
      }
  
      /**
-@@ -278,10 +286,15 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+@@ -263,10 +271,15 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
      @Override
      public void writeUnknownObject(Object v, String name, TypedXmlSerializer out)
              throws XmlPullParserException, IOException {
@@ -139,9 +139,9 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
              out.endTag(null, TAG_PERSISTABLEMAP);
          } else {
              throw new XmlPullParserException("Unknown Object o=" + v);
-@@ -295,6 +308,14 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+@@ -280,6 +293,14 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
  
-     /** @hide */
+     @Hide
      public void saveToXml(TypedXmlSerializer out) throws IOException, XmlPullParserException {
 +        saveToXml(out, 0);
 +    }
@@ -154,7 +154,7 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
          unparcel();
          // Explicitly drop invalid types an attacker may have added before persisting.
          for (int i = mMap.size() - 1; i >= 0; --i) {
-@@ -305,7 +326,8 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+@@ -290,7 +311,8 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
                  mMap.removeAt(i);
              }
          }
@@ -164,9 +164,9 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
      }
  
      /**
-@@ -318,6 +340,11 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
-      * @hide
+@@ -302,6 +324,11 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
       */
+     @Hide
      public boolean isBundleContentsWithinLengthLimit(int limit) {
 +        return isBundleContentsWithinLengthLimit(limit, 0);
 +    }
@@ -176,7 +176,7 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
          unparcel();
          if (mMap == null) {
              return true;
-@@ -338,7 +365,7 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+@@ -322,7 +349,7 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
                      }
                  }
              } else if (value instanceof PersistableBundle
@@ -185,10 +185,10 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
                  return false;
              }
          }
-@@ -346,12 +373,22 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+@@ -330,12 +357,22 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
      }
  
-     /** @hide */
+     @Hide
 -    static class MyReadMapCallback implements  XmlUtils.ReadMapCallback {
 +    static class MyReadMapCallback implements XmlUtils.ReadMapCallback {
 +        private final int mDepth;
@@ -210,8 +210,8 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
              }
              throw new XmlPullParserException("Unknown tag=" + tag);
          }
-@@ -389,6 +426,14 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
-     /** @hide */
+@@ -373,6 +410,14 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+     @Hide
      public static PersistableBundle restoreFromXml(TypedXmlPullParser in) throws IOException,
              XmlPullParserException {
 +        return restoreFromXml(in, 0);
@@ -225,7 +225,7 @@ index 3d76934f09b9d8798183e4089c3ea5b9fbefc4b8..9dc387944a9d556297ec65396c71b4ee
          final int outerDepth = in.getDepth();
          final String startTag = in.getName();
          final String[] tagName = new String[1];
-@@ -400,7 +445,7 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
+@@ -384,7 +429,7 @@ public final class PersistableBundle extends BaseBundle implements Cloneable, Pa
                  // input invalid data in the persisted file.
                  return new PersistableBundle((ArrayMap<String, Object>)
                          XmlUtils.readThisArrayMapXml(in, startTag, tagName,

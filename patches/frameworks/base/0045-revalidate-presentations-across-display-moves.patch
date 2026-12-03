@@ -1,8 +1,8 @@
 diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
-index c55085d3e41615f1d8c182078ba0319e3d391306..6ccdae123891e0fcb735ed411966db7b4cdc6393 100644
+index 3971bc4fd11737d98bd66f6fa62de31650cc5394..810656f6dff96ebbea98154c4e474a8c54d7df03 100644
 --- a/services/core/java/com/android/server/wm/DisplayContent.java
 +++ b/services/core/java/com/android/server/wm/DisplayContent.java
-@@ -1852,6 +1852,12 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -1930,6 +1930,12 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
          if (prevDc == this) {
              return;
          }
@@ -16,10 +16,19 @@ index c55085d3e41615f1d8c182078ba0319e3d391306..6ccdae123891e0fcb735ed411966db7b
              if (prevDc.mTokenMap.remove(token.token) != null && token.asActivityRecord() == null) {
                  // Removed the token from the map, but made sure it's not an app token before
 diff --git a/services/core/java/com/android/server/wm/PresentationController.java b/services/core/java/com/android/server/wm/PresentationController.java
-index 3f594a0f18486552f1de9be61782adf29a7bf957..6808704ad753c761f0cda7c488a4d5ec5b1de1d3 100644
+index d3ef576ae63e8560f2ff8a4fc12a5cd9a1a33e43..eadb035c696222c7a96db911e866b2a9fe9c9a1b 100644
 --- a/services/core/java/com/android/server/wm/PresentationController.java
 +++ b/services/core/java/com/android/server/wm/PresentationController.java
-@@ -118,7 +118,8 @@ class PresentationController implements DisplayManager.DisplayListener {
+@@ -87,7 +87,7 @@ class PresentationController implements DisplayManager.DisplayListener {
+         return presentation != null && presentation.mWin.mToken.isVisibleRequested();
+     }
+ 
+-    private boolean canPresent(@NonNull WindowState win, @NonNull DisplayContent displayContent) {
++    boolean canPresent(@NonNull WindowState win, @NonNull DisplayContent displayContent) {
+         return canPresent(win, displayContent, win.mAttrs.type, win.getPid(), win.getUid());
+     }
+ 
+@@ -129,7 +129,8 @@ class PresentationController implements DisplayManager.DisplayListener {
          for (int i = 0; i < displayContent.mWmService.mRoot.mChildren.size(); i++) {
              final DisplayContent dc = displayContent.mWmService.mRoot.mChildren.get(i);
              if (displayContent.mDisplayId != dc.mDisplayId
@@ -29,7 +38,7 @@ index 3f594a0f18486552f1de9be61782adf29a7bf957..6808704ad753c761f0cda7c488a4d5ec
                  allDisplaysArePresenting = false;
                  break;
              }
-@@ -202,21 +203,37 @@ class PresentationController implements DisplayManager.DisplayListener {
+@@ -219,21 +220,37 @@ class PresentationController implements DisplayManager.DisplayListener {
          win.mWmService.mDisplayManagerInternal.onPresentation(displayId, /*isShown=*/ true);
  
          final WindowContainerListener presentationWindowListener = new WindowContainerListener() {
@@ -74,10 +83,10 @@ index 3f594a0f18486552f1de9be61782adf29a7bf957..6808704ad753c761f0cda7c488a4d5ec
              }
          };
          win.mToken.registerWindowContainerListener(presentationWindowListener);
-@@ -227,9 +244,11 @@ class PresentationController implements DisplayManager.DisplayListener {
-         if (hostTask != null) {
+@@ -245,9 +262,11 @@ class PresentationController implements DisplayManager.DisplayListener {
              hostTaskListener = new WindowContainerListener() {
-                 public void onDisplayChanged(DisplayContent dc) {
+                 @Override
+                 public void onDisplayChanged(@NonNull DisplayContent dc) {
 -                    final Presentation presentation = mPresentations.get(dc.getDisplayId());
 -                    if (presentation != null && !canPresent(presentation.mWin, dc)) {
 -                        removePresentation(dc.mDisplayId, "host task moved to display "
@@ -90,10 +99,10 @@ index 3f594a0f18486552f1de9be61782adf29a7bf957..6808704ad753c761f0cda7c488a4d5ec
                      }
                  }
 diff --git a/services/core/java/com/android/server/wm/WindowManagerService.java b/services/core/java/com/android/server/wm/WindowManagerService.java
-index ea99d989a5aafbfa2bacffdcaf36df7e772dffa5..64ba5e4c7fce4d35ab07207795487a4f81bcb65c 100644
+index bf32835f05a6834f13ceeb247b2b974ff31a2a02..951a224c73e99b70f498698548aefd3ceb6b569c 100644
 --- a/services/core/java/com/android/server/wm/WindowManagerService.java
 +++ b/services/core/java/com/android/server/wm/WindowManagerService.java
-@@ -3432,6 +3432,14 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -3450,6 +3450,15 @@ public class WindowManagerService extends IWindowManager.Stub
          // If the WindowContext associate a WindowToken created by the WindowContext, reparent the
          // WindowToken as well.
          final WindowToken token = container != null ? container.asWindowToken() : null;
@@ -102,7 +111,8 @@ index ea99d989a5aafbfa2bacffdcaf36df7e772dffa5..64ba5e4c7fce4d35ab07207795487a4f
 +        final WindowState win = token != null ? token.getTopChild() : null;
 +        if (!display.hasAccess(callingUid)
 +                || ((windowType == TYPE_PRESENTATION || windowType == TYPE_PRIVATE_PRESENTATION)
-+                    && !mPresentationController.canPresent(win, display, windowType, callingUid))) {
++                    && !mPresentationController.canPresent(
++                            win, display, windowType, callingPid, callingUid))) {
 +            return false;
 +        }
          // TODO(b/404532651): Checks if we should reparent system managed WindowToken as well.

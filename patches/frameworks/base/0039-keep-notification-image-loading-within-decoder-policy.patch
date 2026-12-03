@@ -1,8 +1,8 @@
 diff --git a/core/java/com/android/internal/widget/BigPictureNotificationImageView.java b/core/java/com/android/internal/widget/BigPictureNotificationImageView.java
-index 7426c92b5a61cc7a1f9d41ecedea2572f7999ca1..425a5063e199751b87286d2dadb39113f63460a4 100644
+index c8f5bb12a3e1b7437bc36107b958ffc094c10a2c..4c5e9fe0eed6c8ea7f9654c95807b056927ef6de 100644
 --- a/core/java/com/android/internal/widget/BigPictureNotificationImageView.java
 +++ b/core/java/com/android/internal/widget/BigPictureNotificationImageView.java
-@@ -138,18 +138,7 @@ public class BigPictureNotificationImageView extends ImageView implements
+@@ -144,18 +144,7 @@ public class BigPictureNotificationImageView extends ImageView implements
      private Drawable loadImage(Icon icon) {
          if (icon == null) return null;
  
@@ -23,17 +23,17 @@ index 7426c92b5a61cc7a1f9d41ecedea2572f7999ca1..425a5063e199751b87286d2dadb39113
      }
  }
 diff --git a/core/java/com/android/internal/widget/CachingIconView.java b/core/java/com/android/internal/widget/CachingIconView.java
-index 3c3221b172f9f641d7a5711960cd6b4e67012d93..51b3a6dd76d2ffdb18f62185101dbb12052d5054 100644
+index 3c3221b172f9f641d7a5711960cd6b4e67012d93..6b908f7254f86c9f50371eea0566e0d36f4e00c1 100644
 --- a/core/java/com/android/internal/widget/CachingIconView.java
 +++ b/core/java/com/android/internal/widget/CachingIconView.java
-@@ -22,6 +22,7 @@ import android.annotation.DrawableRes;
+@@ -21,6 +21,7 @@ import static com.android.internal.widget.ColoredIconHelper.applyGrayTint;
+ import android.annotation.DrawableRes;
  import android.annotation.Nullable;
  import android.compat.annotation.UnsupportedAppUsage;
- import android.content.Context;
 +import android.content.ContentResolver;
+ import android.content.Context;
  import android.content.res.Configuration;
  import android.content.res.TypedArray;
- import android.graphics.Bitmap;
 @@ -38,6 +39,7 @@ import android.widget.RemoteViews;
  
  import com.android.internal.R;
@@ -123,7 +123,7 @@ index 3c3221b172f9f641d7a5711960cd6b4e67012d93..51b3a6dd76d2ffdb18f62185101dbb12
              return () -> setImageDrawable(drawable);
          }
 diff --git a/core/java/com/android/internal/widget/LocalImageResolver.java b/core/java/com/android/internal/widget/LocalImageResolver.java
-index 71dbbe06ba73ca9d1e4e3f81e6f111b2c418bbe0..1a79d8390cc413a5142c5cd82723ab0e59c5500e 100644
+index d85740d695a9783f8cd96301360ede1dd854f729..84c999ba05ccb26ff13a9b70362b4088e590bcfa 100644
 --- a/core/java/com/android/internal/widget/LocalImageResolver.java
 +++ b/core/java/com/android/internal/widget/LocalImageResolver.java
 @@ -34,6 +34,7 @@ import android.util.Size;
@@ -236,7 +236,7 @@ index 71dbbe06ba73ca9d1e4e3f81e6f111b2c418bbe0..1a79d8390cc413a5142c5cd82723ab0e
 +        ImagePolicyException(String message) { super(message); }
 +    }
 +
-     private static void checkHeader(ImageDecoder.ImageInfo info) {
+     private static void checkHeader(ImageDecoder.ImageInfo info) throws RuntimeException {
          final Size size = info.getSize();
  
 @@ -293,14 +309,14 @@ public class LocalImageResolver {

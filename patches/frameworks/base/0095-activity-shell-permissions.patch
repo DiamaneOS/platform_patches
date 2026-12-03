@@ -1,8 +1,8 @@
 diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
-index 6a62bed623d60f7448c020403ce952bbf35cde44..5458910e69d7628c17e38944729470f39cac53f2 100644
+index 4b36470916d77c07b0b874b81b232b0a77af099e..3fdff9745e9a561bb7fc480e762e9e5a41440301 100644
 --- a/services/core/java/com/android/server/am/ActivityManagerService.java
 +++ b/services/core/java/com/android/server/am/ActivityManagerService.java
-@@ -19579,6 +19579,7 @@ public class ActivityManagerService extends IActivityManager.Stub
+@@ -20499,6 +20499,7 @@ public class ActivityManagerService extends IActivityManager.Stub
       * all currently running apps.
       */
      void waitForApplicationBarrier(@NonNull PrintWriter pw) {
@@ -11,10 +11,10 @@ index 6a62bed623d60f7448c020403ce952bbf35cde44..5458910e69d7628c17e38944729470f3
          final AtomicInteger pingCount = new AtomicInteger(0);
          final AtomicInteger pongCount = new AtomicInteger(0);
 diff --git a/services/core/java/com/android/server/am/ActivityManagerShellCommand.java b/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
-index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31ce460d2b 100644
+index 287ac5b0be53634008a825fe3096643b45a012ff..e01458b8cecdd77bd48b8dd4d02a6d4d53568b3f 100644
 --- a/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
 +++ b/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
-@@ -525,6 +525,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -521,6 +521,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
      }
  
      int runSetAppZygotePreloadTimeout(PrintWriter pw) throws RemoteException {
@@ -23,7 +23,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          final String timeout = getNextArgRequired();
          final int timeoutMs = Integer.parseInt(timeout);
  
-@@ -1433,6 +1435,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -1439,6 +1441,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
  
      @NeverCompile
      int runCompact(PrintWriter pw) throws RemoteException {
@@ -32,7 +32,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          ProcessRecord app;
          String op = getNextArgRequired();
          boolean isFullCompact = op.equals("full");
-@@ -1499,6 +1503,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -1505,6 +1509,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
  
      @NeverCompile
      int runFreeze(PrintWriter pw, boolean freeze) throws RemoteException {
@@ -41,7 +41,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          String freezerOpt = getNextOption();
          boolean isSticky = false;
  
-@@ -1527,6 +1533,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -1533,6 +1539,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
  
      @NeverCompile
      int isFrozen(PrintWriter pw) throws RemoteException {
@@ -50,7 +50,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          ProcessRecord proc = getProcessFromShell();
          if (proc == null) {
              return -1;
-@@ -3253,6 +3261,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -3263,6 +3271,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
      }
  
      int runIsUserStopped(PrintWriter pw) {
@@ -59,7 +59,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          int userId = UserHandle.parseUserArg(getNextArgRequired());
          boolean stopped = mInternal.isUserStopped(userId);
          pw.println(stopped);
-@@ -4248,6 +4258,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -4258,6 +4268,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
      }
  
      int runRefreshSettingsCache() throws RemoteException {
@@ -68,7 +68,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          mInternal.refreshSettingsCache();
          return 0;
      }
-@@ -4600,6 +4612,13 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -4597,6 +4609,13 @@ final class ActivityManagerShellCommand extends ShellCommand {
  
      // TODO(b/203105544) STOPSHIP - For debugging only, to be removed before shipping.
      private int runSetBgAbusiveUids(PrintWriter pw) throws RemoteException {
@@ -82,7 +82,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          final String arg = getNextArg();
          final AppBatteryTracker batteryTracker =
                  mInternal.mAppRestrictionController.getAppStateTracker(AppBatteryTracker.class);
-@@ -4641,6 +4660,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -4638,6 +4657,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
      }
  
      private int runListBgExemptionsConfig(PrintWriter pw) throws RemoteException {
@@ -91,7 +91,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          final ArraySet<String> sysConfigs = mInternal.mAppRestrictionController
                  .mBgRestrictionExemptioFromSysConfig;
          if (sysConfigs != null) {
-@@ -4770,6 +4791,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -4767,6 +4788,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
      }
  
      int runResetDropboxRateLimiter() throws RemoteException {
@@ -100,7 +100,7 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          mInternal.resetDropboxRateLimiter();
          return 0;
      }
-@@ -4784,6 +4807,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+@@ -4781,6 +4804,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
      }
  
      int runClearBadProcess(PrintWriter pw) throws RemoteException {
@@ -109,12 +109,3 @@ index f858fe6818a15917168fb3e36a4b4673613532cd..5c0da96cda426be4c6da4467c935cc31
          int userId = UserHandle.USER_CURRENT;
          String opt;
          while ((opt = getNextOption()) != null) {
-@@ -4816,6 +4841,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
-     }
- 
-     int runMemoryLimiter(PrintWriter pw) {
-+        mInternal.enforceCallingPermission(android.Manifest.permission.SET_PROCESS_LIMIT,
-+                "memory-limiter");
-         try {
-             String cmd = getNextArgRequired();
-             MemoryLimiter limiter = mInternal.getMemoryLimiter();

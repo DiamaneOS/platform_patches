@@ -1,8 +1,8 @@
 diff --git a/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java b/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java
-index 4a0d57f5508612753efbd03de166c6be8f165d2f..2974c708154b00966f7455252f212595d4ba25b1 100644
+index 355992951969398df9e132dd3f123b36f651b205..34af7913047f26bfdfe169744e117bd39e98b7f2 100644
 --- a/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java
 +++ b/apex/blobstore/service/java/com/android/server/blob/BlobMetadata.java
-@@ -224,9 +224,9 @@ class BlobMetadata {
+@@ -227,9 +227,9 @@ class BlobMetadata {
          }
      }
  
@@ -14,7 +14,7 @@ index 4a0d57f5508612753efbd03de166c6be8f165d2f..2974c708154b00966f7455252f212595
          }
      }
  
-@@ -829,9 +829,9 @@ class BlobMetadata {
+@@ -887,9 +887,9 @@ class BlobMetadata {
                      UserHandle.getUserId(uid));
              this.descriptionResEntryName = getResourceEntryName(packageResources, descriptionResId);
              this.expiryTimeMillis = expiryTimeMillis;
@@ -26,7 +26,7 @@ index 4a0d57f5508612753efbd03de166c6be8f165d2f..2974c708154b00966f7455252f212595
          }
  
          Leasee(String packageName, int uid, @Nullable String descriptionResEntryName,
-@@ -839,7 +839,7 @@ class BlobMetadata {
+@@ -897,7 +897,7 @@ class BlobMetadata {
              super(packageName, uid);
              this.descriptionResEntryName = descriptionResEntryName;
              this.expiryTimeMillis = expiryTimeMillis;
@@ -35,7 +35,7 @@ index 4a0d57f5508612753efbd03de166c6be8f165d2f..2974c708154b00966f7455252f212595
          }
  
          @Nullable
-@@ -888,7 +888,7 @@ class BlobMetadata {
+@@ -946,7 +946,7 @@ class BlobMetadata {
          private String getDescriptionToDump(@NonNull Context context) {
              String desc = getDescription(context, descriptionResEntryName, packageName,
                      UserHandle.getUserId(uid));
@@ -45,24 +45,28 @@ index 4a0d57f5508612753efbd03de166c6be8f165d2f..2974c708154b00966f7455252f212595
              }
              return desc == null ? "<none>" : desc;
 diff --git a/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java b/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java
-index 754924fb88563376246d2b03e86252e529117332..dd0f99cffa49321cd67c0b33bc59fe0e549b2230 100644
+index f62adf815a6109efe0d06f21b0ed4efbb96e1da5..0c7f2ff502e2a527422136a00d4a33929d18f0d4 100644
 --- a/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java
 +++ b/apex/blobstore/service/java/com/android/server/blob/BlobStoreManagerService.java
-@@ -462,6 +462,13 @@ public class BlobStoreManagerService extends SystemService {
+@@ -59,7 +59,6 @@ import android.app.ActivityManagerInternal;
+ import android.app.StatsManager;
+ import android.app.blob.BlobHandle;
+ import android.app.blob.BlobInfo;
+-import android.app.blob.Flags;
+ import android.app.blob.IBlobStoreManager;
+ import android.app.blob.IBlobStoreSession;
+ import android.app.blob.LeaseInfo;
+@@ -463,8 +462,7 @@ public class BlobStoreManagerService extends SystemService {
                  throw new LimitExceededException("Too many leased blobs for the caller: "
                          + leasesCount);
              }
+-            if (Flags.throwOnPastLeaseExpiry()
+-                    && leaseExpiryTimeMillis != 0
 +            if (leaseExpiryTimeMillis != 0
-+                    && leaseExpiryTimeMillis < System.currentTimeMillis()) {
-+                FrameworkStatsLog.write(FrameworkStatsLog.BLOB_LEASED, callingUid,
-+                        INVALID_BLOB_ID, INVALID_BLOB_SIZE,
-+                        FrameworkStatsLog.BLOB_LEASED__RESULT__LEASE_EXPIRY_INVALID);
-+                throw new IllegalArgumentException("Lease expiry cannot be in the past");
-+            }
-             if (leaseExpiryTimeMillis != 0 && blobHandle.expiryTimeMillis != 0
-                     && leaseExpiryTimeMillis > blobHandle.expiryTimeMillis) {
+                     && leaseExpiryTimeMillis < System.currentTimeMillis()) {
                  FrameworkStatsLog.write(FrameworkStatsLog.BLOB_LEASED, callingUid,
-@@ -891,8 +898,13 @@ public class BlobStoreManagerService extends SystemService {
+                         INVALID_BLOB_ID, INVALID_BLOB_SIZE,
+@@ -901,8 +899,13 @@ public class BlobStoreManagerService extends SystemService {
              XmlUtils.writeIntAttribute(out, ATTR_VERSION, XML_VERSION_CURRENT);
  
              for (int i = 0, count = mBlobsMap.size(); i < count; ++i) {
@@ -77,7 +81,7 @@ index 754924fb88563376246d2b03e86252e529117332..dd0f99cffa49321cd67c0b33bc59fe0e
                  out.endTag(null, TAG_BLOB);
              }
  
-@@ -929,6 +941,7 @@ public class BlobStoreManagerService extends SystemService {
+@@ -939,6 +942,7 @@ public class BlobStoreManagerService extends SystemService {
              in.setInput(fis, StandardCharsets.UTF_8.name());
              XmlUtils.beginDocument(in, TAG_BLOBS);
              final int version = XmlUtils.readIntAttribute(in, ATTR_VERSION);
@@ -85,7 +89,7 @@ index 754924fb88563376246d2b03e86252e529117332..dd0f99cffa49321cd67c0b33bc59fe0e
              while (true) {
                  XmlUtils.nextElement(in);
                  if (in.getEventType() == XmlPullParser.END_DOCUMENT) {
-@@ -938,6 +951,16 @@ public class BlobStoreManagerService extends SystemService {
+@@ -948,6 +952,16 @@ public class BlobStoreManagerService extends SystemService {
                  if (TAG_BLOB.equals(in.getName())) {
                      final BlobMetadata blobMetadata = BlobMetadata.createFromXml(
                              in, version, mContext);
@@ -102,7 +106,7 @@ index 754924fb88563376246d2b03e86252e529117332..dd0f99cffa49321cd67c0b33bc59fe0e
                      blobMetadata.removeCommittersFromUnknownPkgs(allPackages);
                      blobMetadata.removeLeaseesFromUnknownPkgs(allPackages);
                      mCurrentMaxSessionId = Math.max(mCurrentMaxSessionId, blobMetadata.getBlobId());
-@@ -958,6 +981,9 @@ public class BlobStoreManagerService extends SystemService {
+@@ -968,6 +982,9 @@ public class BlobStoreManagerService extends SystemService {
              if (LOGV) {
                  Slog.v(TAG, "Finished reading blobs data");
              }
