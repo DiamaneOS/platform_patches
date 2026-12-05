@@ -1,0 +1,62 @@
+diff --git a/src/com/android/certinstaller/CertInstallerMain.java b/src/com/android/certinstaller/CertInstallerMain.java
+index 77e818be6b426067f2ee9a8431554bc9783f6cf1..75fec0d2032f3fba8f4d125c0f1a4bf3aa6a8911 100644
+--- a/src/com/android/certinstaller/CertInstallerMain.java
++++ b/src/com/android/certinstaller/CertInstallerMain.java
+@@ -17,6 +17,7 @@
+ package com.android.certinstaller;
+ 
+ import android.app.KeyguardManager;
++import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.net.Uri;
+@@ -83,23 +84,23 @@ public class CertInstallerMain extends PreferenceActivity {
+         final Intent intent = getIntent();
+         final String action = intent.getAction();
+ 
++        /*
++         * There is a special INSTALL_AS_USER action that this activity is
++         * aliased to, and calling it needs a permission. If the caller got
++         * here any other way, remove the extra that only that INSTALL_AS_USER
++         * path accepts. This runs before any action is handled, because the
++         * VIEW path also forwards the extras of this intent.
++         */
++        if (!isLaunchedAsInstallCertAsUser(intent)
++                && intent.hasExtra(Credentials.EXTRA_INSTALL_AS_UID)) {
++            Log.w(TAG, "Ignoring unauthorized certificate installation UID");
++            intent.removeExtra(Credentials.EXTRA_INSTALL_AS_UID);
++        }
++
+         if (Credentials.INSTALL_ACTION.equals(action)
+                 || Credentials.INSTALL_AS_USER_ACTION.equals(action)) {
+             Bundle bundle = intent.getExtras();
+ 
+-            /*
+-             * There is a special INSTALL_AS_USER action that this activity is
+-             * aliased to, but you have to have a permission to call it. If the
+-             * caller got here any other way, remove the extra that we allow in
+-             * that INSTALL_AS_USER path.
+-             */
+-            String calledClass = intent.getComponent().getClassName();
+-            String installAsUserClassName = getPackageName() + INSTALL_CERT_AS_USER_CLASS;
+-            if (bundle != null && !installAsUserClassName.equals(calledClass)) {
+-                bundle.remove(Credentials.EXTRA_INSTALL_AS_UID);
+-                intent.removeExtra(Credentials.EXTRA_INSTALL_AS_UID);
+-            }
+-
+             // If bundle is empty of any actual credentials, ask user to open.
+             // Otherwise, pass extras to CertInstaller to install those credentials.
+             // Either way, we use KeyChain.EXTRA_NAME as the default name if available.
+@@ -121,6 +122,12 @@ public class CertInstallerMain extends PreferenceActivity {
+         }
+     }
+ 
++    private boolean isLaunchedAsInstallCertAsUser(Intent intent) {
++        final ComponentName component = intent.getComponent();
++        return component != null && (getPackageName() + INSTALL_CERT_AS_USER_CLASS)
++                .equals(component.getClassName());
++    }
++
+     private boolean nullOrEmptyBundle(Bundle bundle) {
+         return bundle == null || bundle.isEmpty();
+     }

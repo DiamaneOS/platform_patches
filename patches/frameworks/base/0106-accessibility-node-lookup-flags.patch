@@ -1,0 +1,32 @@
+diff --git a/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java b/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java
+index cc6ccb45c9a580c61e7991615b73f074dc47e843..bccc516bb4c91e1ccc01f21b057909222d8ebec5 100644
+--- a/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java
++++ b/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java
+@@ -773,6 +773,9 @@ abstract class AbstractAccessibilityServiceConnection extends IAccessibilityServ
+                     + callback + ";flags=" + flags + ";interrogatingTid=" + interrogatingTid
+                     + ";arguments=" + arguments);
+         }
++        // The service may only choose how nodes are prefetched. The other fetch flags, such as
++        // the accessibility tool flag, come from the service's own configuration.
++        final int prefetchFlags = flags & AccessibilityNodeInfo.FLAG_PREFETCH_MASK;
+         final int resolvedWindowId;
+         RemoteAccessibilityConnection connection;
+         Region partialInteractiveRegion = Region.obtain();
+@@ -814,14 +817,15 @@ abstract class AbstractAccessibilityServiceConnection extends IAccessibilityServ
+         if (intConnTracingEnabled()) {
+             logTraceIntConn("findAccessibilityNodeInfoByAccessibilityId",
+                     accessibilityNodeId + ";" + partialInteractiveRegion + ";" + interactionId + ";"
+-                    + callback + ";" + (mFetchFlags | flags) + ";" + interrogatingPid + ";"
++                    + callback + ";" + (mFetchFlags | prefetchFlags) + ";" + interrogatingPid + ";"
+                             + interrogatingTid + ";" + spec + ";" + Arrays.toString(transformMatrix)
+                             + ";" + arguments);
+         }
+         try {
+             connection.getRemote().findAccessibilityNodeInfoByAccessibilityId(
+                     accessibilityNodeId, partialInteractiveRegion, interactionId, callback,
+-                    mFetchFlags | flags, interrogatingPid, interrogatingTid, spec, transformMatrix,
++                    mFetchFlags | prefetchFlags, interrogatingPid, interrogatingTid, spec,
++                    transformMatrix,
+                     arguments);
+             return mSecurityPolicy.computeValidReportedPackages(
+                     connection.getPackageName(), connection.getUid());

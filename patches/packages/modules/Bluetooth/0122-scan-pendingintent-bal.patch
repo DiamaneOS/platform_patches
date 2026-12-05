@@ -1,0 +1,70 @@
+diff --git a/android/app/src/com/android/bluetooth/le_scan/ScanController.kt b/android/app/src/com/android/bluetooth/le_scan/ScanController.kt
+index 6d69cd57055c52637c0e3779874cb03d66186668..9edb4d07b69abe431ce98ef0dd671455837834b1 100644
+--- a/android/app/src/com/android/bluetooth/le_scan/ScanController.kt
++++ b/android/app/src/com/android/bluetooth/le_scan/ScanController.kt
+@@ -16,7 +16,9 @@
+ 
+ package com.android.bluetooth.le_scan
+ 
++import android.app.ActivityOptions
+ import android.app.AppOpsManager
++import android.app.BroadcastOptions
+ import android.app.PendingIntent
+ import android.bluetooth.BluetoothDevice
+ import android.bluetooth.BluetoothUtils
+@@ -38,6 +40,7 @@ import android.content.Intent
+ import android.os.BatteryStatsManager
+ import android.os.Binder
+ import android.os.Build
++import android.os.Bundle
+ import android.os.Handler
+ import android.os.HandlerThread
+ import android.os.IBinder
+@@ -570,13 +573,29 @@ constructor(
+                 )
+                 putExtra(BluetoothLeScanner.EXTRA_CALLBACK_TYPE, callbackType)
+             }
+-        pendingIntent.send(adapterService, 0, extrasIntent)
++        pendingIntent.send(
++            adapterService,
++            0,
++            extrasIntent,
++            null,
++            null,
++            null,
++            PENDING_INTENT_OPTIONS,
++        )
+     }
+ 
+     private fun sendErrorByPendingIntent(pendingIntent: PendingIntent, errorCode: Int) {
+         val extrasIntent =
+             Intent().apply { putExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, errorCode) }
+-        pendingIntent.send(adapterService, 0, extrasIntent)
++        pendingIntent.send(
++            adapterService,
++            0,
++            extrasIntent,
++            null,
++            null,
++            null,
++            PENDING_INTENT_OPTIONS,
++        )
+     }
+ 
+     /** Callback method for scanner registration. */
+@@ -1285,6 +1304,15 @@ constructor(
+ 
+         @VisibleForTesting const val SCAN_RESPONSE_TIMEOUT_MS = 5000L
+         private const val SCAN_RESPONSE_STALE_MS = 30000L
++
++        // The receiver of scan results must not be able to start activities with the privileges of
++        // the Bluetooth process.
++        private val PENDING_INTENT_OPTIONS: Bundle =
++            BroadcastOptions.makeBasic()
++                .setPendingIntentBackgroundActivityStartMode(
++                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED
++                )
++                .toBundle()
+     }
+ }
+ 

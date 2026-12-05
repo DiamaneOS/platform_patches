@@ -1,0 +1,72 @@
+diff --git a/services/core/java/com/android/server/wm/Task.java b/services/core/java/com/android/server/wm/Task.java
+index 530fb9adf93ddc58e12d5b0aa0ee7d2274175fcb..a3852fe64d774fe6d37d3b4c04c8e0a3ed5837d1 100644
+--- a/services/core/java/com/android/server/wm/Task.java
++++ b/services/core/java/com/android/server/wm/Task.java
+@@ -3619,18 +3619,7 @@ class Task extends TaskFragment {
+ 
+     @Override
+     void updateSurfaceVisibility(SurfaceControl.Transaction t) {
+-        final boolean visible = isVisible();
+-        if (!visible) {
+-            final Transition collecting = mTransitionController.getCollectingTransition();
+-            if (collecting != null && collecting.mChanges.containsKey(this)) {
+-                // The caller (WindowAnimator) skips visibility updates for containers in a
+-                // transition. However, if a descendant is being collected, this task is included
+-                // in the transition's changes as an ancestor. Do not hide the task in case it has
+-                // a visible child but the task visibility is not changed.
+-                return;
+-            }
+-        }
+-        t.setVisibility(mSurfaceControl, visible);
++        t.setVisibility(mSurfaceControl, isVisible());
+     }
+ 
+     @Override
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index 18b282191a3802e5f51b14c9f9d63d0e1d7058d3..ae5b95cd03406a3823eea3e9a37ebda8af4b204c 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -2411,9 +2411,25 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+     }
+ 
+     void ensureParticipantSurfaceVisibility() {
++        final WindowAnimator animator = mController.mAtm.mWindowManager.mAnimator;
+         for (int i = mParticipants.size() - 1; i >= 0; i--) {
+-            mController.mAtm.mWindowManager.mAnimator.addSurfaceVisibilityUpdate(
+-                    mParticipants.valueAt(i));
++            animator.addSurfaceVisibilityUpdate(mParticipants.valueAt(i));
++        }
++        // Tasks that were collected only as ancestors of a participant also need their
++        // visibility applied once the transition is done.
++        for (int i = mChanges.size() - 1; i >= 0; i--) {
++            final WindowContainer<?> wc = mChanges.keyAt(i);
++            if (wc.asTask() != null) {
++                animator.addSurfaceVisibilityUpdate(wc);
++            }
++        }
++        // The targets added by tryPromote also need to update. Tasks and tokens are already
++        // covered above.
++        for (int i = mTargets.size() - 1; i >= 0; i--) {
++            final WindowContainer<?> wc = mTargets.get(i).mContainer;
++            if (wc.asTask() == null && wc.asWindowToken() == null) {
++                animator.addSurfaceVisibilityUpdate(wc);
++            }
+         }
+     }
+ 
+diff --git a/services/core/java/com/android/server/wm/TransitionController.java b/services/core/java/com/android/server/wm/TransitionController.java
+index 6aeedccd3f7377910214626e0270aa486e2c63d8..3b45c569dd4704fc76727378c2c998d82aeabde0 100644
+--- a/services/core/java/com/android/server/wm/TransitionController.java
++++ b/services/core/java/com/android/server/wm/TransitionController.java
+@@ -1232,11 +1232,6 @@ class TransitionController {
+         // Make sure the surface visibility respects the hierarchy state (updateAnimatingState
+         // should have scheduled a frame to update).
+         record.ensureParticipantSurfaceVisibility();
+-        // The targets added by Transition#tryPromote also need to update.
+-        for (int i = record.mTargets.size() - 1; i >= 0; i--) {
+-            mAtm.mWindowManager.mAnimator.addSurfaceVisibilityUpdate(
+-                    record.mTargets.get(i).mContainer);
+-        }
+     }
+ 
+     /** Called by {@link Transition#finishTransition} if it committed invisible to any activities */

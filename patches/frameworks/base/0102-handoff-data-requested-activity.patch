@@ -1,0 +1,114 @@
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index 4e40e396d93e663463d5cae9383dc14c7c6c1dd0..099a6d7e32010598bd9c0ac54db41da2280af6a8 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -3214,40 +3214,16 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+     private void notifyHandoffTaskDataRequestResultReceived(
+         @NonNull IHandoffTaskDataReceiver receiver,
+         int taskId,
++        @NonNull ActivityRecord activity,
+         @NonNull List<HandoffActivityData> data
+     ) {
+         Objects.requireNonNull(receiver);
++        Objects.requireNonNull(activity);
+         Objects.requireNonNull(data);
+ 
+         Slog.v(TAG, "Returning HandoffActivityData to receiver.");
+-        final Task task;
+-        final ActivityRecord activity;
+-        synchronized (mGlobalLock) {
+-            task = mRootWindowContainer.anyTaskForId(taskId);
+-            activity = task != null ? task.getTopNonFinishingActivity() : null;
+-        }
+-        if (task == null) {
+-            Slog.w(TAG, "No task found for taskId: " + taskId);
+-            mH.post(() -> {
+-                notifyHandoffTaskDataRequestFailed(
+-                        receiver,
+-                        taskId,
+-                        HANDOFF_FAILURE_UNKNOWN_TASK);
+-            });
+-            return;
+-        }
+-
+-        if (activity == null) {
+-            Slog.w(TAG, "No activities found for taskId: " + taskId);
+-            mH.post(() -> {
+-                notifyHandoffTaskDataRequestFailed(
+-                        receiver,
+-                        taskId,
+-                        HANDOFF_FAILURE_EMPTY_TASK);
+-            });
+-            return;
+-        }
+-
++        // Check the data against the activity that was asked for it, not against whatever
++        // activity is on top of the task by the time the data arrives.
+         final String activityPackageName = activity.packageName;
+ 
+         for (HandoffActivityData activityData : data) {
+@@ -3291,6 +3267,10 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+     @Override
+     public void reportHandoffActivityData(IBinder requestToken, List<HandoffActivityData> data) {
+         Slog.v(TAG, "reportHandoffActivityData");
++        if (!(requestToken instanceof PendingHandoffTaskDataRequest)) {
++            Slog.w(TAG, "reportHandoffActivityData: invalid token");
++            return;
++        }
+         final PendingHandoffTaskDataRequest request = (PendingHandoffTaskDataRequest) requestToken;
+         synchronized (mGlobalLock) {
+             if (!mPendingHandoffTaskDataRequests.remove(request)) {
+@@ -3298,7 +3278,9 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+                 return;
+             }
+         }
+-        notifyHandoffTaskDataRequestResultReceived(request.receiver, request.taskId, data);
++        mH.removeCallbacks(request);
++        notifyHandoffTaskDataRequestResultReceived(
++                request.receiver, request.taskId, request.activity, data);
+     }
+ 
+     @Override
+@@ -4165,12 +4147,15 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+ 
+         public final int taskId;
+         public final IHandoffTaskDataReceiver receiver;
++        public final ActivityRecord activity;
+ 
+         private PendingHandoffTaskDataRequest(
+             int taskId,
+-            @NonNull IHandoffTaskDataReceiver receiver) {
++            @NonNull IHandoffTaskDataReceiver receiver,
++            @NonNull ActivityRecord activity) {
+             this.taskId = taskId;
+-            this.receiver = receiver;
++            this.receiver = Objects.requireNonNull(receiver);
++            this.activity = Objects.requireNonNull(activity);
+         }
+ 
+         @Override
+@@ -4239,7 +4224,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+ 
+                 // Create a pending request object and setup a timeout.
+                 final PendingHandoffTaskDataRequest request =
+-                    new PendingHandoffTaskDataRequest(taskId, receiver);
++                    new PendingHandoffTaskDataRequest(taskId, receiver, activity);
+                 mPendingHandoffTaskDataRequests.add(request);
+                 mH.postDelayed(request, HANDOFF_TASK_DATA_REQUEST_TIMEOUT);
+ 
+@@ -4254,6 +4239,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+                         + " have died.");
+ 
+                     mPendingHandoffTaskDataRequests.remove(request);
++                    mH.removeCallbacks(request);
+                     mH.post(() -> {
+                         notifyHandoffTaskDataRequestFailed(
+                             receiver,
+@@ -4268,6 +4254,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+                     notifyHandoffTaskDataRequestResultReceived(
+                         receiver,
+                         taskId,
++                        activity,
+                         handoffActivityData);
+                 });
+             } else {

@@ -1,0 +1,104 @@
+diff --git a/libs/gui/include/gui/LayerState.h b/libs/gui/include/gui/LayerState.h
+index 6d4b037c797ce193004bc948ac2b4037f4924ff2..9a070f97ededf12c1ba0038b086a33e3e8218bad 100644
+--- a/libs/gui/include/gui/LayerState.h
++++ b/libs/gui/include/gui/LayerState.h
+@@ -397,7 +397,8 @@ struct layer_state_t {
+             layer_state_t::eInputInfoChanged | layer_state_t::eDropInputModeChanged |
+             layer_state_t::eTrustedOverlayChanged | layer_state_t::eLayerStackChanged |
+             layer_state_t::eSurfaceControlsToVerifyTransparencyChanged |
+-            layer_state_t::eFocusGroupChanged;
++            layer_state_t::eFocusGroupChanged | layer_state_t::eShadowRadiusChanged |
++            layer_state_t::eBorderSettingsChanged | layer_state_t::eBoxShadowSettingsChanged;
+ 
+     // Changes that affect the visible region on a display.
+     static constexpr auto VISIBLE_REGION_CHANGES = layer_state_t::GEOMETRY_CHANGES |
+diff --git a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+index 76b4b3e2603c5edc4f0c8a4abddef5a73d3627e5..236914bb7ca238e43cc2695dc71be23189deff4d 100644
+--- a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
++++ b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+@@ -172,7 +172,7 @@ std::pair<FloatRect, bool> getInputBounds(const LayerSnapshot& snapshot, bool fi
+ }
+ 
+ Rect getInputBoundsInDisplaySpace(const LayerSnapshot& snapshot, const FloatRect& insetBounds,
+-                                  const ui::Transform& screenToDisplay) {
++                                  const ui::Transform& screenToDisplay, bool includeShadows) {
+     // InputDispatcher works in the display device's coordinate space. Here, we calculate the
+     // frame and transform used for the layer, which determines the bounds and the coordinate space
+     // within which the layer will receive input.
+@@ -185,6 +185,29 @@ Rect getInputBoundsInDisplaySpace(const LayerSnapshot& snapshot, const FloatRect
+     //            different than layer space if a surfaceInset is used, which changes the origin
+     //            of the input space.
+ 
++    // Shadows and borders are drawn outside the layer bounds. Include them in the frame so that
++    // the windows they cover are reported as obscured.
++    if (includeShadows &&
++        (snapshot.hasBoxShadowSettings() || snapshot.drawShadows() ||
++         snapshot.hasBorderSettings())) {
++        FloatRect boundsInLayer = insetBounds;
++        if (snapshot.hasBufferOrSidebandStream() &&
++            snapshot.localTransform.getType() != ui::Transform::IDENTITY) {
++            boundsInLayer = snapshot.localTransformInverse.transform(boundsInLayer);
++        }
++        boundsInLayer = snapshot.geomLayerBounds.toFloatRect().intersect(boundsInLayer);
++        if (!boundsInLayer.isEmpty()) {
++            const FloatRect& parentCrop = snapshot.parentRoundedCorner.hasRequestedRadius()
++                    ? snapshot.parentRoundedCorner.cropRect.get()
++                    : snapshot.parentGeomLayerCrop;
++            const FloatRect shadowBoundsInLayer =
++                    snapshot.outsetRectForShadow(boundsInLayer).intersect(parentCrop);
++            const ui::Transform layerToDisplay =
++                    screenToDisplay * snapshot.geomLayerTransform.get();
++            return Rect{layerToDisplay.transform(shadowBoundsInLayer)};
++        }
++    }
++
+     // Crop the input bounds to ensure it is within the parent's bounds.
+     const FloatRect croppedInsetBoundsInLayer =
+             snapshot.geomLayerBounds.toFloatRect().intersect(insetBounds);
+@@ -202,7 +225,8 @@ void fillInputFrameInfo(const ui::Transform& screenToDisplay, const LayerSnapsho
+     static const Region kEmptyRegion;
+     const Region& touchableRegion = inputBoundsValid ? info.get().touchableRegion : kEmptyRegion;
+ 
+-    info.setFrame(getInputBoundsInDisplaySpace(snapshot, inputBounds, screenToDisplay));
++    info.setFrame(getInputBoundsInDisplaySpace(snapshot, inputBounds, screenToDisplay,
++                                               /*includeShadows=*/true));
+ 
+     ui::Transform inputToLayer;
+     inputToLayer.set(inputBounds.left, inputBounds.top);
+@@ -1760,7 +1784,8 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
+     if (!cropLayerSnapshot && snapshot.inputInfo.get().replaceTouchableRegionWithCrop) {
+         FloatRect inputBounds = getInputBounds(snapshot, /*fillParentBounds=*/true).first;
+         Rect inputBoundsInDisplaySpace =
+-                getInputBoundsInDisplaySpace(snapshot, inputBounds, displayInfo.transform);
++                getInputBoundsInDisplaySpace(snapshot, inputBounds, displayInfo.transform,
++                                             /*includeShadows=*/false);
+         snapshot.inputInfo.setTouchableRegion(Region(inputBoundsInDisplaySpace));
+     }
+ 
+@@ -1925,13 +1950,15 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
+             if (!cropLayerSnapshot) {
+                 FloatRect inputBounds = getInputBounds(*snapshot, /*fillParentBounds=*/true).first;
+                 inputBoundsInDisplaySpace =
+-                        getInputBoundsInDisplaySpace(*snapshot, inputBounds, displayInfo.transform);
++                        getInputBoundsInDisplaySpace(*snapshot, inputBounds, displayInfo.transform,
++                                                     /*includeShadows=*/false);
+             } else {
+                 FloatRect inputBounds =
+                         getInputBounds(*cropLayerSnapshot, /*fillParentBounds=*/true).first;
+                 inputBoundsInDisplaySpace =
+                         getInputBoundsInDisplaySpace(*cropLayerSnapshot, inputBounds,
+-                                                     displayInfo.transform);
++                                                     displayInfo.transform,
++                                                     /*includeShadows=*/false);
+             }
+             snapshot->inputInfo.setTouchableRegion(Region(inputBoundsInDisplaySpace));
+         } else if (cropLayerSnapshot) {
+@@ -1939,7 +1966,7 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
+                     getInputBounds(*cropLayerSnapshot, /*fillParentBounds=*/true).first;
+             Rect inputBoundsInDisplaySpace =
+                     getInputBoundsInDisplaySpace(*cropLayerSnapshot, inputBounds,
+-                                                 displayInfo.transform);
++                                                 displayInfo.transform, /*includeShadows=*/false);
+             snapshot->inputInfo.setTouchableRegion(
+                     snapshot->inputInfo.get().touchableRegion.intersect(inputBoundsInDisplaySpace));
+         }

@@ -1,0 +1,69 @@
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+index bb5834fc236550b3483d8b47f89bff1221bc7325..125decd088c56af9134dc01d6fcde9ad19850302 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -3116,8 +3116,7 @@ final class ActivityRecord extends WindowToken {
+         if (isResolverOrDelegateActivity()) {
+             return false;
+         }
+-        if (com.android.window.flags.Flags.defaultHomeActivityTypeClassification()
+-                && isDefaultHome()) {
++        if (isDefaultHome()) {
+             return true;
+         }
+         return isHomeIntent(intent)
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index 9554216b093254b463d0de5241513057a42917de..720de1cbfc1877326d51470ae8ac87526aa4d9ce 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -483,13 +483,11 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks, OnRoleHold
+     public void onRoleHoldersChanged(@NonNull String roleName, @NonNull UserHandle user) {
+         if (RoleManager.ROLE_HOME.equals(roleName)) {
+             final int userId = user.getIdentifier();
+-            if (com.android.window.flags.Flags.defaultHomeActivityTypeClassification()) {
+-                if (mService.getUserManager().isProfile(userId)) {
+-                    return;
+-                }
+-                synchronized (mService.mGlobalLock) {
+-                    mRootWindowContainer.clearCachedDefaultHomeComponent(userId);
+-                }
++            if (mService.getUserManager().isProfile(userId)) {
++                return;
++            }
++            synchronized (mService.mGlobalLock) {
++                mRootWindowContainer.clearCachedDefaultHomeComponent(userId);
+             }
+             if (com.android.window.flags.Flags.startHomeOnRoleChange()) {
+                 // Trigger home launch after the home role changes.
+diff --git a/services/tests/wmtests/src/com/android/server/wm/ActivityRecordTests.java b/services/tests/wmtests/src/com/android/server/wm/ActivityRecordTests.java
+index a30dc07db2fd74f0cf1ec52a2498514604d188ef..f624d6dbe81b0c45a8f5fded93842cf293e8afd5 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/ActivityRecordTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/ActivityRecordTests.java
+@@ -1099,7 +1099,6 @@ public class ActivityRecordTests extends WindowTestsBase {
+         assertThat(chooserActivity.canLaunchHomeActivity(NOBODY_UID, chooserActivity)).isTrue();
+     }
+ 
+-    @EnableFlags(com.android.window.flags.Flags.FLAG_DEFAULT_HOME_ACTIVITY_TYPE_CLASSIFICATION)
+     @Test
+     public void testIsDefaultHome() {
+         final ComponentName homeComponent = new ComponentName("com.test.home",
+diff --git a/services/tests/wmtests/src/com/android/server/wm/RootWindowContainerTests.java b/services/tests/wmtests/src/com/android/server/wm/RootWindowContainerTests.java
+index e5ce64ba794a10bbdcd7968519adc461a4736192..048b8971ba76d3d80ac5b6aa62879debc4aa3a64 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/RootWindowContainerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/RootWindowContainerTests.java
+@@ -1611,7 +1611,6 @@ public class RootWindowContainerTests extends WindowTestsBase {
+         verify(controller, never()).notifyTaskProfileLocked(any(), anyInt());
+     }
+ 
+-    @EnableFlags(com.android.window.flags.Flags.FLAG_DEFAULT_HOME_ACTIVITY_TYPE_CLASSIFICATION)
+     @Test
+     public void testIsDefaultHome_cachedAndCleared() {
+         final ComponentName homeComponent = new ComponentName("com.test.home",
+@@ -1642,7 +1641,6 @@ public class RootWindowContainerTests extends WindowTestsBase {
+         verify(mWm.mRoot, times(2)).resolveHomeActivity(eq(userId), any());
+     }
+ 
+-    @EnableFlags(com.android.window.flags.Flags.FLAG_DEFAULT_HOME_ACTIVITY_TYPE_CLASSIFICATION)
+     @Test
+     public void testIsDefaultHome_profileUser_notCached() {
+         final int profileUserId = 10;

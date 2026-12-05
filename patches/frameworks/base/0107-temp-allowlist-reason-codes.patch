@@ -1,0 +1,75 @@
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index 13707bfd26700d85169d304a57397703886f5674..972303c29ae0012a9b389055f29f292ba185087d 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -17497,6 +17497,31 @@ public class ActivityManagerService extends IActivityManager.Stub
+         enqueueUidChangeLocked(uidRec, uid, UidRecord.CHANGE_IDLE | UidRecord.CHANGE_PROCSTATE);
+     }
+ 
++    /**
++     * Returns the temp allowlist reason code that the caller may use. Without
++     * {@link android.Manifest.permission#CHANGE_DEVICE_IDLE_TEMP_WHITELIST}, a caller cannot choose
++     * a reason code that grants more than a plain temp allowlist entry, such as the while-in-use
++     * access given to foreground services started for a tile click.
++     */
++    static @ReasonCode int sanitizeTempAllowlistReasonCode(@ReasonCode int reasonCode,
++            int callingPid, int callingUid, boolean logIgnoredReason) {
++        if (reasonCode == PowerExemptionManager.REASON_UNKNOWN
++                || reasonCode == PowerExemptionManager.REASON_DENIED
++                || reasonCode == PowerExemptionManager.REASON_PUSH_MESSAGING_OVER_QUOTA
++                || UserHandle.isCore(callingUid)
++                || checkComponentPermission(CHANGE_DEVICE_IDLE_TEMP_WHITELIST, callingPid,
++                        callingUid, -1, true) == PackageManager.PERMISSION_GRANTED) {
++            return reasonCode;
++        }
++        if (logIgnoredReason && (reasonCode == PowerExemptionManager.REASON_TILE_ONCLICK
++                || reasonCode == PowerExemptionManager.REASON_ALARM_MANAGER_ALARM_CLOCK)) {
++            Slog.w(TAG, "Ignoring temp allowlist reason code "
++                    + PowerExemptionManager.reasonCodeToString(reasonCode) + " from uid "
++                    + callingUid + ", it requires " + CHANGE_DEVICE_IDLE_TEMP_WHITELIST);
++        }
++        return PowerExemptionManager.REASON_UNKNOWN;
++    }
++
+     /**
+      * Allowlists {@code targetUid} to temporarily bypass Power Save mode.
+      */
+diff --git a/services/core/java/com/android/server/am/BroadcastController.java b/services/core/java/com/android/server/am/BroadcastController.java
+index 0d889217e27d90d264cb9d3ecf054f6628959a6c..bc4726eb12e6c8ab0cd33925b7f21b7931ba5e9d 100644
+--- a/services/core/java/com/android/server/am/BroadcastController.java
++++ b/services/core/java/com/android/server/am/BroadcastController.java
+@@ -1075,6 +1075,15 @@ class BroadcastController {
+                     throw new SecurityException(msg);
+                 }
+             }
++            final int reasonCode = brOptions.getTemporaryAppAllowlistReasonCode();
++            final int allowedReasonCode = ActivityManagerService.sanitizeTempAllowlistReasonCode(
++                    reasonCode, realCallingPid, realCallingUid,
++                    brOptions.getTemporaryAppAllowlistDuration() > 0);
++            if (allowedReasonCode != reasonCode) {
++                brOptions.setTemporaryAppAllowlist(brOptions.getTemporaryAppAllowlistDuration(),
++                        brOptions.getTemporaryAppAllowlistType(), allowedReasonCode,
++                        brOptions.getTemporaryAppAllowlistReason());
++            }
+             if (brOptions.isDontSendToRestrictedApps()
+                     && !mService.isUidActiveLOSP(callingUid)
+                     && mService.isBackgroundRestrictedNoCheck(callingUid, callerPackage)) {
+diff --git a/services/core/java/com/android/server/am/PendingIntentRecord.java b/services/core/java/com/android/server/am/PendingIntentRecord.java
+index 85aba0e950275682e02e3375e1f6ebbb3bf7b67f..0c89498993672c3ea3f9d4047df45e4946b5ec62 100644
+--- a/services/core/java/com/android/server/am/PendingIntentRecord.java
++++ b/services/core/java/com/android/server/am/PendingIntentRecord.java
+@@ -616,10 +616,12 @@ public final class PendingIntentRecord extends IIntentSender.Stub {
+                 // temp allowlist duration as its pending intent temp allowlist duration.
+                 BroadcastOptions brOptions = new BroadcastOptions(options);
+                 if (brOptions.getTemporaryAppAllowlistDuration() > 0) {
++                    final int reasonCode = ActivityManagerService.sanitizeTempAllowlistReasonCode(
++                            brOptions.getTemporaryAppAllowlistReasonCode(), callingPid,
++                            callingUid, true);
+                     controller.mAmInternal.tempAllowlistForPendingIntent(callingPid, callingUid,
+                             uid, brOptions.getTemporaryAppAllowlistDuration(),
+-                            brOptions.getTemporaryAppAllowlistType(),
+-                            brOptions.getTemporaryAppAllowlistReasonCode(),
++                            brOptions.getTemporaryAppAllowlistType(), reasonCode,
+                             brOptions.getTemporaryAppAllowlistReason());
+                 }
+             }

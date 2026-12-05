@@ -1,0 +1,45 @@
+diff --git a/android/app/src/com/android/bluetooth/gatt/GattService.java b/android/app/src/com/android/bluetooth/gatt/GattService.java
+index 28aa776fbed5a5202f0509eb4401afa8847e223a..bf32d4894924dacffd05ecaed07447e3907b8093 100644
+--- a/android/app/src/com/android/bluetooth/gatt/GattService.java
++++ b/android/app/src/com/android/bluetooth/gatt/GattService.java
+@@ -284,6 +284,16 @@ public class GattService extends ProfileService {
+         return mRestrictedHandles;
+     }
+ 
++    /**
++     * Returns whether {@code handle} on {@code connId} needs BLUETOOTH_PRIVILEGED. Until the GATT
++     * database of the connection has been read, every handle counts as restricted.
++     */
++    boolean isHandleRestricted(int connId, int handle) {
++        enforceGattThread();
++        final Set<Integer> restrictedIds = mRestrictedHandles.get(connId);
++        return restrictedIds == null || restrictedIds.contains(handle);
++    }
++
+     GattNativeInterface getNativeInterface() {
+         return mNativeInterface;
+     }
+@@ -504,9 +514,7 @@ public class GattService extends ProfileService {
+             }
+         }
+ 
+-        if (!restrictedIds.isEmpty()) {
+-            mRestrictedHandles.put(connId, restrictedIds);
+-        }
++        mRestrictedHandles.put(connId, restrictedIds);
+         // Search is complete when there was error, or nothing more to process
+         callbackToApp(() -> app.getCallback().onSearchComplete(device, dbOut, 0 /* status */));
+     }
+diff --git a/android/app/src/com/android/bluetooth/gatt/GattServiceBinder.kt b/android/app/src/com/android/bluetooth/gatt/GattServiceBinder.kt
+index 4922baa44467a41ada233d038fc8c5ea84e73811..6bd658f79d8ccc8e8798d136d149b9a7d248949c 100644
+--- a/android/app/src/com/android/bluetooth/gatt/GattServiceBinder.kt
++++ b/android/app/src/com/android/bluetooth/gatt/GattServiceBinder.kt
+@@ -708,7 +708,7 @@ private fun <T> GattService.onGattThreadAndEnforcePrivilegedOnBinderIfNeeded(
+                 return@runOrFetchOnGattThread defaultValue to false
+             }
+ 
+-            val isRestricted = restrictedHandles[connId]?.contains(handle) == true
++            val isRestricted = isHandleRestricted(connId, handle)
+             if (isRestricted && !hasPrivilegedPermission) {
+                 // Restricted handle requires BLUETOOTH_PRIVILEGED but caller lacks it
+                 // Return `defaultValue` and exception will be thrown during enforcement

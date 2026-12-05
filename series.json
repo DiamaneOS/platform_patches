@@ -5044,6 +5044,540 @@
       },
       "test": "aacprobe: clean ADTS and MP4, seek to EOS, 20 corrupt frames in the middle and at the start all decode to EOS with no codec error, the corrupt start as silence first",
       "drop_when": "C2SoftAacDec sizes its output buffers for 4096-sample frames and bounds frameSize and numChannels upstream"
+    },
+    {
+      "id": "0101",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0101-launch-root-task-permission.patch",
+      "sha256": "494b61018ac470aef6c273354c65e05198aff5bc72c1323749782d289db43bc6",
+      "title": "Require task manager permission for launch root task option",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/SafeActivityOptions.java": [
+          "100644 c0d0d9334c095e6a92b48375508ffc6dc7dfbdbc",
+          "100644 eea7508aa2c19883bf2db119bc91db6400ad50d4"
+        ]
+      },
+      "test": "Split screen from recents and bubbles work. A start with a launch root task from an app without MANAGE_ACTIVITY_TASKS throws SecurityException",
+      "drop_when": "SafeActivityOptions.checkPermissions requires MANAGE_ACTIVITY_TASKS for a launch root task upstream"
+    },
+    {
+      "id": "0082",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0082-user-switch-keyguard.patch",
+      "sha256": "a75bc1493ed4a9cf3fd8f6373cee29a98c04996d200b4beee98c77fa908f1cdf",
+      "title": "Wait for the requested user before registering keyguard completion",
+      "kind": "fix",
+      "files": {
+        "packages/SystemUI/src/com/android/systemui/keyguard/KeyguardViewMediator.java": [
+          "100644 669650d6a8c2c438d5a4e40d54d3d00cf2a40b3a",
+          "100644 fd0f7103e20d1d959eeb0bf0226a520556adbaa5"
+        ]
+      },
+      "test": "Switching to a user with a PIN shows that user's lock screen. The delayed retry runs under the keyguard lock",
+      "drop_when": "Keyguard ties the user switch callback to the target user upstream"
+    },
+    {
+      "id": "0102",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0102-handoff-data-requested-activity.patch",
+      "sha256": "65dd2a486f20e3096dcf0ac6cc15023307fd2acaf78668b2265aa4f71a92409f",
+      "title": "Tie handoff data to the activity that was asked for it",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/ActivityTaskManagerService.java": [
+          "100644 4e40e396d93e663463d5cae9383dc14c7c6c1dd0",
+          "100644 099a6d7e32010598bd9c0ac54db41da2280af6a8"
+        ]
+      },
+      "test": "Normal use unchanged. Handoff data requests resolve only for the requested activity (needs a task continuity companion device)",
+      "drop_when": "ActivityTaskManagerService checks the requesting activity for handoff data upstream"
+    },
+    {
+      "id": "0103",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0103-remove-start-confirm-device-credential-intent.patch",
+      "sha256": "4f1ba2d57e8963da9591739340de3976a9c430a4f9a434ecd66cbd3c932b0b74",
+      "title": "Remove the activity manager call that starts any intent as the system",
+      "kind": "fix",
+      "files": {
+        "boot/hiddenapi/hiddenapi-max-target-o.txt": [
+          "100644 83c0b1a68511885b2ae3800abab2660a1d56f373",
+          "100644 4272558663f907d75cde0636a78c293b46fb2823"
+        ],
+        "core/java/android/app/IActivityManager.aidl": [
+          "100644 e88e1185a2911626f84dda47bf6c50aefb5481df",
+          "100644 2b880cc28ecbfa2fcadb09758767e095d0fc984e"
+        ],
+        "packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBarRemoteInputCallback.java": [
+          "100644 9c9c8d23e30f8e61f2150cf8c08dea8be92e0393",
+          "100644 0b0858570e5253b9729e382d95aecce6c88cc418"
+        ],
+        "services/core/java/com/android/server/am/ActivityManagerService.java": [
+          "100644 867ac32db68c19ed4063915751408e538702851f",
+          "100644 13707bfd26700d85169d304a57397703886f5674"
+        ],
+        "services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java": [
+          "100644 2d79006c0f70aba1749ee6b9a4d4eb4f4eab1406",
+          "100644 1efa6e4cbf6e7128468d0ab8a2c11f681467ed0f"
+        ],
+        "services/core/java/com/android/server/wm/ActivityTaskManagerService.java": [
+          "100644 099a6d7e32010598bd9c0ac54db41da2280af6a8",
+          "100644 772fd5ecb631e65bbcd2ae00d7f2e446624ab068"
+        ]
+      },
+      "test": "Replying to a work notification while the work profile is locked asks for the work challenge and opens the reply. The removed binder call is gone from IActivityManager",
+      "drop_when": "IActivityManager no longer has startConfirmDeviceCredentialIntent upstream"
+    },
+    {
+      "id": "0104",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0104-task-surface-visibility.patch",
+      "sha256": "1cfc5ce937a784fa98c9bbef4a81af1bb787a213bcc5b8d040f4223dfc7ea0c6",
+      "title": "Always apply task surface visibility after transitions",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/Task.java": [
+          "100644 530fb9adf93ddc58e12d5b0aa0ee7d2274175fcb",
+          "100644 a3852fe64d774fe6d37d3b4c04c8e0a3ed5837d1"
+        ],
+        "services/core/java/com/android/server/wm/Transition.java": [
+          "100644 18b282191a3802e5f51b14c9f9d63d0e1d7058d3",
+          "100644 ae5b95cd03406a3823eea3e9a37ebda8af4b204c"
+        ],
+        "services/core/java/com/android/server/wm/TransitionController.java": [
+          "100644 6aeedccd3f7377910214626e0270aa486e2c63d8",
+          "100644 3b45c569dd4704fc76727378c2c998d82aeabde0"
+        ]
+      },
+      "test": "App open, close, recents, split screen and lock and unlock transitions show the right tasks with no stray or hidden surfaces",
+      "drop_when": "Task surface visibility is applied after every transition upstream"
+    },
+    {
+      "id": "0105",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0105-focus-covered-activities.patch",
+      "sha256": "ca1dadac9dfc17a6eefed8a3babc042781224189e606e5d2dd8d34cbbfd2e88a",
+      "title": "Keep key focus away from covered activities in the focused task",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/DisplayContent.java": [
+          "100644 810656f6dff96ebbea98154c4e474a8c54d7df03",
+          "100644 4003b5d53eb16ccf0b16c9c824874f04b8d914ef"
+        ]
+      },
+      "test": "Typing in apps and dialogs works. A covered activity in the focused task gets no key focus",
+      "drop_when": "DisplayContent focus search skips covered activities upstream"
+    },
+    {
+      "id": "0106",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0106-accessibility-node-lookup-flags.patch",
+      "sha256": "05ea4039740a04804fed1375842dc8346a6193b8f82c03f95313dcbc9742cef5",
+      "title": "Limit node lookup flags from accessibility services to prefetching",
+      "kind": "fix",
+      "files": {
+        "services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java": [
+          "100644 cc6ccb45c9a580c61e7991615b73f074dc47e843",
+          "100644 bccc516bb4c91e1ccc01f21b057909222d8ebec5"
+        ]
+      },
+      "test": "TalkBack reads and moves through apps. A service passing tool or report flags to a node lookup has them removed",
+      "drop_when": "findAccessibilityNodeInfoByAccessibilityId masks service flags to the prefetch mask upstream"
+    },
+    {
+      "id": "0107",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0107-temp-allowlist-reason-codes.patch",
+      "sha256": "7f294cf62e9bd3d47df80dd22252540ea59a1f9b0de7c055786ec7328fdfc7b7",
+      "title": "Limit temp allowlist reason codes to callers that may set them",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/am/ActivityManagerService.java": [
+          "100644 13707bfd26700d85169d304a57397703886f5674",
+          "100644 972303c29ae0012a9b389055f29f292ba185087d"
+        ],
+        "services/core/java/com/android/server/am/BroadcastController.java": [
+          "100644 0d889217e27d90d264cb9d3ecf054f6628959a6c",
+          "100644 bc4726eb12e6c8ab0cd33925b7f21b7931ba5e9d"
+        ],
+        "services/core/java/com/android/server/am/PendingIntentRecord.java": [
+          "100644 85aba0e950275682e02e3375e1f6ebbb3bf7b67f",
+          "100644 0c89498993672c3ea3f9d4047df45e4946b5ec62"
+        ]
+      },
+      "test": "Notification actions, alarms and media controls start their services as before",
+      "drop_when": "Temp allowlist reason codes from callers are sanitized upstream"
+    },
+    {
+      "id": "0108",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0108-dumpsys-activity-caller.patch",
+      "sha256": "c5bf2bd17c62842049f79d6a3cbcf6a7974c32cbed796b4cb2a949b36476f6dd",
+      "title": "Run activity manager commands from dumpsys as the caller",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/am/ActivityManagerService.java": [
+          "100644 972303c29ae0012a9b389055f29f292ba185087d",
+          "100644 cb4f276fcde28177f23f84fe5b10304dfdef9ac4"
+        ]
+      },
+      "test": "dumpsys activity output is unchanged. A start-activity run through dumpsys activity is logged from the shell uid and no longer from the system uid",
+      "drop_when": "The dumpsys activity shell fallback runs with the caller identity upstream"
+    },
+    {
+      "id": "0109",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0109-uid-state-process-removal.patch",
+      "sha256": "752efbce41e6a75c68e704dc6f5d91b0a93fe8d8dd6031561d25b88e47c0faf7",
+      "title": "Recompute the uid state when one of its processes is removed",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/am/ProcessList.java": [
+          "100644 d83da959e7de8b97dada5855ba3e804d175cc573",
+          "100644 9fca28756ca764c46a94b5b9b2c8eacb5aedc282"
+        ]
+      },
+      "test": "Normal app use and background restrictions behave as before",
+      "drop_when": "ProcessList recomputes the uid state on process removal upstream"
+    },
+    {
+      "id": "0110",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0110-hotword-uid-cleared.patch",
+      "sha256": "69ae1cccdb1e099882e8ea6e8f35c981642a07d2003f5a9470521029d65fcb48",
+      "title": "Drop the previous hotword service uid when a new one is set",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/audio/AudioServerPermissionProvider.java": [
+          "100644 55a5d724b8abae9005bab62d695282d69332bee0",
+          "100644 3b1b05e9a28fb48a199b453a0931c02e90247197"
+        ]
+      },
+      "test": "Recording and calls work",
+      "drop_when": "AudioServerPermissionProvider clears the previous isolated hotword uid upstream"
+    },
+    {
+      "id": "0111",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0111-gc-memory-limiter-permission.patch",
+      "sha256": "c689cd1ccf87a09dda30f61018b4aec41154d6af45ca814c806b24255b4f6ea9",
+      "title": "Require a permission for the garbage collect and memory limiter status commands",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/am/ActivityManagerShellCommand.java": [
+          "100644 e01458b8cecdd77bd48b8dd4d02a6d4d53568b3f",
+          "100644 7d7533cb67ac0ccad17edb3a5eb24793dc9e02cc"
+        ],
+        "services/core/java/com/android/server/am/MemoryLimiter.java": [
+          "100644 1ee4cb03ddecdc5ec055cfef735d3c114373fa88",
+          "100644 d9b6097a0b562f07f24f0e0e03757e44a16a24c6"
+        ]
+      },
+      "test": "adb shell am memory-limiter status still works from the shell",
+      "drop_when": "ActivityManagerShellCommand checks a permission for these commands upstream"
+    },
+    {
+      "id": "0112",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0112-storage-docid-parent-segments.patch",
+      "sha256": "b336bef58c45aff36e8d442a263e7e6cd3f37c63a4c6793ea40c0ab1dae9a17d",
+      "title": "Reject parent directory segments in storage document ids",
+      "kind": "fix",
+      "files": {
+        "packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java": [
+          "100644 7dd2d891bb3da869d021dea98af3175baf8c33d7",
+          "100644 8d59d260639f8a15034cab1e7ff7a8765717dd58"
+        ]
+      },
+      "test": "Files and the system file picker browse, open and save in shared storage. A document id that normalises to a parent segment is refused",
+      "drop_when": "FileSystemProvider refuses document ids with parent segments after normalisation upstream"
+    },
+    {
+      "id": "0113",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0113-pinned-task-background-starts.patch",
+      "sha256": "bd34182bc2234d1809ccb8eea6c6dd8cfbdbc2990a9cc6e7ec24b3c5ca3fcae9",
+      "title": "Block background starts into pinned tasks for every launch mode",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/ActivityStarter.java": [
+          "100644 e9ae4488ac96c6c353ea9f24f76b0e07c5b97276",
+          "100644 bb548bf2712515ef80f08a4b99decae4b0220af6"
+        ],
+        "services/core/java/com/android/server/wm/WindowProcessController.java": [
+          "100644 d54b0756edf65f2833fcdc94112ed82d0657885d",
+          "100644 b0bd9745050d833a4ce2905f9622c9f437f06871"
+        ]
+      },
+      "test": "Picture-in-picture video plays and expands. A denied start into the app's own pinned task is aborted for every launch mode",
+      "drop_when": "ActivityStarter aborts denied starts into pinned tasks for all launch modes upstream"
+    },
+    {
+      "id": "0114",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0114-default-home-classification.patch",
+      "sha256": "2c72c6773d115bd43deebee5c543ffb2f6d06b2a685121554b479ec4280395de",
+      "title": "Classify the default home activity as the home type on every launch",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/ActivityRecord.java": [
+          "100644 bb5834fc236550b3483d8b47f89bff1221bc7325",
+          "100644 125decd088c56af9134dc01d6fcde9ad19850302"
+        ],
+        "services/core/java/com/android/server/wm/ActivityTaskSupervisor.java": [
+          "100644 9554216b093254b463d0de5241513057a42917de",
+          "100644 720de1cbfc1877326d51470ae8ac87526aa4d9ce"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/ActivityRecordTests.java": [
+          "100644 a30dc07db2fd74f0cf1ec52a2498514604d188ef",
+          "100644 f624d6dbe81b0c45a8f5fded93842cf293e8afd5"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/RootWindowContainerTests.java": [
+          "100644 e5ce64ba794a10bbdcd7968519adc461a4736192",
+          "100644 048b8971ba76d3d80ac5b6aa62879debc4aa3a64"
+        ]
+      },
+      "test": "Home, recents and launcher switching work. Only the default home activity gets the home type",
+      "drop_when": "The default home classification runs without a flag upstream"
+    },
+    {
+      "id": "0115",
+      "project": "frameworks/av",
+      "file": "patches/frameworks/av/0115-codec2-bqslot-checks.patch",
+      "sha256": "2933dcdc3b9ec9d3f4166dcd137bb6f939d332a00899575433870cf6aa8effda",
+      "title": "codec2: check buffer queue slots before using them",
+      "kind": "fix",
+      "files": {
+        "media/codec2/hal/client/output.cpp": [
+          "100644 460d8647cadcc6814a8e33f1f7522756ba351f0c",
+          "100644 b10a9f3063030e817eb658b7f086d14a592a29da"
+        ]
+      },
+      "test": "Video playback and camera recording work",
+      "drop_when": "codec2 output checks buffer queue slot ranges upstream"
+    },
+    {
+      "id": "0116",
+      "project": "frameworks/av",
+      "file": "patches/frameworks/av/0116-nuplayer-vorbis-drm.patch",
+      "sha256": "dd2cb85ad6b9c3a4b8604ef763d5f23c1f0a35d19d19f6ac482b2cd8bcebfbac",
+      "title": "NuPlayer: append the Vorbis sample count in the decoder for DRM content",
+      "kind": "fix",
+      "files": {
+        "media/libmediaplayerservice/nuplayer/GenericSource.cpp": [
+          "100644 991c77b270aa7628f3dc588bff26c747c3cbec5a",
+          "100644 d1951807dfb9e834dbc7c840e3ab7f94d27c4984"
+        ],
+        "media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp": [
+          "100644 ae786a3be62db0da1dc0be6d7ecfc60c75a7c481",
+          "100644 1e624676c001674db4c0b2586070c8b5febbae92"
+        ],
+        "media/libmediaplayerservice/nuplayer/include/nuplayer/NuPlayerDecoder.h": [
+          "100644 4a52b0c06a9047a88d2ddc2f274831f8510baeaf",
+          "100644 3239844dca72ee3e1366b62c542f0b4202a719eb"
+        ]
+      },
+      "test": "Ogg Vorbis and other audio playback works",
+      "drop_when": "NuPlayer skips the Vorbis sample count write for DRM content upstream"
+    },
+    {
+      "id": "0117",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0117-input-frame-shadow-border.patch",
+      "sha256": "79d5d7a3ef611efbb19583206a78478e1163aa7b164ddeb25c028149b35e6acb",
+      "title": "SurfaceFlinger: include shadows and borders in the input frame",
+      "kind": "fix",
+      "files": {
+        "libs/gui/include/gui/LayerState.h": [
+          "100644 6d4b037c797ce193004bc948ac2b4037f4924ff2",
+          "100644 9a070f97ededf12c1ba0038b086a33e3e8218bad"
+        ],
+        "services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp": [
+          "100644 76b4b3e2603c5edc4f0c8a4abddef5a73d3627e5",
+          "100644 236914bb7ca238e43cc2695dc71be23189deff4d"
+        ]
+      },
+      "test": "Touches land in apps, dialogs, PiP and freeform windows as before",
+      "drop_when": "SurfaceFlinger includes shadow and border bounds in the input frame upstream"
+    },
+    {
+      "id": "0118",
+      "project": "system/security",
+      "file": "patches/system/security/0118-keystore-request-tags.patch",
+      "sha256": "9ec0537df8df7f53629d44abb6d3dd732bb7f1f935bd80f66f441e6b77ea850f",
+      "title": "keystore2: refuse key parameters that only Keystore and KeyMint set",
+      "kind": "fix",
+      "files": {
+        "keystore2/src/security_level.rs": [
+          "100644 9cf321b05e21f79837a562f12bc8e15653489739",
+          "100644 2a4434cbe2fb1b8e1e7a0f48876f00fe3f806926"
+        ],
+        "keystore2/src/utils.rs": [
+          "100644 b27a3c0968cc359a9862bc1a53283b6553f94d24",
+          "100644 2b967993ff7bc54e1441914a6f9f015c0ddf02c9"
+        ]
+      },
+      "test": "Key generation and use in apps, the lock screen and the Auditor work. A request carrying a Keystore-only tag fails with INVALID_ARGUMENT",
+      "drop_when": "keystore2 checks request tags against an allowed list upstream"
+    },
+    {
+      "id": "0119",
+      "project": "external/brotli",
+      "file": "patches/external/brotli/0119-brotli-invalid-stream.patch",
+      "sha256": "e52f5e6a8f5e3abf6b08f6df3f14dd96f84b0ec7f8d52a7633ad52303aca1d76",
+      "title": "Detect and report invalid streams earlier",
+      "kind": "backport",
+      "upstream": "google/brotli 0ed4268a4401 and 1260a29899b2",
+      "files": {
+        "c/dec/decode.c": [
+          "100644 220c7e85c6331bff7a0a44c55f951823b143fd56",
+          "100644 2b45765563464d49c91ac480d6ba1e868d97f113"
+        ],
+        "c/include/brotli/decode.h": [
+          "100644 af1aa23f60d7cfdd1c4e9cd9a8284c88414d2167",
+          "100644 18ca1482d759df6edee556b6f9c02ab01246865f"
+        ]
+      },
+      "test": "Brotli-compressed web pages load and an OTA payload verifies",
+      "drop_when": "external/brotli includes upstream 0ed4268a4401 and 1260a29899b2"
+    },
+    {
+      "id": "0120",
+      "project": "external/harfbuzz_ng",
+      "file": "patches/external/harfbuzz_ng/0120-harfbuzz-stch-bound.patch",
+      "sha256": "9a2e7434d37cbbb480eab8b082750c4a2fca5c1179f0da3a3d2d3befc6b5c38a",
+      "title": "Bound stch stretching in apply_stch",
+      "kind": "backport",
+      "upstream": "harfbuzz 7b7d54e33b8b, 708bf4a0c80b and 488922519f21",
+      "files": {
+        "src/hb-algs.hh": [
+          "100644 7dfa9769699f79a135dcef2df7bcd8b0e0caac3a",
+          "100644 85b2e6bdfbb9d54c497c7e5ae22c27825aef5d80"
+        ],
+        "src/hb-ot-shaper-arabic.cc": [
+          "100644 9130d4a6d9c3f3749300054e792d7eaa81465312",
+          "100644 2491db0e0bdc2e82950dc772bc5cf091f3b2ef39"
+        ]
+      },
+      "test": "Arabic and Syriac text render in apps and the browser",
+      "drop_when": "external/harfbuzz_ng includes these upstream fixes and bounds stch stretching"
+    },
+    {
+      "id": "0090",
+      "project": "packages/apps/CertInstaller",
+      "file": "patches/packages/apps/CertInstaller/0090-certificate-install-uid.patch",
+      "sha256": "de945dd91321a9f7859cb0665f38801b5fa39edce8c3da58966d576fd00d580b",
+      "title": "Remove the installation UID from certificate install intents outside the protected alias",
+      "kind": "fix",
+      "files": {
+        "src/com/android/certinstaller/CertInstallerMain.java": [
+          "100644 77e818be6b426067f2ee9a8431554bc9783f6cf1",
+          "100644 75fec0d2032f3fba8f4d125c0f1a4bf3aa6a8911"
+        ]
+      },
+      "test": "Wi-Fi and user certificates install from Settings as before, and a VIEW intent to the installer with EXTRA_INSTALL_AS_UID 1010 from an app does not install for Wi-Fi",
+      "drop_when": "CertInstallerMain removes the extra from the forwarded intent upstream"
+    },
+    {
+      "id": "0121",
+      "project": "packages/modules/Bluetooth",
+      "file": "patches/packages/modules/Bluetooth/0121-gatt-restricted-handles.patch",
+      "sha256": "dd6af4a1d8f04b463bb5840c5d71f6cf597bec1df0e1278b5755029d1ed54853",
+      "title": "Treat GATT handles as restricted until the database is read",
+      "kind": "fix",
+      "files": {
+        "android/app/src/com/android/bluetooth/gatt/GattService.java": [
+          "100644 28aa776fbed5a5202f0509eb4401afa8847e223a",
+          "100644 bf32d4894924dacffd05ecaed07447e3907b8093"
+        ],
+        "android/app/src/com/android/bluetooth/gatt/GattServiceBinder.kt": [
+          "100644 4922baa44467a41ada233d038fc8c5ea84e73811",
+          "100644 6bd658f79d8ccc8e8798d136d149b9a7d248949c"
+        ]
+      },
+      "test": "A BLE watch, tracker or LE earbuds pair and work with their app",
+      "drop_when": "GattService treats handles as restricted until the database is read upstream"
+    },
+    {
+      "id": "0122",
+      "project": "packages/modules/Bluetooth",
+      "file": "patches/packages/modules/Bluetooth/0122-scan-pendingintent-bal.patch",
+      "sha256": "523043053f63271ac6e84af618ba7f33344d5ecae4f7218854e62454b8af4447",
+      "title": "Deny background activity starts for scan result pending intents",
+      "kind": "fix",
+      "files": {
+        "android/app/src/com/android/bluetooth/le_scan/ScanController.kt": [
+          "100644 6d69cd57055c52637c0e3779874cb03d66186668",
+          "100644 9edb4d07b69abe431ce98ef0dd671455837834b1"
+        ]
+      },
+      "test": "Apps that scan with a PendingIntent still get results",
+      "drop_when": "ScanController sends scan PendingIntents with background activity starts denied upstream"
+    },
+    {
+      "id": "0123",
+      "project": "packages/services/Mms",
+      "file": "patches/packages/services/Mms/0123-mms-permissionless-provider-grant.patch",
+      "sha256": "35e13322230c720ce816c7143dc5199422bb2d3542468e41f525d53283e05381",
+      "title": "Require a grant for MMS URIs of providers without a permission",
+      "kind": "fix",
+      "files": {
+        "src/com/android/mms/service/MmsService.java": [
+          "100644 b1e57c90f0c8cf0f8d0d8a7b39b0338358c6f599",
+          "100644 367701cfefe84406079c8d4434dc8f9fcf1c3e32"
+        ]
+      },
+      "test": "MMS with a photo sends from the default messaging app. An app passing a content://media URI without a grant is refused",
+      "drop_when": "MmsService requires a grant for URIs of providers without a permission upstream"
+    },
+    {
+      "id": "0124",
+      "project": "packages/providers/DownloadProvider",
+      "file": "patches/packages/providers/DownloadProvider/0124-download-open-as-caller.patch",
+      "sha256": "8f01df55ca206c31229eba0101eb8829bc49c4c4b24842b6253895f07d733779",
+      "title": "Open downloads for the calling app so media redaction applies",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/downloads/DownloadStorageProvider.java": [
+          "100644 42b84159dfc810c40db8988b04aa89bc6f301bc3",
+          "100644 2c92d0f1d84ccb616de8e1759e90c7f9478b59b6"
+        ]
+      },
+      "test": "Files in Downloads open from the file picker. A geotagged photo picked by an app without location access has its location removed",
+      "drop_when": "DownloadStorageProvider opens documents with the caller identity upstream"
+    },
+    {
+      "id": "0125",
+      "project": "packages/modules/IntentResolver",
+      "file": "patches/packages/modules/IntentResolver/0125-share-additional-content-uri.patch",
+      "sha256": "bbbf883ab7e0fb6893240b2db9ea5695829a7193955aacb9b37389ca638f5efb",
+      "title": "Accept only content URIs as additional content in the share sheet",
+      "kind": "fix",
+      "files": {
+        "java/src/com/android/intentresolver/ui/viewmodel/ChooserRequestReader.kt": [
+          "100644 17416d8f82676869819f61646f6faf0a6a4a88a7",
+          "100644 520acd7bcc8dc4b1ca26cca6844801f1c4585ed0"
+        ],
+        "java/src/com/android/intentresolver/validation/Findings.kt": [
+          "100644 0d62017f66822f33e42410c22837ef532382bc02",
+          "100644 bb49048ccc12146c887eda6eac007a58e5302583"
+        ],
+        "java/src/com/android/intentresolver/validation/types/ContentUriValue.kt": [
+          null,
+          "100644 9d539e28f340b0421f3349a19f6fd55169d9bcd2"
+        ],
+        "tests/unit/src/com/android/intentresolver/ui/viewmodel/ChooserRequestTest.kt": [
+          "100644 6bf07c4603638df3b11eb4d8ff95647c63a7afd9",
+          "100644 f245bb1a60bfc8779537fb6fdd163a8213e5188a"
+        ],
+        "tests/unit/src/com/android/intentresolver/validation/types/ContentUriValueTest.kt": [
+          null,
+          "100644 75ac8f112df166ef6cf8391d1735b7f0601ad9e1"
+        ]
+      },
+      "test": "Sharing text, links and images works",
+      "drop_when": "The share sheet accepts only content URIs for additional content upstream"
     }
   ]
 }

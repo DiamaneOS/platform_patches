@@ -1,0 +1,96 @@
+diff --git a/services/core/java/com/android/server/wm/ActivityStarter.java b/services/core/java/com/android/server/wm/ActivityStarter.java
+index e9ae4488ac96c6c353ea9f24f76b0e07c5b97276..bb548bf2712515ef80f08a4b99decae4b0220af6 100644
+--- a/services/core/java/com/android/server/wm/ActivityStarter.java
++++ b/services/core/java/com/android/server/wm/ActivityStarter.java
+@@ -2464,15 +2464,17 @@ class ActivityStarter {
+         }
+ 
+         // Do not allow background activity start in new task or in a task that uid is not present.
+-        // Also do not allow pinned window to start single instance activity in background,
+-        // as it will recreate the window and makes it to foreground.
++        // Also do not allow a start into a pinned task in background, whatever the launch mode,
++        // as it will bring the pinned window back to foreground.
+         boolean blockBalInTask = (newTask
+                 || !targetTask.isUidPresent(mCallingUid)
+-                || (LAUNCH_SINGLE_INSTANCE == mLaunchMode && targetTask.inPinnedWindowingMode()));
++                || targetTask.inPinnedWindowingMode());
+ 
+         if (mBalVerdict.blocks() && blockBalInTask
+                 && handleBackgroundActivityAbort(r)) {
+-            Slog.e(TAG, "Abort background activity starts from " + mCallingUid);
++            final boolean intoPinnedTask = !newTask && targetTask.isUidPresent(mCallingUid);
++            Slog.e(TAG, "Abort background activity starts from " + mCallingUid
++                    + (intoPinnedTask ? " into pinned task" : ""));
+             return START_ABORTED;
+         }
+ 
+diff --git a/services/core/java/com/android/server/wm/WindowProcessController.java b/services/core/java/com/android/server/wm/WindowProcessController.java
+index d54b0756edf65f2833fcdc94112ed82d0657885d..b0bd9745050d833a4ce2905f9622c9f437f06871 100644
+--- a/services/core/java/com/android/server/wm/WindowProcessController.java
++++ b/services/core/java/com/android/server/wm/WindowProcessController.java
+@@ -689,6 +689,10 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+             }
+             return;
+         }
++        if (isPinned(r)) {
++            // A start into a pinned window must not extend the grace period for background starts.
++            return;
++        }
+         updateRapidActivityLaunch(r, launchTime, mLastActivityLaunchTime);
+         mLastActivityLaunchTime = launchTime;
+     }
+@@ -725,7 +729,7 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+     }
+ 
+     void setLastActivityFinishTimeIfNeeded(long finishTime) {
+-        if (finishTime <= mLastActivityFinishTime || !hasActivityInVisibleTask()) {
++        if (finishTime <= mLastActivityFinishTime || !hasActivityInVisibleNotPinnedTask()) {
+             return;
+         }
+         mLastActivityFinishTime = finishTime;
+@@ -869,6 +873,18 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+         }
+     }
+ 
++    /**
++     * Returns whether the activity is pinned, is about to enter pinned mode or sits in a pinned
++     * task.
++     */
++    static boolean isPinned(ActivityRecord r) {
++        if (r.inPinnedWindowingMode() || r.mWaitForEnteringPinnedMode) {
++            return true;
++        }
++        final Task task = r.getTask();
++        return task != null && task.inPinnedWindowingMode();
++    }
++
+     void addActivityIfNeeded(ActivityRecord r) {
+         // even if we already track this activity, note down that it has been launched
+         setLastActivityLaunchTime(r);
+@@ -1356,7 +1372,7 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+             if (r.isVisible()) {
+                 stateFlags |= ACTIVITY_STATE_FLAG_IS_WINDOW_VISIBLE;
+             }
+-            if ((r.isVisible() || r.isVisibleRequested()) && !r.inPinnedWindowingMode()) {
++            if ((r.isVisible() || r.isVisibleRequested()) && !isPinned(r)) {
+                 stateFlags |= ACTIVITY_STATE_FLAG_HAS_VISIBLE_NOT_PINNED;
+             }
+             final Task task = r.getTask();
+@@ -1366,7 +1382,7 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+             }
+             if (task.mLayerRank != Task.LAYER_RANK_INVISIBLE) {
+                 stateFlags |= ACTIVITY_STATE_FLAG_HAS_ACTIVITY_IN_VISIBLE_TASK;
+-                if (!r.inPinnedWindowingMode()) {
++                if (!isPinned(r)) {
+                     stateFlags |= ACTIVITY_STATE_FLAG_HAS_ACTIVITY_IN_VISIBLE_NOT_PINNED_TASK;
+                 }
+             }
+@@ -1429,7 +1445,7 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+                 if ((mRemoteActivities.valueAt(i)[0] & REMOTE_ACTIVITY_FLAG_EMBEDDED_ACTIVITY) != 0
+                         && r.isVisibleRequested()) {
+                     stateFlags |= ACTIVITY_STATE_FLAG_IS_VISIBLE;
+-                    if (!r.inPinnedWindowingMode()) {
++                    if (!isPinned(r)) {
+                         stateFlags |= ACTIVITY_STATE_FLAG_HAS_VISIBLE_NOT_PINNED;
+                     }
+                 }

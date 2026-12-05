@@ -1,0 +1,60 @@
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+index 810656f6dff96ebbea98154c4e474a8c54d7df03..4003b5d53eb16ccf0b16c9c824874f04b8d914ef 100644
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -1003,27 +1003,31 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         // Descend through all of the app tokens and find the first that either matches
+         // win.mActivityRecord (return win) or mFocusedApp (return null).
+         if (activity != null && w.mAttrs.type != TYPE_APPLICATION_STARTING) {
+-            final boolean reachedEnd;
+-            if (focusedApp.getTask() != null && activity.getTask() != null) {
+-                // If the current window is below the Task of the focused app, it will never get
+-                // the focus. Activities in the same task but below the focused app are still
+-                // considered because of adjacent TaskFragments: if the focused app doesn't have
+-                // any focusable window, the focus may go to the activity in the adjacent
+-                // TaskFragment below.
+-                reachedEnd = focusedApp.getTask().compareTo(activity.getTask()) > 0;
+-            } else {
+-                reachedEnd = focusedApp.compareTo(activity) > 0;
+-            }
+-            if (reachedEnd) {
++            final Task focusedTask = focusedApp.getTask();
++            final TaskFragment parent = activity.getTaskFragment();
++            final boolean embeddedInFocusedTask = focusedTask != null
++                    && focusedTask == activity.getTask() && parent != null && parent.isEmbedded();
++            // Only the top running activity of a TaskFragment adjacent to the focused one may
++            // take the focus from below the focused app. Any other activity below the focused
++            // app is covered and must not get the focus.
++            final boolean inAdjacentTaskFragmentTop = embeddedInFocusedTask
++                    && focusedApp.isInAdjacentTaskFragment(activity)
++                    && parent.topRunningActivity() == activity;
++            if (!inAdjacentTaskFragmentTop && focusedApp.compareTo(activity) > 0) {
++                if (embeddedInFocusedTask && parent == focusedApp.getTaskFragment()) {
++                    // Below the focused app in its own TaskFragment, keep looking for a window
++                    // in an adjacent TaskFragment.
++                    ProtoLog.v(WM_DEBUG_FOCUS_LIGHT, "findFocusedWindow: Skipped window (%s)"
++                            + " below focused app in the same TaskFragment", w);
++                    return false;
++                }
+                 // App root task below focused app root task. No focus for you!!!
+                 ProtoLog.v(WM_DEBUG_FOCUS_LIGHT,
+                         "findFocusedWindow: Reached focused app=%s", focusedApp);
+                 return true;
+             }
+ 
+-            final TaskFragment parent = activity.getTaskFragment();
+-            if (parent != null && parent.isEmbedded()
+-                    && activity.getTask() == focusedApp.getTask()) {
++            if (embeddedInFocusedTask) {
+                 // If a TaskFragment is dimming on the parent Task, it should be preferred for
+                 // focus (e.g. a dialog window).
+                 if (parent.isDimmingOnParentTask() && parent.hasVisibleDimmingWindow()) {
+@@ -1048,7 +1052,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+                 // focusedApp TaskFragment, then that window becomes focused; if we reach the end
+                 // without finding another window, then this window becomes focused.
+                 if (activity.getTaskFragment() != focusedApp.getTaskFragment()) {
+-                    if (focusedApp.isInAdjacentTaskFragment(activity) && mTmpWindow == null) {
++                    if (inAdjacentTaskFragmentTop && mTmpWindow == null) {
+                         mTmpWindow = w;
+                         ProtoLog.v(WM_DEBUG_FOCUS_LIGHT, "findFocusedWindow: Found window (%s)"
+                                 + " in adjacent TaskFragment and continue searching", w);

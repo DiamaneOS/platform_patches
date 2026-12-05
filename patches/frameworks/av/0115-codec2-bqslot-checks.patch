@@ -1,0 +1,43 @@
+diff --git a/media/codec2/hal/client/output.cpp b/media/codec2/hal/client/output.cpp
+index 460d8647cadcc6814a8e33f1f7522756ba351f0c..b10a9f3063030e817eb658b7f086d14a592a29da 100644
+--- a/media/codec2/hal/client/output.cpp
++++ b/media/codec2/hal/client/output.cpp
+@@ -420,6 +420,10 @@ bool OutputBufferQueue::configure(const sp<Surface>& surface, uint32_t generatio
+             if (result != OK) {
+                 continue;
+             }
++            if (bqSlot < 0 || bqSlot >= BufferQueueDefs::NUM_BUFFER_SLOTS) {
++                LOG(ERROR) << "configure -- invalid bqSlot: " << bqSlot;
++                continue;
++            }
+             bool attach =
+                     _C2BlockFactory::EndAttachBlockToBufferQueue(
+                             data, mOwner, mSurface->getHgbp(), mSyncMem,
+@@ -511,6 +515,10 @@ bool OutputBufferQueue::registerBuffer(const C2ConstGraphicBlock& block) {
+     }
+     // If the block's bqId is the same as the desired bqId, just hold.
+     if ((oldId == mBqId) && (oldGeneration == mGeneration)) {
++        if (oldSlot < 0 || oldSlot >= BufferQueueDefs::NUM_BUFFER_SLOTS) {
++            LOG(ERROR) << "registerBuffer -- invalid bqSlot: " << oldSlot;
++            return false;
++        }
+         LOG(VERBOSE) << "holdBufferQueueBlock -- import without attaching:"
+                      << " bqId " << oldId
+                      << ", bqSlot " << oldSlot
+@@ -543,9 +551,14 @@ status_t OutputBufferQueue::outputBuffer(
+     uint64_t bqId;
+     int32_t bqSlot;
+     ScopedTrace trace(ATRACE_TAG,"Codec2-OutputBufferQueue::outputBuffer");
++    bool bufferQueueBased =
++            getBufferQueueAssignment(block, &generation, &bqId, &bqSlot) && bqId != 0;
++    if (bufferQueueBased && (bqSlot < 0 || bqSlot >= BufferQueueDefs::NUM_BUFFER_SLOTS)) {
++        LOG(ERROR) << "outputBuffer -- invalid bqSlot: " << bqSlot;
++        return BAD_VALUE;
++    }
+     bool display = V1_0::utils::displayBufferQueueBlock(block);
+-    if (!getBufferQueueAssignment(block, &generation, &bqId, &bqSlot) ||
+-        bqId == 0) {
++    if (!bufferQueueBased) {
+         // Block not from bufferqueue -- it must be attached before queuing.
+ 
+         std::shared_ptr<C2SurfaceSyncMemory> syncMem;

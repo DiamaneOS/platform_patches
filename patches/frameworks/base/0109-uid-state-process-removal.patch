@@ -1,0 +1,27 @@
+diff --git a/services/core/java/com/android/server/am/ProcessList.java b/services/core/java/com/android/server/am/ProcessList.java
+index d83da959e7de8b97dada5855ba3e804d175cc573..9fca28756ca764c46a94b5b9b2c8eacb5aedc282 100644
+--- a/services/core/java/com/android/server/am/ProcessList.java
++++ b/services/core/java/com/android/server/am/ProcessList.java
+@@ -3599,6 +3599,8 @@ public final class ProcessList extends ProcessListInternal
+         } else {
+             mRemovedProcesses.add(app);
+         }
++        // The other processes of this uid were queued for an update when the name was removed.
++        mService.updateOomAdjPendingTargetsLocked(OOM_ADJ_REASON_PROCESS_END);
+ 
+         return needRestart;
+     }
+@@ -3872,6 +3874,13 @@ public final class ProcessList extends ProcessListInternal
+                                 ActivityManager.PROCESS_CAPABILITY_NONE);
+                         mService.noteUidProcessState(uid, ActivityManager.PROCESS_STATE_NONEXISTENT
+                         );
++                    } else {
++                        // The uid state and capabilities may come from the removed process.
++                        // Recompute them from the processes that are left.
++                        for (int i = uidRecord.getNumOfProcs() - 1; i >= 0; i--) {
++                            mService.enqueueOomAdjTargetLocked(
++                                    uidRecord.getProcessRecordByIndex(i));
++                        }
+                     }
+                     record.setUidRecord(null);
+                 }

@@ -1,0 +1,123 @@
+diff --git a/media/libmediaplayerservice/nuplayer/GenericSource.cpp b/media/libmediaplayerservice/nuplayer/GenericSource.cpp
+index 991c77b270aa7628f3dc588bff26c747c3cbec5a..d1951807dfb9e834dbc7c840e3ab7f94d27c4984 100644
+--- a/media/libmediaplayerservice/nuplayer/GenericSource.cpp
++++ b/media/libmediaplayerservice/nuplayer/GenericSource.cpp
+@@ -1226,7 +1226,9 @@ sp<ABuffer> NuPlayer::GenericSource::mediaBufferToABuffer(
+                mb->range_length());
+     }
+ 
+-    if (audio && mAudioIsVorbis) {
++    // With DRM the sample data stays in the MediaBuffer and the decoder appends the
++    // valid sample count when it copies the data into the codec buffer.
++    if (audio && mAudioIsVorbis && !mIsDrmProtected) {
+         int32_t numPageSamples;
+         if (!mb->meta_data().findInt32(kKeyValidSamples, &numPageSamples)) {
+             numPageSamples = -1;
+diff --git a/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp b/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp
+index ae786a3be62db0da1dc0be6d7ecfc60c75a7c481..1e624676c001674db4c0b2586070c8b5febbae92 100644
+--- a/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp
++++ b/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp
+@@ -83,6 +83,7 @@ NuPlayer::Decoder::Decoder(
+       mVideoWidth(0),
+       mVideoHeight(0),
+       mIsAudio(true),
++      mIsVorbis(false),
+       mIsVideoAVC(false),
+       mIsSecure(false),
+       mIsEncrypted(false),
+@@ -332,6 +333,7 @@ void NuPlayer::Decoder::onConfigure(const sp<AMessage> &format) {
+     CHECK(format->findString("mime", &mime));
+ 
+     mIsAudio = !strncasecmp("audio/", mime.c_str(), 6);
++    mIsVorbis = !strcasecmp(MEDIA_MIMETYPE_AUDIO_VORBIS, mime.c_str());
+     mIsVideoAVC = !strcasecmp(MEDIA_MIMETYPE_VIDEO_AVC, mime.c_str());
+ 
+     mComponentName = mime;
+@@ -1166,16 +1168,72 @@ bool NuPlayer::Decoder::onInputBufferFetched(const sp<AMessage> &msg) {
+                         static_cast<MediaBufferHolder*>(holder.get())->mediaBuffer() : nullptr;
+                 }
+                 if (mediaBuf != NULL) {
+-                    if (mediaBuf->range_length() > codecBuffer->capacity()) {
+-                        handleError(ERROR_BUFFER_TOO_SMALL);
++                    auto dropInputBuffer = [&](status_t err) {
++                        handleError(err);
+                         mDequeuedInputBuffers.push_back(bufferIx);
++                    };
++
++                    // Vorbis carries the number of valid samples in the page as an int32_t
++                    // after the sample data.
++                    const size_t extraSize = mIsVorbis ? sizeof(int32_t) : 0;
++                    if (mediaBuf->range_length() > codecBuffer->capacity()
++                            || codecBuffer->capacity() - mediaBuf->range_length() < extraSize) {
++                        dropInputBuffer(ERROR_BUFFER_TOO_SMALL);
+                         return false;
+                     }
+ 
+-                    codecBuffer->setRange(0, mediaBuf->range_length());
++                    codecBuffer->setRange(0, mediaBuf->range_length() + extraSize);
+                     memcpy(codecBuffer->data(), mediaBuf->data(), mediaBuf->range_length());
+ 
+                     MetaDataBase &meta_data = mediaBuf->meta_data();
++                    if (mIsVorbis) {
++                        int32_t numPageSamples;
++                        if (!meta_data.findInt32(kKeyValidSamples, &numPageSamples)) {
++                            numPageSamples = -1;
++                        }
++                        memcpy(codecBuffer->data() + mediaBuf->range_length(),
++                               &numPageSamples, sizeof(numPageSamples));
++
++                        uint32_t type;
++                        const void *data;
++                        size_t size, plainSize;
++                        if (meta_data.findData(kKeyEncryptedSizes, &type, &data, &size)) {
++                            // The appended int32_t is one more subsample of
++                            // sizeof(int32_t) plain bytes and 0 encrypted bytes.
++                            if (SIZE_MAX - size < sizeof(int32_t)) {
++                                dropInputBuffer(-ENOMEM);
++                                return false;
++                            }
++                            size_t newSize = size + sizeof(int32_t);
++                            sp<ABuffer> sizes = new ABuffer(newSize);
++                            uint8_t *sizesData = sizes->data();
++                            if (sizesData == NULL) {
++                                dropInputBuffer(-ENOMEM);
++                                return false;
++                            }
++
++                            int32_t zero = 0;
++                            memcpy(sizesData, data, size);
++                            memcpy(sizesData + size, &zero, sizeof(zero));
++                            meta_data.setData(kKeyEncryptedSizes, type, sizesData, newSize);
++
++                            if (meta_data.findData(kKeyPlainSizes, &type, &data, &plainSize)) {
++                                if (plainSize != size) {
++                                    ALOGE("onInputBufferFetched: plainSizes size(%zu) != "
++                                            "encryptedSizes size(%zu)", plainSize, size);
++                                    dropInputBuffer(ERROR_MALFORMED);
++                                    return false;
++                                }
++                                memcpy(sizesData, data, size);
++                            } else {
++                                // No plain sizes means the whole sample is encrypted.
++                                memset(sizesData, 0, size);
++                            }
++                            int32_t int32Size = sizeof(numPageSamples);
++                            memcpy(sizesData + size, &int32Size, sizeof(int32Size));
++                            meta_data.setData(kKeyPlainSizes, type, sizesData, newSize);
++                        }
++                    }
+                     cryptInfo = NuPlayerDrm::getSampleCryptoInfo(meta_data);
+                 } else { // No mediaBuf
+                     ALOGE("onInputBufferFetched: buffer->data()/mediaBuf are NULL for %p",
+diff --git a/media/libmediaplayerservice/nuplayer/include/nuplayer/NuPlayerDecoder.h b/media/libmediaplayerservice/nuplayer/include/nuplayer/NuPlayerDecoder.h
+index 4a52b0c06a9047a88d2ddc2f274831f8510baeaf..3239844dca72ee3e1366b62c542f0b4202a719eb 100644
+--- a/media/libmediaplayerservice/nuplayer/include/nuplayer/NuPlayerDecoder.h
++++ b/media/libmediaplayerservice/nuplayer/include/nuplayer/NuPlayerDecoder.h
+@@ -97,6 +97,7 @@ private:
+     int32_t mVideoWidth;
+     int32_t mVideoHeight;
+     bool mIsAudio;
++    bool mIsVorbis;
+     bool mIsVideoAVC;
+     bool mIsSecure;
+     bool mIsEncrypted;

@@ -1,0 +1,42 @@
+diff --git a/src/com/android/mms/service/MmsService.java b/src/com/android/mms/service/MmsService.java
+index b1e57c90f0c8cf0f8d0d8a7b39b0338358c6f599..367701cfefe84406079c8d4434dc8f9fcf1c3e32 100644
+--- a/src/com/android/mms/service/MmsService.java
++++ b/src/com/android/mms/service/MmsService.java
+@@ -34,6 +34,7 @@ import android.content.Context;
+ import android.content.Intent;
+ import android.content.SharedPreferences;
+ import android.content.pm.PackageManager;
++import android.content.pm.ProviderInfo;
+ import android.database.Cursor;
+ import android.database.sqlite.SQLiteException;
+ import android.net.Uri;
+@@ -1391,9 +1392,27 @@ public class MmsService extends Service implements MmsRequest.RequestManager {
+                 return false;
+             }
+ 
+-            // 4. Delegate to the OS for full content URI permission evaluation (provider
+-            // ownership, exported/global permissions, path-permissions, and explicit URI grants).
+             int modeFlags = isWrite ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : Intent.FLAG_GRANT_READ_URI_PERMISSION;
++
++            // 4. A provider of another app that declares no permission for this access may still
++            // check its caller itself, but MMS PDUs are read and written with the identity of the
++            // MMS service. Accept such a URI only with an explicit grant to the caller.
++            ProviderInfo pi = getPackageManager().resolveContentProviderAsUser(
++                    authority, PackageManager.MATCH_ALL, callingUser);
++            if (pi != null && pi.applicationInfo.uid != callingUid
++                    && (isWrite ? pi.writePermission : pi.readPermission) == null) {
++                if (checkUriPermission(uri, -1 /* pid */, callingUid, modeFlags)
++                        == PackageManager.PERMISSION_GRANTED) {
++                    return true;
++                }
++                LogUtil.w("isValidContentUri: Blocked URI of a provider without permission: " + uri
++                        + " by package " + callingPkg + " (UID " + callingUid + "), isWrite="
++                        + isWrite);
++                return false;
++            }
++
++            // 5. Delegate to the OS for full content URI permission evaluation (provider
++            // ownership, exported/global permissions, path-permissions, and explicit URI grants).
+             if (checkContentUriPermissionFull(uri, -1 /* pid */, callingUid, modeFlags)
+                     == PackageManager.PERMISSION_GRANTED) {
+                 return true;

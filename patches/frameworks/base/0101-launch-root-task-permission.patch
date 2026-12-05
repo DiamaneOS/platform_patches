@@ -1,0 +1,20 @@
+diff --git a/services/core/java/com/android/server/wm/SafeActivityOptions.java b/services/core/java/com/android/server/wm/SafeActivityOptions.java
+index c0d0d9334c095e6a92b48375508ffc6dc7dfbdbc..eea7508aa2c19883bf2db119bc91db6400ad50d4 100644
+--- a/services/core/java/com/android/server/wm/SafeActivityOptions.java
++++ b/services/core/java/com/android/server/wm/SafeActivityOptions.java
+@@ -288,6 +288,15 @@ public class SafeActivityOptions {
+             Slog.w(TAG, msg);
+             throw new SecurityException(msg);
+         }
++        // Only task organizers may choose the root task that a launch goes into.
++        if (options.getLaunchRootTask() != null && ActivityTaskManagerService.checkPermission(
++                MANAGE_ACTIVITY_TASKS, callingPid, callingUid) != PERMISSION_GRANTED) {
++            final String msg = "Permission Denial: starting " + getIntentString(intent)
++                    + " from " + callerApp + " (pid=" + callingPid
++                    + ", uid=" + callingUid + ") with launchRootTask";
++            Slog.w(TAG, msg);
++            throw new SecurityException(msg);
++        }
+         // Check if the caller is allowed to launch on the specified display area.
+         final TaskDisplayArea taskDisplayArea = getLaunchTaskDisplayArea(options, supervisor);
+         final int initiatorUid = mRealCallingUid != Process.INVALID_UID

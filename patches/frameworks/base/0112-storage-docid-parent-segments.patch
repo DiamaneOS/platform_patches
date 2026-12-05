@@ -1,0 +1,30 @@
+diff --git a/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java b/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java
+index 7dd2d891bb3da869d021dea98af3175baf8c33d7..8d59d260639f8a15034cab1e7ff7a8765717dd58 100644
+--- a/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java
++++ b/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java
+@@ -744,6 +744,9 @@ public class ExternalStorageProvider extends FileSystemProvider {
+         if (target == null) {
+             return null;
+         }
++        if (hasParentDirSegment(normalizeAndFilterDefaultIgnorableCodepoints(path))) {
++            throw new FileNotFoundException("Path traversal not allowed in docId: " + docId);
++        }
+         if (!target.exists()) {
+             target.mkdirs();
+         }
+@@ -759,6 +762,15 @@ public class ExternalStorageProvider extends FileSystemProvider {
+         return target;
+     }
+ 
++    /**
++     * Returns whether the path has a parent directory segment. Only whole segments count, so file
++     * names that merely contain two dots are not affected.
++     */
++    private static boolean hasParentDirSegment(String path) {
++        return path.equals("..") || path.startsWith("../")
++                || path.contains("/../") || path.endsWith("/..");
++    }
++
+     @Override
+     protected Uri buildNotificationUri(String docId) {
+         return DocumentsContract.buildChildDocumentsUri(AUTHORITY, docId);

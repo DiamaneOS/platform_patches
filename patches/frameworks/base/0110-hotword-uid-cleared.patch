@@ -1,0 +1,40 @@
+diff --git a/services/core/java/com/android/server/audio/AudioServerPermissionProvider.java b/services/core/java/com/android/server/audio/AudioServerPermissionProvider.java
+index 55a5d724b8abae9005bab62d695282d69332bee0..3b1b05e9a28fb48a199b453a0931c02e90247197 100644
+--- a/services/core/java/com/android/server/audio/AudioServerPermissionProvider.java
++++ b/services/core/java/com/android/server/audio/AudioServerPermissionProvider.java
+@@ -259,6 +259,9 @@ public class AudioServerPermissionProvider {
+     public void setIsolatedServiceUid(int uid, int owningUid) {
+         synchronized (mLock) {
+             if (mHdsUid == uid) return;
++            if (mHdsUid != -1) {
++                clearIsolatedServiceUid(mHdsUid);
++            }
+             var packages = mPackageMap.get(UserHandle.getAppId(owningUid));
+             if (packages != null) { var packageState = packages.values().iterator().next();
+                 onModifyPackageState(uid, packageState, /* isRemove= */ false);
+@@ -293,9 +296,6 @@ public class AudioServerPermissionProvider {
+         synchronized (mLock) {
+             var packages = mPackageMap.get(UserHandle.getAppId(uid));
+             if (mHdsUid != uid) {
+-                Slog.wtf(TAG,
+-                        "Unexpected isolated service uid cleared: " + uid + packages
+-                                + ", expected " + mHdsUid);
+                 return;
+             }
+             if (packages != null) {
+@@ -304,6 +304,7 @@ public class AudioServerPermissionProvider {
+             } else {
+                 Slog.wtf(TAG, "clearIsolatedService uid not found");
+             }
++            mHdsUid = -1;
+             // permissions
+             if (mDest == null) {
+                 mIsUpdateDeferred = true;
+@@ -326,7 +327,6 @@ public class AudioServerPermissionProvider {
+                 // We didn't necessarily finish
+                 mIsUpdateDeferred = true;
+             }
+-            mHdsUid = -1;
+         }
+     }
+ 

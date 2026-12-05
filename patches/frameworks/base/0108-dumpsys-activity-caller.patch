@@ -1,0 +1,30 @@
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index 972303c29ae0012a9b389055f29f292ba185087d..cb4f276fcde28177f23f84fe5b10304dfdef9ac4 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -12357,12 +12357,19 @@ public class ActivityManagerService extends IActivityManager.Stub
+                 // Dumping a single activity?
+                 if (!mAtmInternal.dumpActivity(fd, pw, cmd, args, opti, dumpAll,
+                         dumpVisibleStacksOnly, dumpFocusedStackOnly, dumpDisplayId, dumpUserId)) {
+-                    ActivityManagerShellCommand shell = new ActivityManagerShellCommand(this, true);
+-                    int res = shell.exec(this, null, fd, null, args, null,
+-                            new ResultReceiver(null));
+-                    if (res < 0) {
+-                        pw.println("Bad activity command, or no activities match: " + cmd);
+-                        pw.println("Use -h for help.");
++                    // Run the shell command as the caller, so its permission checks apply.
++                    Binder.restoreCallingIdentity(origId);
++                    try {
++                        ActivityManagerShellCommand shell =
++                                new ActivityManagerShellCommand(this, true);
++                        int res = shell.exec(this, null, fd, null, args, null,
++                                new ResultReceiver(null));
++                        if (res < 0) {
++                            pw.println("Bad activity command, or no activities match: " + cmd);
++                            pw.println("Use -h for help.");
++                        }
++                    } finally {
++                        Binder.clearCallingIdentity();
+                     }
+                 }
+             }

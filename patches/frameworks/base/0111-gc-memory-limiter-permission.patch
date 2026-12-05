@@ -1,0 +1,25 @@
+diff --git a/services/core/java/com/android/server/am/ActivityManagerShellCommand.java b/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+index e01458b8cecdd77bd48b8dd4d02a6d4d53568b3f..7d7533cb67ac0ccad17edb3a5eb24793dc9e02cc 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
++++ b/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+@@ -4875,6 +4875,8 @@ final class ActivityManagerShellCommand extends ShellCommand {
+ 
+     @NeverCompile
+     int runGarbageCollect() throws RemoteException {
++        mInternal.enforceCallingPermission(android.Manifest.permission.SET_PROCESS_LIMIT,
++                "runGarbageCollect()");
+         if (!Flags.enableGcCommandInActivityManager()) {
+             getErrPrintWriter().println("Error: Executing garbage collection not supported");
+             return -1;
+diff --git a/services/core/java/com/android/server/am/MemoryLimiter.java b/services/core/java/com/android/server/am/MemoryLimiter.java
+index 1ee4cb03ddecdc5ec055cfef735d3c114373fa88..d9b6097a0b562f07f24f0e0e03757e44a16a24c6 100644
+--- a/services/core/java/com/android/server/am/MemoryLimiter.java
++++ b/services/core/java/com/android/server/am/MemoryLimiter.java
+@@ -3182,6 +3182,7 @@ class MemoryLimiter implements AutoCloseable {
+                             pw.println("0");
+                         }
+                     } else {
++                        enforcePermission(service, "memory-limiter status");
+                         dump(pw);
+                     }
+                 }

@@ -1,0 +1,37 @@
+diff --git a/src/com/android/providers/downloads/DownloadStorageProvider.java b/src/com/android/providers/downloads/DownloadStorageProvider.java
+index 42b84159dfc810c40db8988b04aa89bc6f301bc3..2c92d0f1d84ccb616de8e1759e90c7f9478b59b6 100644
+--- a/src/com/android/providers/downloads/DownloadStorageProvider.java
++++ b/src/com/android/providers/downloads/DownloadStorageProvider.java
+@@ -30,6 +30,7 @@ import android.content.ContentResolver;
+ import android.content.ContentUris;
+ import android.content.Context;
+ import android.content.UriPermission;
++import android.content.res.AssetFileDescriptor;
+ import android.database.Cursor;
+ import android.database.MatrixCursor;
+ import android.database.MatrixCursor.RowBuilder;
+@@ -658,6 +659,7 @@ public class DownloadStorageProvider extends FileSystemProvider {
+     @Override
+     public ParcelFileDescriptor openDocument(String docId, String mode, CancellationSignal signal)
+             throws FileNotFoundException {
++        final int callingUid = Binder.getCallingUid();
+         // Delegate to real provider
+         final long token = Binder.clearCallingIdentity();
+         try {
+@@ -669,6 +671,16 @@ public class DownloadStorageProvider extends FileSystemProvider {
+             final Uri contentUri;
+             if (isMediaStoreDownload(docId)) {
+                 contentUri = getMediaStoreUriForQuery(docId);
++                if (mode == null || !mode.contains("w")) {
++                    // Pass the calling uid via EXTRA_MEDIA_CAPABILITIES_UID, so that the media
++                    // provider redacts and transcodes the file for the calling app and not for
++                    // this provider.
++                    final Bundle opts = new Bundle();
++                    opts.putInt(MediaStore.EXTRA_MEDIA_CAPABILITIES_UID, callingUid);
++                    final AssetFileDescriptor afd =
++                            resolver.openTypedAssetFileDescriptor(contentUri, "*/*", opts, signal);
++                    return afd != null ? afd.getParcelFileDescriptor() : null;
++                }
+             } else {
+                 final long id = Long.parseLong(docId);
+                 contentUri = mDm.getDownloadUri(id);
