@@ -1,0 +1,54 @@
+diff --git a/src/com/android/mms/service/MmsRequest.java b/src/com/android/mms/service/MmsRequest.java
+index a2fca7105f6d171123d69b932c3e30debd8ca20e..84c59b33e7de4c53dcb55aa740a9921c9ac79ff6 100644
+--- a/src/com/android/mms/service/MmsRequest.java
++++ b/src/com/android/mms/service/MmsRequest.java
+@@ -18,6 +18,7 @@ package com.android.mms.service;
+ 
+ import android.annotation.NonNull;
+ import android.app.Activity;
++import android.app.ActivityOptions;
+ import android.app.PendingIntent;
+ import android.content.Context;
+ import android.content.Intent;
+@@ -351,7 +352,7 @@ public abstract class MmsRequest {
+                     result = SmsManager.MMS_ERROR_IO_ERROR;
+                 }
+                 reportPossibleAnomaly(result, httpStatusCode);
+-                pendingIntent.send(context, result, fillIn);
++                sendWithBackgroundStartDenied(pendingIntent, context, result, fillIn);
+                 mMmsStats.addAtomToStorage(result, retryId, handledByCarrierApp, mMessageId,
+                         getPduLength(result, response), httpStatusCode);
+             } catch (PendingIntent.CanceledException e) {
+@@ -362,6 +363,19 @@ public abstract class MmsRequest {
+         revokeUriPermission(context);
+     }
+ 
++    /**
++     * Sends a PendingIntent supplied by an app without granting it the background activity
++     * start privileges of the phone process.
++     */
++    static void sendWithBackgroundStartDenied(PendingIntent pendingIntent, Context context,
++            int code, Intent intent) throws PendingIntent.CanceledException {
++        pendingIntent.send(context, code, intent, null /* onFinished */, null /* handler */,
++                null /* requiredPermission */, ActivityOptions.makeBasic()
++                        .setPendingIntentBackgroundActivityStartMode(
++                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED)
++                        .toBundle());
++    }
++
+     private void reportPossibleAnomaly(int result, int httpStatusCode) {
+         switch (result) {
+             case SmsManager.MMS_ERROR_HTTP_FAILURE:
+diff --git a/src/com/android/mms/service/MmsService.java b/src/com/android/mms/service/MmsService.java
+index 367701cfefe84406079c8d4434dc8f9fcf1c3e32..63cd9041cf55385909b0534eaf78699c49672507 100644
+--- a/src/com/android/mms/service/MmsService.java
++++ b/src/com/android/mms/service/MmsService.java
+@@ -642,7 +642,7 @@ public class MmsService extends Service implements MmsRequest.RequestManager {
+             LogUtil.d("sendErrorInPendingIntent - no data network");
+             if (intent != null) {
+                 try {
+-                    intent.send(resultCode);
++                    MmsRequest.sendWithBackgroundStartDenied(intent, null, resultCode, null);
+                 } catch (PendingIntent.CanceledException ex) {
+                 }
+             }

@@ -5578,6 +5578,206 @@
       },
       "test": "Sharing text, links and images works",
       "drop_when": "The share sheet accepts only content URIs for additional content upstream"
+    },
+    {
+      "id": "0126",
+      "project": "system/sepolicy",
+      "file": "patches/system/sepolicy/0126-bal-delegation-key-property.patch",
+      "sha256": "7f16f58eb3e54fc9b9a6abaae829785c541f19772dbd6ae25cdd9791fe196aef",
+      "title": "Label the PendingIntent creator delegation key property",
+      "kind": "fix",
+      "files": {
+        "private/mediaprovider_app.te": [
+          "100644 46e0529e35ab9a5d3767de14b24d3fbce0a0bd6b",
+          "100644 6d52760c8cbec6a4d704219716ff767b42b4eb3d"
+        ],
+        "private/property.te": [
+          "100644 cfb44236efd6d4526a3a9db21bcb1b9e36b99b26",
+          "100644 db77dcd792889b2d6c1d6099b6ad22ec6fbb4530"
+        ],
+        "private/property_contexts": [
+          "100644 8d444339c50ed351d3a3c2a2717a2c981a2be749",
+          "100644 56d0f5da98b7d776b1947e1553e30ca9680c15e6"
+        ],
+        "private/system_server.te": [
+          "100644 968a2ab57916681f0fe7d6bac00bd34f62ed09da",
+          "100644 cb963afb7b78631c15621debc954912779740271"
+        ]
+      },
+      "test": "getprop -Z ro.sys.pi_creator_bal_delegation_key shows bal_delegation_key_prop. No avc denial for system_server or mediaprovider_app",
+      "drop_when": "system/sepolicy labels ro.sys.pi_creator_bal_delegation_key upstream"
+    },
+    {
+      "id": "0127",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0127-creator-mode-sender-can-start.patch",
+      "sha256": "736ee8679b1fc642f04877fd817597579e228c5577ff01715b095a2fbbc40519",
+      "title": "Add a PendingIntent creator mode that needs a sender able to start",
+      "kind": "fix",
+      "files": {
+        "core/java/android/app/ActivityOptions.java": [
+          "100644 e97e7a4c32dd34df0fd0305ee5601f173f0f5461",
+          "100644 97fc6e27ecf94b6f27adb511172dea1e2ff36e27"
+        ],
+        "core/java/android/app/ComponentOptions.java": [
+          "100644 0b0bfae5d6f8ab015a6bd6c3fd9ca445eb8b1aa7",
+          "100644 614ab6036b83466e66c6bedc234253ae9f764f81"
+        ],
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 3e484e18aa8b85530522e1bd01c4e20af5d4ecb3",
+          "100644 608fc816183e4c6d20247ea85a8dd02c09e69ae0"
+        ],
+        "services/java/com/android/server/SystemServer.java": [
+          "100644 72dbb326927a04a04e061cd8c4e5d82253e45a63",
+          "100644 1118656405491bc786babed908183a6f0c50d34c"
+        ]
+      },
+      "test": "The phone boots and the delegation key property is set. A background app sending a MediaProvider delete request PendingIntent no longer opens the dialog",
+      "drop_when": "ActivityOptions has MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START upstream"
+    },
+    {
+      "id": "0128",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0128-request-sender-can-start.patch",
+      "sha256": "aac32ef6ca7492117a7112ea77ae4e9ed4bcf460287138129bffb034908b5508",
+      "title": "Ask for background starts only when the request sender can start",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/MediaProvider.java": [
+          "100644 165b555da3d4d2f0cee99ab8316c5b2af664bece",
+          "100644 dbac0356a83350b736de9d30e6d90d4a45d4add3"
+        ]
+      },
+      "test": "An app in the foreground still gets the delete, trash, favorite and write dialogs. A background sender gets no dialog",
+      "drop_when": "MediaProvider createRequest reads the creator delegation key upstream"
+    },
+    {
+      "id": "0129",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0129-next-matching-intent-creator.patch",
+      "sha256": "171bccd886fa215b13990a41307938b30fda4d11e18887365a89183a0f7e7d4f",
+      "title": "Check forwarded intent creators in startNextMatchingActivity",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/ActivityTaskManagerService.java": [
+          "100644 772fd5ecb631e65bbcd2ae00d7f2e446624ab068",
+          "100644 832a37f41da7f7eac61e0c211338819946227026"
+        ]
+      },
+      "test": "Activity starts and app switching work. A forwarded intent without a creator token gets SecurityException in startNextMatchingActivity",
+      "drop_when": "ActivityTaskManagerService.startNextMatchingActivity checks the intent creator token upstream"
+    },
+    {
+      "id": "0130",
+      "project": "frameworks/opt/telephony",
+      "file": "patches/frameworks/opt/telephony/0130-sms-result-intents-no-bal.patch",
+      "sha256": "7fded1b13261ef0b982c5b1c2809843bb7fce5835b3f5e119adcaee5e37b9ced",
+      "title": "Deny background activity starts for SMS result PendingIntents",
+      "kind": "fix",
+      "files": {
+        "src/java/com/android/internal/telephony/BtSmsInterfaceManager.java": [
+          "100644 b340bcfa60eddd671fb5ee03a5820d76ac073f0f",
+          "100644 1c44e86b8882209f315ee3d78291a2f6bb4fbe9a"
+        ],
+        "src/java/com/android/internal/telephony/SmsController.java": [
+          "100644 e6785216393d221d61b9ba4c39bf3f448e944e1c",
+          "100644 a5fe5168be103824d6f987cff21e941c5c84bae5"
+        ],
+        "src/java/com/android/internal/telephony/SmsDispatchersController.java": [
+          "100644 9548d11cfb66797024c686725490222aebed6fa4",
+          "100644 e238c8a55bf8ba4f21c8cbaea405e1b953a89b3c"
+        ],
+        "src/java/com/android/internal/telephony/util/TelephonyCommonUtils.java": [
+          null,
+          "100644 e5151c72eaaf1b5e3fa3266366c42b8e8f649622"
+        ]
+      },
+      "test": "An SMS with delivery reports on shows sent and delivered. Error and delivery PendingIntents are sent with background starts denied",
+      "drop_when": "TelephonyCommonUtils.sendWithBackgroundStartDenied exists upstream"
+    },
+    {
+      "id": "0131",
+      "project": "frameworks/opt/telephony",
+      "file": "patches/frameworks/opt/telephony/0131-sms-other-intents-no-bal.patch",
+      "sha256": "a7d185c595b341860a259a251e3dd7860999582ae792ce5a4a3bbc3fbca0dd69",
+      "title": "Deny background activity starts for the other SMS PendingIntents",
+      "kind": "fix",
+      "files": {
+        "src/java/com/android/internal/telephony/AppSmsManager.java": [
+          "100644 b2a8a27a8f80f2c60d521040bca5d02f1ee65940",
+          "100644 acc7a9385fd2cf3cce6fc7f540bb27ef5d16053d"
+        ],
+        "src/java/com/android/internal/telephony/IccSmsInterfaceManager.java": [
+          "100644 2904bde4ace0686bfc1bca070c3cc68dff73bd81",
+          "100644 d2cb0c07498043fd63c5b1bdec97ff6728806cd2"
+        ],
+        "src/java/com/android/internal/telephony/SMSDispatcher.java": [
+          "100644 d9894a61a75156d4f41dbc3ec0ddd5cd7fd5e256",
+          "100644 1fc2b5b4938ae003a9146ea4f9d7d5613e6a997c"
+        ]
+      },
+      "test": "Sending and receiving SMS works. An app SMS token PendingIntent is sent with background starts denied",
+      "drop_when": "SMSDispatcher and AppSmsManager send app PendingIntents with background starts denied upstream"
+    },
+    {
+      "id": "0132",
+      "project": "frameworks/opt/telephony",
+      "file": "patches/frameworks/opt/telephony/0132-euicc-result-intents-no-bal.patch",
+      "sha256": "2fa0db27418f031628de66d26afd8cc78af07b9d613ccc97ba95eddca08c48e3",
+      "title": "Deny background activity starts for eUICC result PendingIntents",
+      "kind": "fix",
+      "files": {
+        "src/java/com/android/internal/telephony/euicc/EuiccController.java": [
+          "100644 256325e396118f59e9d7191626c0616c4a0a6339",
+          "100644 4d494341bc6588336a0886757596be8239b9ddaa"
+        ]
+      },
+      "test": "The eSIM page in Settings works. eUICC callback PendingIntents are sent with background starts denied",
+      "drop_when": "EuiccController.sendResult denies background starts upstream"
+    },
+    {
+      "id": "0133",
+      "project": "packages/services/Mms",
+      "file": "patches/packages/services/Mms/0133-mms-result-intents-no-bal.patch",
+      "sha256": "b171e9266821cc8998a99272d1b36a03abafd99f5588e9829b11a63fa8dc3b2c",
+      "title": "Deny background activity starts for MMS result PendingIntents",
+      "kind": "fix",
+      "files": {
+        "src/com/android/mms/service/MmsRequest.java": [
+          "100644 a2fca7105f6d171123d69b932c3e30debd8ca20e",
+          "100644 84c59b33e7de4c53dcb55aa740a9921c9ac79ff6"
+        ],
+        "src/com/android/mms/service/MmsService.java": [
+          "100644 367701cfefe84406079c8d4434dc8f9fcf1c3e32",
+          "100644 63cd9041cf55385909b0534eaf78699c49672507"
+        ]
+      },
+      "test": "An MMS with a photo sends and arrives. MMS result PendingIntents are sent with background starts denied",
+      "drop_when": "MmsService sends result PendingIntents with background starts denied upstream"
+    },
+    {
+      "id": "0134",
+      "project": "packages/modules/Bluetooth",
+      "file": "patches/packages/modules/Bluetooth/0134-l2cap-fixed-cid-transport.patch",
+      "sha256": "cb84ecd4c0941f4e49d3308e3f3669944c95fe228e6104865bf331d45468626b",
+      "title": "Drop L2CAP fixed channel data on the wrong link type",
+      "kind": "fix",
+      "files": {
+        "system/stack/l2cap/l2c_ble.cc": [
+          "100644 3a3385b28c6a49a95e5b043a03d82854c9b3f070",
+          "100644 d3a6567c64caa313dbefdf310abcf020e404165d"
+        ],
+        "system/stack/l2cap/l2c_main.cc": [
+          "100644 09d70d98fbaa003170954fd8103f3eef57277841",
+          "100644 f7fd70454c3081647f7dba079389db2ed9ec6f1d"
+        ],
+        "system/stack/test/stack_l2cap_test.cc": [
+          "100644 bc9704fecb0f351645696a1fa6644cd9ee8b0760",
+          "100644 8d61c7653280940460cd42cebc6b4873c61f6a46"
+        ]
+      },
+      "test": "A classic headset and a BLE device pair, connect and work. Fixed channel data on the wrong link type is dropped with a log line",
+      "drop_when": "l2c_rcv_acl_data checks the fixed channel transport upstream"
     }
   ]
 }

@@ -1,0 +1,129 @@
+diff --git a/src/java/com/android/internal/telephony/BtSmsInterfaceManager.java b/src/java/com/android/internal/telephony/BtSmsInterfaceManager.java
+index b340bcfa60eddd671fb5ee03a5820d76ac073f0f..1c44e86b8882209f315ee3d78291a2f6bb4fbe9a 100644
+--- a/src/java/com/android/internal/telephony/BtSmsInterfaceManager.java
++++ b/src/java/com/android/internal/telephony/BtSmsInterfaceManager.java
+@@ -30,6 +30,8 @@ import android.telephony.SmsManager;
+ import android.telephony.SubscriptionInfo;
+ import android.util.Log;
+ 
++import com.android.internal.telephony.util.TelephonyCommonUtils;
++
+ import java.util.Collection;
+ import java.util.Collections;
+ 
+@@ -71,7 +73,7 @@ public class BtSmsInterfaceManager {
+             return;
+         }
+         try {
+-            intent.send(errorCode);
++            TelephonyCommonUtils.sendWithBackgroundStartDenied(intent, null, errorCode, null);
+         } catch (PendingIntent.CanceledException e) {
+             // PendingIntent is cancelled. ignore sending this error code back to
+             // caller.
+diff --git a/src/java/com/android/internal/telephony/SmsController.java b/src/java/com/android/internal/telephony/SmsController.java
+index e6785216393d221d61b9ba4c39bf3f448e944e1c..a5fe5168be103824d6f987cff21e941c5c84bae5 100644
+--- a/src/java/com/android/internal/telephony/SmsController.java
++++ b/src/java/com/android/internal/telephony/SmsController.java
+@@ -52,6 +52,7 @@ import android.util.Log;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.telephony.flags.FeatureFlags;
+ import com.android.internal.telephony.subscription.SubscriptionManagerService;
++import com.android.internal.telephony.util.TelephonyCommonUtils;
+ import com.android.internal.telephony.util.TelephonyUtils;
+ import com.android.internal.util.IndentingPrintWriter;
+ import com.android.telephony.Rlog;
+@@ -1228,7 +1229,7 @@ public class SmsController extends ISmsImplBase {
+     private void sendErrorInPendingIntent(@Nullable PendingIntent intent, int errorCode) {
+         if (intent != null) {
+             try {
+-                intent.send(errorCode);
++                TelephonyCommonUtils.sendWithBackgroundStartDenied(intent, null, errorCode, null);
+             } catch (PendingIntent.CanceledException ex) {
+             }
+         }
+diff --git a/src/java/com/android/internal/telephony/SmsDispatchersController.java b/src/java/com/android/internal/telephony/SmsDispatchersController.java
+index 9548d11cfb66797024c686725490222aebed6fa4..e238c8a55bf8ba4f21c8cbaea405e1b953a89b3c 100644
+--- a/src/java/com/android/internal/telephony/SmsDispatchersController.java
++++ b/src/java/com/android/internal/telephony/SmsDispatchersController.java
+@@ -67,6 +67,7 @@ import com.android.internal.telephony.gsm.GsmInboundSmsHandler;
+ import com.android.internal.telephony.gsm.GsmSMSDispatcher;
+ import com.android.internal.telephony.satellite.DatagramDispatcher;
+ import com.android.internal.telephony.satellite.SatelliteController;
++import com.android.internal.telephony.util.TelephonyCommonUtils;
+ import com.android.telephony.Rlog;
+ 
+ import java.io.FileDescriptor;
+@@ -1534,7 +1535,8 @@ public class SmsDispatchersController extends Handler {
+             return;
+         }
+         try {
+-            sentIntent.send(SmsManager.RESULT_ERROR_GENERIC_FAILURE);
++            TelephonyCommonUtils.sendWithBackgroundStartDenied(sentIntent, null,
++                    SmsManager.RESULT_ERROR_GENERIC_FAILURE, null);
+         } catch (CanceledException e) {
+             logd("Intent has been canceled!");
+         }
+@@ -2285,7 +2287,8 @@ public class SmsDispatchersController extends Handler {
+         fillIn.putExtra("pdu", pdu);
+         fillIn.putExtra("format", format);
+         try {
+-            intent.send(mContext, Activity.RESULT_OK, fillIn);
++            TelephonyCommonUtils.sendWithBackgroundStartDenied(intent, mContext,
++                    Activity.RESULT_OK, fillIn);
+             return true;
+         } catch (CanceledException ex) {
+             return false;
+diff --git a/src/java/com/android/internal/telephony/util/TelephonyCommonUtils.java b/src/java/com/android/internal/telephony/util/TelephonyCommonUtils.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5151c72eaaf1b5e3fa3266366c42b8e8f649622
+--- /dev/null
++++ b/src/java/com/android/internal/telephony/util/TelephonyCommonUtils.java
+@@ -0,0 +1,48 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.telephony.util;
++
++import android.annotation.Nullable;
++import android.app.ActivityOptions;
++import android.app.PendingIntent;
++import android.content.Context;
++import android.content.Intent;
++
++/**
++ * Utilities shared by the telephony stack.
++ */
++public final class TelephonyCommonUtils {
++    // Prevent instantiation.
++    private TelephonyCommonUtils() {}
++
++    /**
++     * Sends a PendingIntent supplied by an app without granting it the background activity
++     * start privileges of the phone process.
++     *
++     * @see PendingIntent#send(Context, int, Intent, PendingIntent.OnFinished,
++     *      android.os.Handler, String, android.os.Bundle)
++     */
++    public static void sendWithBackgroundStartDenied(PendingIntent pendingIntent,
++            @Nullable Context context, int code, @Nullable Intent intent)
++            throws PendingIntent.CanceledException {
++        pendingIntent.send(context, code, intent, null /* onFinished */, null /* handler */,
++                null /* requiredPermission */, ActivityOptions.makeBasic()
++                        .setPendingIntentBackgroundActivityStartMode(
++                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED)
++                        .toBundle());
++    }
++}

@@ -1,0 +1,51 @@
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index 772fd5ecb631e65bbcd2ae00d7f2e446624ab068..832a37f41da7f7eac61e0c211338819946227026 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -1429,6 +1429,16 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+         SafeActivityOptions options = SafeActivityOptions.fromBundle(bOptions, origCallingPid,
+                 origCallingUid);
+ 
++        // Check if the Intent was redirected
++        if (intent != null && (intent.getExtendedFlags()
++                & Intent.EXTENDED_FLAG_MISSING_CREATOR_OR_INVALID_TOKEN) != 0) {
++            SafeActivityOptions.abort(options);
++            ActivityStarter.logAndThrowExceptionForIntentRedirect(
++                    ActivityStarter.INTENT_REDIRECT_EXCEPTION_MISSING_OR_INVALID_TOKEN, intent,
++                    ActivityStarter.Request.DEFAULT_INTENT_CREATOR_UID, null, origCallingUid,
++                    null, null);
++        }
++
+         synchronized (mGlobalLock) {
+             final ActivityRecord r = ActivityRecord.isInRootTaskLocked(callingActivity);
+             if (r == null) {
+@@ -1444,6 +1454,20 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+             intent = new Intent(intent);
+             // Remove existing mismatch flag so it can be properly updated later
+             intent.removeExtendedFlags(Intent.EXTENDED_FLAG_FILTER_MISMATCH);
++
++            // The activity was resolved here, so the starter does not check the creator of a
++            // forwarded intent. Pass the creator on so the start is checked against it as well.
++            int intentCreatorUid = ActivityStarter.Request.DEFAULT_INTENT_CREATOR_UID;
++            String intentCreatorPackage = null;
++            if (ActivityManagerService.IntentCreatorToken.isValid(intent)) {
++                final ActivityManagerService.IntentCreatorToken creatorToken =
++                        (ActivityManagerService.IntentCreatorToken) intent.getCreatorToken();
++                // Leave the creator unset if the forwarding activity created the intent
++                if (creatorToken.getCreatorUid() != r.getUid()) {
++                    intentCreatorUid = creatorToken.getCreatorUid();
++                    intentCreatorPackage = creatorToken.getCreatorPackage();
++                }
++            }
+             // The caller is not allowed to change the data.
+             intent.setDataAndType(r.intent.getData(), r.intent.getType());
+             // And we are resetting to find the next component...
+@@ -1541,6 +1565,8 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+                         .setResultWho(resultWho)
+                         .setRequestCode(requestCode)
+                         .setCallingPid(-1)
++                        .setIntentCreatorUid(intentCreatorUid)
++                        .setIntentCreatorPackage(intentCreatorPackage)
+                         .setRealCallingPid(origCallingPid)
+                         .setRealCallingUid(origCallingUid)
+                         .setActivityOptions(options)

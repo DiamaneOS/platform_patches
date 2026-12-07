@@ -1,0 +1,70 @@
+diff --git a/private/mediaprovider_app.te b/private/mediaprovider_app.te
+index 46e0529e35ab9a5d3767de14b24d3fbce0a0bd6b..6d52760c8cbec6a4d704219716ff767b42b4eb3d 100644
+--- a/private/mediaprovider_app.te
++++ b/private/mediaprovider_app.te
+@@ -65,6 +65,9 @@ get_prop(mediaprovider_app, storage_config_prop)
+ 
+ get_prop(mediaprovider_app, drm_service_config_prop)
+ 
++# Read the ActivityOptions key for PendingIntent creators that delegate background activity starts
++get_prop(mediaprovider_app, bal_delegation_key_prop)
++
+ gpu_sphal_use(mediaprovider_app)
+ 
+ dontaudit mediaprovider_app sysfs_vendor_sched:dir search;
+diff --git a/private/property.te b/private/property.te
+index cfb44236efd6d4526a3a9db21bcb1b9e36b99b26..db77dcd792889b2d6c1d6099b6ad22ec6fbb4530 100644
+--- a/private/property.te
++++ b/private/property.te
+@@ -103,6 +103,7 @@ system_internal_prop(zygote_zygote_next_server_status_prop)
+ system_internal_prop(zygote_zygote_next_boot_config_prop)
+ system_internal_prop(pcc_audit_mode_prop)
+ system_internal_prop(zapts_prop)
++system_internal_prop(bal_delegation_key_prop)
+ 
+ # Properties which can't be written outside system
+ system_restricted_prop(binder_cache_adservices_server_prop)
+@@ -936,3 +937,19 @@ neverallow {
+   domain
+   -init
+ } zapts_prop:property_service set;
++
++# Only the system server sets the PendingIntent creator delegation key and only
++# MediaProvider uses it.
++neverallow {
++  domain
++  -init
++  -system_server
++  -mediaprovider_app
++  -dumpstate
++} bal_delegation_key_prop:file no_rw_file_perms;
++
++neverallow {
++  domain
++  -init
++  -system_server
++} bal_delegation_key_prop:property_service set;
+diff --git a/private/property_contexts b/private/property_contexts
+index 8d444339c50ed351d3a3c2a2717a2c981a2be749..56d0f5da98b7d776b1947e1553e30ca9680c15e6 100644
+--- a/private/property_contexts
++++ b/private/property_contexts
+@@ -97,6 +97,7 @@ persist.sys.theme       u:object_r:theme_prop:s0
+ persist.sys.fflag.override.settings_dynamic_system    u:object_r:dynamic_system_prop:s0
+ dynamic_system.data_transfer.shared_memory.size       u:object_r:dynamic_system_prop:s0   exact   uint
+ ro.sys.safemode         u:object_r:safemode_prop:s0
++ro.sys.pi_creator_bal_delegation_key    u:object_r:bal_delegation_key_prop:s0 exact string
+ persist.sys.audit_safemode      u:object_r:safemode_prop:s0
+ persist.sys.dalvik.jvmtiagent   u:object_r:system_jvmti_agent_prop:s0
+ persist.service.        u:object_r:system_prop:s0
+diff --git a/private/system_server.te b/private/system_server.te
+index 968a2ab57916681f0fe7d6bac00bd34f62ed09da..cb963afb7b78631c15621debc954912779740271 100644
+--- a/private/system_server.te
++++ b/private/system_server.te
+@@ -851,6 +851,7 @@ set_prop(system_server, bluetooth_prop)
+ set_prop(system_server, exported_system_prop)
+ set_prop(system_server, exported3_system_prop)
+ set_prop(system_server, safemode_prop)
++set_prop(system_server, bal_delegation_key_prop)
+ set_prop(system_server, theme_prop)
+ set_prop(system_server, dhcp_prop)
+ set_prop(system_server, net_connectivity_prop)

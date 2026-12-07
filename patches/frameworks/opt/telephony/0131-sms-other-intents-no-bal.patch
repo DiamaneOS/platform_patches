@@ -1,0 +1,106 @@
+diff --git a/src/java/com/android/internal/telephony/AppSmsManager.java b/src/java/com/android/internal/telephony/AppSmsManager.java
+index b2a8a27a8f80f2c60d521040bca5d02f1ee65940..acc7a9385fd2cf3cce6fc7f540bb27ef5d16053d 100644
+--- a/src/java/com/android/internal/telephony/AppSmsManager.java
++++ b/src/java/com/android/internal/telephony/AppSmsManager.java
+@@ -33,6 +33,7 @@ import android.util.Base64;
+ import android.util.Log;
+ 
+ import com.android.internal.annotations.GuardedBy;
++import com.android.internal.telephony.util.TelephonyCommonUtils;
+ 
+ import java.security.SecureRandom;
+ import java.util.Iterator;
+@@ -178,7 +179,8 @@ public class AppSmsManager {
+                         .addFlags(Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS);
+ 
+                 if (info.pendingIntent != null) {
+-                    info.pendingIntent.send(mContext, 0, fillIn);
++                    TelephonyCommonUtils.sendWithBackgroundStartDenied(info.pendingIntent,
++                            mContext, 0, fillIn);
+                 } else {
+                     Log.w(LOG_TAG, "AppRequestInfo pendingIntent is null, skipping send");
+                     removeRequestLocked(info);
+@@ -210,7 +212,8 @@ public class AppSmsManager {
+                             .putExtra(SmsManager.EXTRA_STATUS,
+                                     SmsManager.RESULT_STATUS_TIMEOUT)
+                             .addFlags(Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS);
+-                    request.pendingIntent.send(mContext, 0, fillIn);
++                    TelephonyCommonUtils.sendWithBackgroundStartDenied(request.pendingIntent,
++                            mContext, 0, fillIn);
+                 } catch (PendingIntent.CanceledException e) {
+                     // do nothing
+                 }
+diff --git a/src/java/com/android/internal/telephony/IccSmsInterfaceManager.java b/src/java/com/android/internal/telephony/IccSmsInterfaceManager.java
+index 2904bde4ace0686bfc1bca070c3cc68dff73bd81..d2cb0c07498043fd63c5b1bdec97ff6728806cd2 100644
+--- a/src/java/com/android/internal/telephony/IccSmsInterfaceManager.java
++++ b/src/java/com/android/internal/telephony/IccSmsInterfaceManager.java
+@@ -57,6 +57,7 @@ import com.android.internal.telephony.uicc.IccFileHandler;
+ import com.android.internal.telephony.uicc.IccUtils;
+ import com.android.internal.telephony.uicc.UiccController;
+ import com.android.internal.telephony.uicc.UiccProfile;
++import com.android.internal.telephony.util.TelephonyCommonUtils;
+ import com.android.internal.util.HexDump;
+ import com.android.telephony.Rlog;
+ 
+@@ -711,7 +712,8 @@ public class IccSmsInterfaceManager {
+                 result -> {
+                     if (receivedIntent != null) {
+                         try {
+-                            receivedIntent.send(result);
++                            TelephonyCommonUtils.sendWithBackgroundStartDenied(receivedIntent,
++                                    null, result, null);
+                         } catch (PendingIntent.CanceledException e) {
+                             loge("receivedIntent cancelled.");
+                         }
+@@ -1568,7 +1570,8 @@ public class IccSmsInterfaceManager {
+     private void returnUnspecifiedFailure(PendingIntent pi) {
+         if (pi != null) {
+             try {
+-                pi.send(SmsManager.RESULT_ERROR_GENERIC_FAILURE);
++                TelephonyCommonUtils.sendWithBackgroundStartDenied(pi, null,
++                        SmsManager.RESULT_ERROR_GENERIC_FAILURE, null);
+             } catch (PendingIntent.CanceledException e) {
+                 // ignore
+             }
+diff --git a/src/java/com/android/internal/telephony/SMSDispatcher.java b/src/java/com/android/internal/telephony/SMSDispatcher.java
+index d9894a61a75156d4f41dbc3ec0ddd5cd7fd5e256..1fc2b5b4938ae003a9146ea4f9d7d5613e6a997c 100644
+--- a/src/java/com/android/internal/telephony/SMSDispatcher.java
++++ b/src/java/com/android/internal/telephony/SMSDispatcher.java
+@@ -101,6 +101,7 @@ import com.android.internal.telephony.subscription.SubscriptionInfoInternal;
+ import com.android.internal.telephony.subscription.SubscriptionManagerService;
+ import com.android.internal.telephony.uicc.IccRecords;
+ import com.android.internal.telephony.util.ArrayUtils;
++import com.android.internal.telephony.util.TelephonyCommonUtils;
+ import com.android.internal.telephony.util.TelephonyUtils;
+ import com.android.telephony.Rlog;
+ 
+@@ -1730,7 +1731,8 @@ public abstract class SMSDispatcher extends Handler {
+     private void triggerSentIntentForFailure(PendingIntent sentIntent) {
+         if (sentIntent != null) {
+             try {
+-                sentIntent.send(SmsManager.RESULT_ERROR_GENERIC_FAILURE);
++                TelephonyCommonUtils.sendWithBackgroundStartDenied(sentIntent, null,
++                        SmsManager.RESULT_ERROR_GENERIC_FAILURE, null);
+             } catch (CanceledException ex) {
+                 Rlog.e(TAG, "Intent has been canceled!");
+             }
+@@ -3092,7 +3094,8 @@ public abstract class SMSDispatcher extends Handler {
+                     }
+                     fillIn.putExtra("format", mFormat);
+                     fillIn.putExtra("ims", mUsesImsServiceForIms);
+-                    mSentIntent.send(context, error, fillIn);
++                    TelephonyCommonUtils.sendWithBackgroundStartDenied(mSentIntent, context,
++                            error, fillIn);
+                 } catch (CanceledException ex) {
+                     Rlog.e(TAG, "Failed to send result "
+                             + SmsController.formatCrossStackMessageId(mMessageId));
+@@ -3169,7 +3172,8 @@ public abstract class SMSDispatcher extends Handler {
+                     }
+                     fillIn.putExtra("format", mFormat);
+                     fillIn.putExtra("ims", mUsesImsServiceForIms);
+-                    mSentIntent.send(context, Activity.RESULT_OK, fillIn);
++                    TelephonyCommonUtils.sendWithBackgroundStartDenied(mSentIntent, context,
++                            Activity.RESULT_OK, fillIn);
+                 } catch (CanceledException ex) {
+                     Rlog.e(TAG, "Failed to send result");
+                 }

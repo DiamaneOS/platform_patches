@@ -1,0 +1,191 @@
+diff --git a/system/stack/l2cap/l2c_ble.cc b/system/stack/l2cap/l2c_ble.cc
+index 3a3385b28c6a49a95e5b043a03d82854c9b3f070..d3a6567c64caa313dbefdf310abcf020e404165d 100644
+--- a/system/stack/l2cap/l2c_ble.cc
++++ b/system/stack/l2cap/l2c_ble.cc
+@@ -331,6 +331,13 @@ static bool validate_l2cap_params(int mtu, int mps, bool is_ecfc = false) {
+  *
+  ******************************************************************************/
+ void l2cble_process_sig_cmd(tL2C_LCB* p_lcb, uint8_t* p, uint16_t pkt_len) {
++  /* if l2cap command received in CID 5 on top of a non-LE link, ignore this
++   * command */
++  if (p_lcb->transport != BT_TRANSPORT_LE) {
++    log::warn("Dropping data on CID 5 for non-LE link");
++    return;
++  }
++
+   uint8_t* p_pkt_end;
+   uint8_t cmd_code, id;
+   uint16_t cmd_len;
+diff --git a/system/stack/l2cap/l2c_main.cc b/system/stack/l2cap/l2c_main.cc
+index 09d70d98fbaa003170954fd8103f3eef57277841..f7fd70454c3081647f7dba079389db2ed9ec6f1d 100644
+--- a/system/stack/l2cap/l2c_main.cc
++++ b/system/stack/l2cap/l2c_main.cc
+@@ -25,6 +25,7 @@
+ #define LOG_TAG "bt_l2c_main"
+ 
+ #include <bluetooth/log.h>
++#include <bluetooth/types/bt_transport.h>
+ #include <com_android_bluetooth_flags.h>
+ #include <string.h>
+ 
+@@ -56,6 +57,30 @@ static void process_l2cap_cmd(tL2C_LCB* p_lcb, uint8_t* p, uint16_t pkt_len);
+ tL2C_CB l2cb;
+ static bool is_l2c_cleanup_inprogress;
+ 
++/*******************************************************************************
++ *
++ * Function         l2c_fixed_cid_matches_transport
++ *
++ * Description      Checks that a fixed channel is defined for the transport of
++ *                  the link it was received on. ATT, LE signalling and LE SMP
++ *                  exist only on LE links, BR/EDR SMP only on BR/EDR links.
++ *
++ * Returns          true if the channel may be used on the transport
++ *
++ ******************************************************************************/
++static bool l2c_fixed_cid_matches_transport(uint16_t cid, tBT_TRANSPORT transport) {
++  switch (cid) {
++    case L2CAP_ATT_CID:
++    case L2CAP_BLE_SIGNALLING_CID:
++    case L2CAP_SMP_CID:
++      return transport == BT_TRANSPORT_LE;
++    case L2CAP_SMP_BR_CID:
++      return transport == BT_TRANSPORT_BR_EDR;
++    default:
++      return false;
++  }
++}
++
+ /*******************************************************************************
+  *
+  * Function         l2c_rcv_acl_data
+@@ -157,6 +182,15 @@ void l2c_rcv_acl_data(BT_HDR* p_msg) {
+ 
+   if ((rcv_cid >= L2CAP_FIRST_FIXED_CHNL) && (rcv_cid <= L2CAP_LAST_FIXED_CHNL) &&
+       (l2cb.fixed_reg[rcv_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb != nullptr)) {
++    /* only process fixed channel data on the transport the channel is
++     * defined for */
++    if (!l2c_fixed_cid_matches_transport(rcv_cid, p_lcb->transport)) {
++      log::warn("Dropping fixed channel CID 0x{:04x} on mismatched transport {}", rcv_cid,
++                bt_transport_text(p_lcb->transport));
++      osi_free(p_msg);
++      return;
++    }
++
+     /* only process fixed channel data when link is open or wait for data
+      * indication */
+     if (!p_lcb || p_lcb->link_state == LST_DISCONNECTING ||
+diff --git a/system/stack/test/stack_l2cap_test.cc b/system/stack/test/stack_l2cap_test.cc
+index bc9704fecb0f351645696a1fa6644cd9ee8b0760..8d61c7653280940460cd42cebc6b4873c61f6a46 100644
+--- a/system/stack/test/stack_l2cap_test.cc
++++ b/system/stack/test/stack_l2cap_test.cc
+@@ -68,6 +68,12 @@ void test_fixed_conn_cb(uint16_t cid, const RawAddress& bd_addr, bool connected,
+   }
+ }
+ 
++int g_fixed_data_cb_count = 0;
++void test_fixed_data_cb(uint16_t /* cid */, const RawAddress& /* bd_addr */, BT_HDR* p_buf) {
++  g_fixed_data_cb_count++;
++  osi_free(p_buf);
++}
++
+ }  // namespace
+ 
+ class StackL2capTest : public ::testing::Test {
+@@ -2145,3 +2151,96 @@ TEST_F(StackL2capTest, AttConnReq_FlagDisabledWithLocalOutgoingPending_AcceptsCo
+   CleanupLcbAndCcbs(p_lcb);
+   L2CA_Deregister(BT_PSM_ATT);
+ }
++
++TEST_F(StackL2capTest, FixedChannelDataOnMismatchedTransportIsDropped) {
++  // Initialize Classic and BLE buffers to prevent hangs in check_send_pkts
++  l2c_link_init(kAclBufferCountClassic);
++  l2c_link_process_ble_num_bufs(1);
++
++  RawAddress bd_addr = RawAddress("11:22:33:44:55:66");
++  uint16_t acl_connection_handle = 0x0123;
++  tL2C_LCB* p_lcb = l2cu_allocate_lcb(bd_addr, false, BT_TRANSPORT_BR_EDR);
++  ASSERT_NE(p_lcb, nullptr);
++  l2cu_set_lcb_handle(*p_lcb, acl_connection_handle);
++  p_lcb->link_state = LST_CONNECTED;
++
++  g_fixed_data_cb_count = 0;
++  l2cb.fixed_reg[L2CAP_ATT_CID - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb = test_fixed_data_cb;
++
++  // ATT read request on the ATT fixed channel, which exists only on LE links
++  uint8_t packet[] = {
++          0x23,
++          0x01,  // handle
++          0x07,
++          0x00,  // HCI length (7)
++          0x03,
++          0x00,  // L2CAP length (3)
++          0x04,
++          0x00,  // L2CAP_ATT_CID (4)
++          0x0a,  // ATT read request
++          0x01,
++          0x00,  // attribute handle
++  };
++  BT_HDR* p_buf = (BT_HDR*)osi_malloc(sizeof(BT_HDR) + sizeof(packet));
++  p_buf->len = sizeof(packet);
++  p_buf->offset = 0;
++  std::copy(packet, packet + sizeof(packet), reinterpret_cast<uint8_t*>(p_buf + 1));
++  l2c_rcv_acl_data(p_buf);
++
++  EXPECT_EQ(0, g_fixed_data_cb_count);
++  EXPECT_EQ(nullptr, p_lcb->p_fixed_ccbs[L2CAP_ATT_CID - L2CAP_FIRST_FIXED_CHNL]);
++
++  l2cb.fixed_reg[L2CAP_ATT_CID - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb = nullptr;
++  l2cu_release_lcb(p_lcb);
++}
++
++TEST_F(StackL2capTest, LeSignallingOnBrEdrLinkIsDropped) {
++  // Initialize Classic and BLE buffers to prevent hangs in check_send_pkts
++  l2c_link_init(kAclBufferCountClassic);
++  l2c_link_process_ble_num_bufs(1);
++
++  RawAddress bd_addr = RawAddress("11:22:33:44:55:66");
++  tL2C_LCB* p_lcb = l2cu_allocate_lcb(bd_addr, false, BT_TRANSPORT_BR_EDR);
++  ASSERT_NE(p_lcb, nullptr);
++  p_lcb->link_state = LST_CONNECTED;
++  p_lcb->in_use = true;
++
++  uint16_t le_psm = 0x0099;
++  tL2CAP_APPL_INFO cb_info = {
++          .pL2CA_ConnectInd_Cb = [](const RawAddress&, uint16_t, uint16_t, uint8_t) {},
++          .pL2CA_DisconnectInd_Cb = [](uint16_t, bool) {},
++          .pL2CA_DataInd_Cb = [](uint16_t, BT_HDR*) {},
++          .pL2CA_CreditBasedConnectInd_Cb = [](const RawAddress&, std::vector<uint16_t>&, uint16_t,
++                                               uint16_t, uint8_t) {},
++  };
++  ASSERT_EQ(L2CA_RegisterLECoc(le_psm, cb_info, BTM_SEC_NONE, {}), le_psm);
++
++  EXPECT_CALL(mock_stack_acl_, acl_send_data_packet_br_edr(_, _)).Times(0);
++  EXPECT_CALL(mock_stack_acl_, acl_send_data_packet_ble(_, _)).Times(0);
++
++  // Valid credit based connection request for the registered PSM with one remote CID
++  uint8_t packet[] = {
++          L2CAP_CMD_CREDIT_BASED_CONN_REQ,  // cmd_code
++          0x01,                             // id
++          0x0a,
++          0x00,  // cmd_len = 10
++          0x99,
++          0x00,  // psm = 0x0099
++          0x64,
++          0x00,  // mtu = 100
++          0x64,
++          0x00,  // mps = 100
++          0x0a,
++          0x00,  // initial_credits = 10
++          0x40,
++          0x00,  // remote CID = 0x0040
++  };
++
++  l2cble_process_sig_cmd(p_lcb, packet, sizeof(packet));
++
++  EXPECT_EQ(nullptr, p_lcb->ccb_queue.p_first_ccb);
++  EXPECT_EQ(0, p_lcb->pending_ecoc_conn_cnt);
++
++  L2CA_DeregisterLECoc(le_psm);
++  CleanupLcbAndCcbs(p_lcb);
++}

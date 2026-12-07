@@ -1,0 +1,54 @@
+diff --git a/src/com/android/providers/media/MediaProvider.java b/src/com/android/providers/media/MediaProvider.java
+index 165b555da3d4d2f0cee99ab8316c5b2af664bece..dbac0356a83350b736de9d30e6d90d4a45d4add3 100644
+--- a/src/com/android/providers/media/MediaProvider.java
++++ b/src/com/android/providers/media/MediaProvider.java
+@@ -261,6 +261,7 @@ import android.os.Parcelable;
+ import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.SystemClock;
++import android.os.SystemProperties;
+ import android.os.Trace;
+ import android.os.UserHandle;
+ import android.os.UserManager;
+@@ -9971,13 +9972,39 @@ public class MediaProvider extends ContentProvider {
+         final Intent intent = new Intent(method, null, context, PermissionActivity.class);
+         extras.putInt(EXTRA_CALLING_PACKAGE_UID, getCallingUidOrSelf());
+         intent.putExtras(extras);
++        return PendingIntent.getActivity(context, PermissionActivity.REQUEST_CODE, intent,
++                FLAG_ONE_SHOT | FLAG_CANCEL_CURRENT | FLAG_IMMUTABLE,
++                createRequestActivityOptionsBundle());
++    }
++
++    /**
++     * Returns the options for the {@link PendingIntent} of a grant request, using the options key
++     * that the platform names in {@code ro.sys.pi_creator_bal_delegation_key}.
++     */
++    private static Bundle createRequestActivityOptionsBundle() {
++        return createRequestActivityOptionsBundle(
++                SystemProperties.get("ro.sys.pi_creator_bal_delegation_key"));
++    }
++
++    /**
++     * Returns the options for the {@link PendingIntent} of a grant request.
++     *
++     * <p>If the platform names a {@code delegationKey}, the request activity may only start from
++     * the background when the app that sends the {@link PendingIntent} could start it itself.
++     * Otherwise the background activity start rights of MediaProvider are granted as before.
++     */
++    @VisibleForTesting
++    static Bundle createRequestActivityOptionsBundle(@NonNull String delegationKey) {
+         final ActivityOptions options = ActivityOptions.makeBasic();
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+             options.setPendingIntentCreatorBackgroundActivityStartMode(
+                     ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+         }
+-        return PendingIntent.getActivity(context, PermissionActivity.REQUEST_CODE, intent,
+-                FLAG_ONE_SHOT | FLAG_CANCEL_CURRENT | FLAG_IMMUTABLE, options.toBundle());
++        final Bundle bundle = options.toBundle();
++        if (!delegationKey.isEmpty()) {
++            bundle.putBoolean(delegationKey, true);
++        }
++        return bundle;
+     }
+ 
+     /**

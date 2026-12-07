@@ -1,0 +1,22 @@
+diff --git a/src/java/com/android/internal/telephony/euicc/EuiccController.java b/src/java/com/android/internal/telephony/euicc/EuiccController.java
+index 256325e396118f59e9d7191626c0616c4a0a6339..4d494341bc6588336a0886757596be8239b9ddaa 100644
+--- a/src/java/com/android/internal/telephony/euicc/EuiccController.java
++++ b/src/java/com/android/internal/telephony/euicc/EuiccController.java
+@@ -76,6 +76,7 @@ import com.android.internal.telephony.uicc.IccUtils;
+ import com.android.internal.telephony.uicc.UiccController;
+ import com.android.internal.telephony.uicc.UiccPort;
+ import com.android.internal.telephony.uicc.UiccSlot;
++import com.android.internal.telephony.util.TelephonyCommonUtils;
+ import com.android.internal.telephony.util.TelephonyUtils;
+ 
+ import java.io.FileDescriptor;
+@@ -1776,7 +1777,8 @@ public class EuiccController extends IEuiccController.Stub {
+     @VisibleForTesting(visibility = VisibleForTesting.Visibility.PRIVATE)
+     public void sendResult(PendingIntent callbackIntent, int resultCode, Intent extrasIntent) {
+         try {
+-            callbackIntent.send(mContext, resultCode, extrasIntent);
++            TelephonyCommonUtils.sendWithBackgroundStartDenied(callbackIntent, mContext,
++                    resultCode, extrasIntent);
+         } catch (PendingIntent.CanceledException e) {
+             // Caller canceled the callback; do nothing.
+         }
