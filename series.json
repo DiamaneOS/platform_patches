@@ -5778,6 +5778,27 @@
       },
       "test": "A classic headset and a BLE device pair, connect and work. Fixed channel data on the wrong link type is dropped with a log line",
       "drop_when": "l2c_rcv_acl_data checks the fixed channel transport upstream"
+    },
+    {
+      "id": "0135",
+      "project": "external/libavc",
+      "file": "patches/external/libavc/0135-reset-decoder-error-per-call.patch",
+      "sha256": "acdf736f8aa678c44a9653013e2df1bd57121c26d5ad0332dd37af0c082985d9",
+      "title": "Clear the H.264 decoder error at the start of every decode call",
+      "kind": "backport",
+      "upstream": "ittiam-systems/libavc 6d5853425d16 (libavc: reset i4_error_code to prevent early worker thread abort), in v1.10.0",
+      "files": {
+        "decoder/ih264d_api.c": [
+          "100644 f7beeef5d45c246bdde6c67ebd54486d902e9fb9",
+          "100644 d86ef9e0caca9b2aef99646d1c310068c27e901e"
+        ],
+        "decoder/ih264d_process_intra_mb.c": [
+          "100644 aa30f55c3740d3950bae1baf00fbf894f3014013",
+          "100644 f3c84dc6b7ec8d9b5652d03a1685c092bd77baea"
+        ]
+      },
+      "test": "Videos recorded on the phone play in the software decoder with every frame shown, and the decoded frames match a reference decode",
+      "drop_when": "external/libavc carries 6d5853425d16 (libavc v1.10.0)"
     }
   ]
 }
