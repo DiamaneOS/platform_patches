@@ -89,8 +89,8 @@
           "100644 1e95d0a585dcd4a3a7807e7a9a52b26b72528704"
         ],
         "services/autofill/java/com/android/server/autofill/AutofillManagerService.java": [
-          "100644 d6d5cd1e310041ed6368be6a76da8d7243745fc1",
-          "100644 c5a6a219f34733a0b440b87a47967fd287650306"
+          "100644 12508925ec89e8ab1a32be0ed35ca97007f7819d",
+          "100644 4310d0a7d28c821bdbf9c57460d9a37c8fa4e2ab"
         ]
       }
     },
@@ -221,8 +221,8 @@
       "kind": "fix",
       "files": {
         "services/core/java/com/android/server/accounts/AccountManagerService.java": [
-          "100644 c4b0f22e76038feac4bb0120b5be40461d2f1ea6",
-          "100644 b38a745e4997ff831d9ee01ad34fe64c1986ab51"
+          "100644 0d35476366d76fd04d70169f6a1405e290f2b741",
+          "100644 b78d9937b67a99b7ac6fa4d30a4b17ad7c0e6689"
         ]
       }
     },
@@ -265,8 +265,8 @@
           "100644 0f8f61518d61c86198a1873d5e845f229296b8c9"
         ],
         "services/core/java/com/android/server/pm/PackageManagerService.java": [
-          "100644 cadcfd6b4bb6b54173a9a4c929008226e5d9301c",
-          "100644 69508f1ed510caf1a0f444078b8cc370501795d4"
+          "100644 c61753c870ca4ac5cb6487fd541c3c805c318b56",
+          "100644 2397a83d685f57f2c613e2e4283c26c5aafb899d"
         ]
       }
     },
@@ -385,8 +385,8 @@
       "kind": "fix",
       "files": {
         "services/core/java/com/android/server/pm/PackageManagerService.java": [
-          "100644 69508f1ed510caf1a0f444078b8cc370501795d4",
-          "100644 bb28a90923688d56409552ff823c599edad7c055"
+          "100644 2397a83d685f57f2c613e2e4283c26c5aafb899d",
+          "100644 1e2bc247b8bc16ea74655d03509dc85678b85d4c"
         ]
       }
     },
@@ -4502,8 +4502,8 @@
           "100644 f00b47cfe13b091e88fdd034459cca6aef849f0b"
         ],
         "services/core/java/com/android/server/am/ActivityManagerService.java": [
-          "100644 1b54e21e1bdeb0f9bea73890c8a0ee1e6e3b97fd",
-          "100644 6fcd1fa1946e6f5c780cb1c65042a58dd1d817ac"
+          "100644 3388a2d370feb39de5b21fd693dc6e20f11f09a4",
+          "100644 2f51148f574d70d4158c6722610a813091022986"
         ],
         "services/core/java/com/android/server/wm/ActivityTaskManagerService.java": [
           "100644 b3844c359fc4f5cf4c2b733a80947fd4a2dbb0ea",
@@ -4966,8 +4966,8 @@
       "kind": "fix",
       "files": {
         "services/core/java/com/android/server/am/ActivityManagerService.java": [
-          "100644 6fcd1fa1946e6f5c780cb1c65042a58dd1d817ac",
-          "100644 867ac32db68c19ed4063915751408e538702851f"
+          "100644 2f51148f574d70d4158c6722610a813091022986",
+          "100644 779380f116787f3cb8482d9ea4254296894ecfa0"
         ],
         "services/core/java/com/android/server/am/ActivityManagerShellCommand.java": [
           "100644 287ac5b0be53634008a825fe3096643b45a012ff",
@@ -5114,8 +5114,8 @@
           "100644 0b0858570e5253b9729e382d95aecce6c88cc418"
         ],
         "services/core/java/com/android/server/am/ActivityManagerService.java": [
-          "100644 867ac32db68c19ed4063915751408e538702851f",
-          "100644 13707bfd26700d85169d304a57397703886f5674"
+          "100644 779380f116787f3cb8482d9ea4254296894ecfa0",
+          "100644 5d6f7196b7cd75ba8ad3001f5474e2aa6f8a52d7"
         ],
         "services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java": [
           "100644 2d79006c0f70aba1749ee6b9a4d4eb4f4eab1406",
@@ -5194,8 +5194,8 @@
       "kind": "fix",
       "files": {
         "services/core/java/com/android/server/am/ActivityManagerService.java": [
-          "100644 13707bfd26700d85169d304a57397703886f5674",
-          "100644 972303c29ae0012a9b389055f29f292ba185087d"
+          "100644 5d6f7196b7cd75ba8ad3001f5474e2aa6f8a52d7",
+          "100644 80aeca67b5181cc6f08c0c72e35cb4146d1fc4cb"
         ],
         "services/core/java/com/android/server/am/BroadcastController.java": [
           "100644 0d889217e27d90d264cb9d3ecf054f6628959a6c",
@@ -5218,8 +5218,8 @@
       "kind": "fix",
       "files": {
         "services/core/java/com/android/server/am/ActivityManagerService.java": [
-          "100644 972303c29ae0012a9b389055f29f292ba185087d",
-          "100644 cb4f276fcde28177f23f84fe5b10304dfdef9ac4"
+          "100644 80aeca67b5181cc6f08c0c72e35cb4146d1fc4cb",
+          "100644 f16fa17ee15eb0884e5777cb421f32f822f7cd6d"
         ]
       },
       "test": "dumpsys activity output is unchanged. A start-activity run through dumpsys activity is logged from the shell uid and no longer from the system uid",
