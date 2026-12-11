@@ -5070,8 +5070,8 @@
       "kind": "fix",
       "files": {
         "packages/SystemUI/src/com/android/systemui/keyguard/KeyguardViewMediator.java": [
-          "100644 669650d6a8c2c438d5a4e40d54d3d00cf2a40b3a",
-          "100644 fd0f7103e20d1d959eeb0bf0226a520556adbaa5"
+          "100644 c4da3919a64664942f055957758e05535b9f08b1",
+          "100644 2c1053b2433c0e3d88cce902448a49cf143e06f0"
         ]
       },
       "test": "Switching to a user with a PIN shows that user's lock screen. The delayed retry runs under the keyguard lock",
