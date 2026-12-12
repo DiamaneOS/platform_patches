@@ -1,0 +1,32 @@
+diff --git a/runtime/oat/elf_file.cc b/runtime/oat/elf_file.cc
+index c878e926cfc54b954e86a424e282ae78ab7ef30b..6c6674a4fa21ef5ed43e9a2a711abffb2324d9c6 100644
+--- a/runtime/oat/elf_file.cc
++++ b/runtime/oat/elf_file.cc
+@@ -692,11 +692,27 @@ bool ElfFileImpl<ElfTypes>::Load(bool executable,
+       // FindDynamicSymbolAddress returns the wrong values until Load is called.
+       segments_.push_back(std::move(local_reservation));
+     }
++    // The headers come from a file mapping that another writer can change. Work on a copy so
++    // that the checks below and the mappings use the same values.
++    Elf_Phdr program_header_copy = *program_header;
++    program_header = &program_header_copy;
+     // empty segment, nothing to map
+     if (program_header->p_memsz == 0) {
+       continue;
+     }
+     uint8_t* p_vaddr = base_address_ + program_header->p_vaddr;
++    const MemMap& reservation_map = segments_.front();
++    const size_t reservation_offset = static_cast<size_t>(p_vaddr - reservation_map.Begin());
++    if (reservation_offset > reservation_map.Size() ||
++        program_header->p_memsz > reservation_map.Size() - reservation_offset) {
++      *error_msg = StringPrintf("ELF segment %u range [0x%" PRIx64 ", +0x%" PRIx64
++                                ") exceeds reservation size 0x%zx",
++                                i,
++                                static_cast<uint64_t>(program_header->p_vaddr),
++                                static_cast<uint64_t>(program_header->p_memsz),
++                                reservation_map.Size());
++      return false;
++    }
+     int prot = 0;
+     if (executable && ((program_header->p_flags & PF_X) != 0)) {
+       prot |= PROT_EXEC;

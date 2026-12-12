@@ -1,0 +1,311 @@
+diff --git a/services/core/java/com/android/server/modes/ConditionProviders.java b/services/core/java/com/android/server/modes/ConditionProviders.java
+index f5c7532b2320c7440c7413559f7ca075c15fb02a..93f72e3dfdc608658fa81551f436aab1f5e53180 100644
+--- a/services/core/java/com/android/server/modes/ConditionProviders.java
++++ b/services/core/java/com/android/server/modes/ConditionProviders.java
+@@ -467,35 +467,7 @@ public class ConditionProviders extends ManagedServices {
+                 if (TextUtils.isEmpty(dnds[i])) {
+                     continue;
+                 }
+-                removed |= removePackageFromApprovedLists(userId, dnds[i], "remove from config");
+-            }
+-        }
+-        return removed;
+-    }
+-
+-    private boolean removePackageFromApprovedLists(int userId, String pkg, String reason) {
+-        boolean removed = false;
+-        synchronized (mApproved) {
+-            final ArrayMap<Boolean, ArraySet<String>> approvedByType = mApproved.get(
+-                    userId);
+-            if (approvedByType != null) {
+-                int approvedByTypeSize = approvedByType.size();
+-                for (int i = 0; i < approvedByTypeSize; i++) {
+-                    final ArraySet<String> approved = approvedByType.valueAt(i);
+-                    int approvedSize = approved.size();
+-                    for (int j = approvedSize - 1; j >= 0; j--) {
+-                        final String packageOrComponent = approved.valueAt(j);
+-                        final String packageName = getPackageName(packageOrComponent);
+-                        if (TextUtils.equals(pkg, packageName)) {
+-                            approved.removeAt(j);
+-                            removed = true;
+-                            if (DEBUG) {
+-                                Slog.v(TAG, "Removing " + packageOrComponent
+-                                        + " from approved list; " + reason);
+-                            }
+-                        }
+-                    }
+-                }
++                removed |= removeApprovedEntriesForPackage(userId, dnds[i], "remove from config");
+             }
+         }
+         return removed;
+diff --git a/services/core/java/com/android/server/notification/ManagedServices.java b/services/core/java/com/android/server/notification/ManagedServices.java
+index 5e2172d18e30efcc233c4ee4ec7ae9d94956524d..9d8638637f1448a3ae02d22bbb5a8872c62ceec5 100644
+--- a/services/core/java/com/android/server/notification/ManagedServices.java
++++ b/services/core/java/com/android/server/notification/ManagedServices.java
+@@ -372,7 +372,9 @@ abstract public class ManagedServices {
+                             changed |= approved.add(candidate.flattenToString());
+                         }
+                     }
+-
++                    if (changed) {
++                        updateApprovedUidsLocked(userId);
++                    }
+                 }
+             }
+         }
+@@ -923,12 +925,6 @@ abstract public class ManagedServices {
+                 approvedByType.put(isPrimary, approvedList);
+             }
+ 
+-            HashSet<Integer> approvedUids = mApprovedUids.get(userId);
+-            if (approvedUids == null) {
+-                approvedUids = new HashSet<>();
+-                mApprovedUids.put(userId, approvedUids);
+-            }
+-
+             String[] approvedArray = approved.split(ENABLED_SERVICES_SEPARATOR);
+             for (String pkgOrComponent : approvedArray) {
+                 String approvedItem = getApprovedValue(pkgOrComponent);
+@@ -936,11 +932,8 @@ abstract public class ManagedServices {
+                     approvedList.add(approvedItem);
+                     added++;
+                 }
+-                int uid = getUidForPackageOrComponent(pkgOrComponent, userId);
+-                if (uid != Process.INVALID_UID) {
+-                    approvedUids.add(uid);
+-                }
+             }
++            updateApprovedUidsLocked(userId);
+ 
+             ArraySet<String> userSetList = mUserSetServices.get(userId);
+             if (userSetList == null) {
+@@ -966,6 +959,7 @@ abstract public class ManagedServices {
+                 mApproved.put(userId, approvedByType);
+             }
+             approvedByType.put(isPrimary, new ArraySet<>());
++            updateApprovedUidsLocked(userId);
+         }
+     }
+ 
+@@ -1019,11 +1013,6 @@ abstract public class ManagedServices {
+                 allowedByType = new ArrayMap<>();
+                 mApproved.put(userId, allowedByType);
+             }
+-            HashSet<Integer> approvedUids = mApprovedUids.get(userId);
+-            if (approvedUids == null) {
+-                approvedUids = new HashSet<>();
+-                mApprovedUids.put(userId, approvedUids);
+-            }
+             ArraySet<String> approved = allowedByType.get(isPrimary);
+             if (approved == null) {
+                 approved = new ArraySet<>();
+@@ -1032,13 +1021,9 @@ abstract public class ManagedServices {
+             String approvedItem = getApprovedValue(pkgOrComponent);
+ 
+             if (approvedItem != null) {
+-                int uid = getUidForPackageOrComponent(pkgOrComponent, userId);
+                 if (enabled) {
+                     if (approved.size() < MAX_SERVICE_ENTRIES) {
+                         approved.add(approvedItem);
+-                        if (uid != Process.INVALID_UID) {
+-                            approvedUids.add(uid);
+-                        }
+                         changed = true;
+                     } else {
+                         Slog.w(TAG, TextUtils.formatSimple(
+@@ -1047,14 +1032,12 @@ abstract public class ManagedServices {
+                     }
+                 } else {
+                     approved.remove(approvedItem);
+-                    if (uid != Process.INVALID_UID) {
+-                        approvedUids.remove(uid);
+-                    }
+                     changed = true;
+                 }
+             }
+ 
+             if (changed) {
++                updateApprovedUidsLocked(userId);
+                 ArraySet<String> userSetServices = mUserSetServices.get(userId);
+                 if (userSetServices == null) {
+                     userSetServices = new ArraySet<>();
+@@ -1237,7 +1220,7 @@ abstract public class ManagedServices {
+                 for (int i = 0; i < size; i++) {
+                     final String pkg = pkgList[i];
+                     final int userId = UserHandle.getUserId(uidList[i]);
+-                    anyServicesInvolved = removeUninstalledItemsFromApprovedLists(userId, pkg);
++                    anyServicesInvolved |= removeUninstalledItemsFromApprovedLists(userId, pkg);
+                 }
+             }
+             for (int i = 0; i < pkgList.length; i++) {
+@@ -1521,32 +1504,14 @@ abstract public class ManagedServices {
+                     }
+                 }
+             }
++            updateApprovedUidsLocked(userId);
+         }
+     }
+ 
+     private boolean removeUninstalledItemsFromApprovedLists(int uninstalledUserId, String pkg) {
+-        boolean removed = false;
++        final boolean removed;
+         synchronized (mApproved) {
+-            final ArrayMap<Boolean, ArraySet<String>> approvedByType = mApproved.get(
+-                    uninstalledUserId);
+-            if (approvedByType != null) {
+-                int M = approvedByType.size();
+-                for (int j = 0; j < M; j++) {
+-                    final ArraySet<String> approved = approvedByType.valueAt(j);
+-                    int O = approved.size();
+-                    for (int k = O - 1; k >= 0; k--) {
+-                        final String packageOrComponent = approved.valueAt(k);
+-                        final String packageName = getPackageName(packageOrComponent);
+-                        if (TextUtils.equals(pkg, packageName)) {
+-                            approved.removeAt(k);
+-                            if (DEBUG) {
+-                                Slog.v(TAG, "Removing " + packageOrComponent
+-                                        + " from approved list; uninstalled");
+-                            }
+-                        }
+-                    }
+-                }
+-            }
++            removed = removeApprovedEntriesForPackageLocked(uninstalledUserId, pkg, "uninstalled");
+             // Remove uninstalled components from user-set list
+             final ArraySet<String> userSet = mUserSetServices.get(uninstalledUserId);
+             if (userSet != null) {
+@@ -1566,6 +1531,77 @@ abstract public class ManagedServices {
+         return removed;
+     }
+ 
++    /**
++     * Removes all approved entries of the given package for the given user.
++     *
++     * @return whether any entry was removed
++     */
++    protected boolean removeApprovedEntriesForPackage(int userId, String pkg, String reason) {
++        synchronized (mApproved) {
++            return removeApprovedEntriesForPackageLocked(userId, pkg, reason);
++        }
++    }
++
++    @GuardedBy("mApproved")
++    private boolean removeApprovedEntriesForPackageLocked(int userId, String pkg, String reason) {
++        boolean removed = false;
++        final ArrayMap<Boolean, ArraySet<String>> approvedByType = mApproved.get(userId);
++        if (approvedByType != null) {
++            for (int i = 0; i < approvedByType.size(); i++) {
++                final ArraySet<String> approved = approvedByType.valueAt(i);
++                if (approved == null) {
++                    continue;
++                }
++                for (int j = approved.size() - 1; j >= 0; j--) {
++                    final String packageOrComponent = approved.valueAt(j);
++                    if (TextUtils.equals(pkg, getPackageName(packageOrComponent))) {
++                        approved.removeAt(j);
++                        removed = true;
++                        if (DEBUG) {
++                            Slog.v(TAG, "Removing " + packageOrComponent
++                                    + " from approved list; " + reason);
++                        }
++                    }
++                }
++            }
++        }
++        if (removed) {
++            updateApprovedUidsLocked(userId);
++        }
++        return removed;
++    }
++
++    /**
++     * Rebuilds the approved uids of the given user from the approved lists, so that a removed
++     * approval does not leave its uid behind.
++     */
++    @GuardedBy("mApproved")
++    private void updateApprovedUidsLocked(int userId) {
++        final ArrayMap<Boolean, ArraySet<String>> approvedByType = mApproved.get(userId);
++        if (approvedByType == null) {
++            mApprovedUids.remove(userId);
++            return;
++        }
++        final HashSet<Integer> approvedUids = new HashSet<>();
++        for (int i = 0; i < approvedByType.size(); i++) {
++            final ArraySet<String> approved = approvedByType.valueAt(i);
++            if (approved == null) {
++                continue;
++            }
++            for (int j = 0; j < approved.size(); j++) {
++                final int uid = getUidForPackageOrComponent(approved.valueAt(j), userId);
++                if (uid != Process.INVALID_UID) {
++                    approvedUids.add(uid);
++                }
++            }
++        }
++        if (approvedUids.isEmpty()) {
++            mApprovedUids.remove(userId);
++        } else {
++            mApprovedUids.put(userId, approvedUids);
++        }
++    }
++
+     private void trimApprovedListsForInvalidServices(String packageName, int userId) {
+         synchronized (mApproved) {
+             final ArrayMap<Boolean, ArraySet<String>> approvedByType = mApproved.get(userId);
+@@ -1590,6 +1626,7 @@ abstract public class ManagedServices {
+                     }
+                 }
+             }
++            updateApprovedUidsLocked(userId);
+         }
+     }
+ 
+diff --git a/services/tests/uiservicestests/src/com/android/server/notification/ManagedServicesTest.java b/services/tests/uiservicestests/src/com/android/server/notification/ManagedServicesTest.java
+index 7767274f30bc92fc213cd5fe398f8ee53d400882..4ff87a9637a0e3e516ae697a567158387ea3c88c 100644
+--- a/services/tests/uiservicestests/src/com/android/server/notification/ManagedServicesTest.java
++++ b/services/tests/uiservicestests/src/com/android/server/notification/ManagedServicesTest.java
+@@ -2691,6 +2691,43 @@ public class ManagedServicesTest extends UiServiceTestCase {
+         assertThat(service.isUidAllowed(PKG3_UID)).isFalse();
+     }
+ 
++    @Test
++    public void isUidAllowed_packageUninstalled_returnsFalse() {
++        ManagedServices service = new TestManagedServices(getContext(), mLock, mUserProfiles, mIpm,
++                APPROVAL_BY_PACKAGE);
++        service.addApprovedList(PKG1, 0, true);
++        service.addApprovedList(PKG2, 0, true);
++
++        service.onPackagesChanged(true, new String[]{PKG1}, new int[]{PKG1_UID});
++
++        assertThat(service.isUidAllowed(PKG1_UID)).isFalse();
++        assertThat(service.isUidAllowed(PKG2_UID)).isTrue();
++    }
++
++    @Test
++    public void isUidAllowed_approvalRevoked_returnsFalse() {
++        ManagedServices service = new TestManagedServices(getContext(), mLock, mUserProfiles, mIpm,
++                APPROVAL_BY_PACKAGE);
++        service.setPackageOrComponentEnabled(PKG1, 0, true, true);
++        assertThat(service.isUidAllowed(PKG1_UID)).isTrue();
++
++        service.setPackageOrComponentEnabled(PKG1, 0, true, false);
++
++        assertThat(service.isUidAllowed(PKG1_UID)).isFalse();
++    }
++
++    @Test
++    public void isUidAllowed_oneOfTwoComponentsRevoked_returnsTrue() {
++        ManagedServices service = new TestManagedServices(getContext(), mLock, mUserProfiles, mIpm,
++                APPROVAL_BY_COMPONENT);
++        service.setPackageOrComponentEnabled(PKG1 + "/cmp1", 0, true, true);
++        service.setPackageOrComponentEnabled(PKG1 + "/cmp2", 0, true, true);
++
++        service.setPackageOrComponentEnabled(PKG1 + "/cmp1", 0, true, false);
++
++        assertThat(service.isUidAllowed(PKG1_UID)).isTrue();
++    }
++
+     @Test
+     public void setPackageOrComponentEnabled_tooManyPackages_stopsAdding() {
+         ManagedServices service = new TestManagedServices(getContext(), mLock, mUserProfiles,

@@ -1,0 +1,173 @@
+diff --git a/src/com/android/providers/media/MediaProvider.java b/src/com/android/providers/media/MediaProvider.java
+index dbac0356a83350b736de9d30e6d90d4a45d4add3..533e0138a5acf243e7b19913e955f901d4456020 100644
+--- a/src/com/android/providers/media/MediaProvider.java
++++ b/src/com/android/providers/media/MediaProvider.java
+@@ -388,6 +388,7 @@ import java.lang.annotation.RetentionPolicy;
+ import java.lang.reflect.InvocationTargetException;
+ import java.lang.reflect.Method;
+ import java.nio.charset.StandardCharsets;
++import java.nio.file.LinkOption;
+ import java.nio.file.Path;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+@@ -2042,9 +2043,7 @@ public class MediaProvider extends ContentProvider {
+         BackupAndRestoreUtils.doCleanUpAfterRestoreIfRequired(getContext());
+ 
+         // Delete any stale thumbnails
+-        final int staleThumbnails = mExternalDatabase.runWithTransaction((db) -> {
+-            return pruneThumbnails(db, signal);
+-        });
++        final int staleThumbnails = pruneThumbnails(signal);
+         Log.d(TAG, "Pruned " + staleThumbnails + " unknown thumbnails");
+ 
+         // Finished orphaning any content whose package no longer exists
+@@ -10054,6 +10053,127 @@ public class MediaProvider extends ContentProvider {
+         return collationName;
+     }
+ 
++    private int pruneThumbnails(@NonNull CancellationSignal signal) {
++        int prunedCount = mExternalDatabase.runWithTransaction((db) -> {
++            return pruneThumbnails(db, signal);
++        });
++        for (MediaVolume volume : mVolumeCache.getExternalVolumes()) {
++            signal.throwIfCanceled();
++            if (volume.shouldSkipDefaultDirCreation()) {
++                continue;
++            }
++            prunedCount += deleteDcimThumbnails(mExternalDatabase, volume.getPath(), signal);
++        }
++        return prunedCount;
++    }
++
++    @VisibleForTesting
++    int deleteDcimThumbnails(@Nullable DatabaseHelper helper, @Nullable File volumePath,
++            @NonNull CancellationSignal signal) {
++        return deleteDcimThumbnails(helper, volumePath, signal, null);
++    }
++
++    /**
++     * Deletes legacy thumbnails left in DCIM/.thumbnails, which can still show photos the user
++     * has deleted, and their rows. {@code afterEachDelete} runs after each deleted file.
++     */
++    @VisibleForTesting
++    int deleteDcimThumbnails(@Nullable DatabaseHelper helper, @Nullable File volumePath,
++            @NonNull CancellationSignal signal, @Nullable Runnable afterEachDelete) {
++        if (volumePath == null) {
++            return 0;
++        }
++        signal.throwIfCanceled();
++        final Path dcimDir = FileUtils.buildPath(volumePath, Environment.DIRECTORY_DCIM).toPath();
++        final Path thumbDir = dcimDir.resolve(".thumbnails");
++        // Never follow links, the volume is writable by apps
++        if (!java.nio.file.Files.isDirectory(dcimDir, LinkOption.NOFOLLOW_LINKS)
++                || !java.nio.file.Files.isDirectory(thumbDir, LinkOption.NOFOLLOW_LINKS)) {
++            return 0;
++        }
++        final File[] files = thumbDir.toFile().listFiles();
++        if (files == null) {
++            return 0;
++        }
++        final List<String> deletedPaths = new ArrayList<>();
++        int deletedCount = 0;
++        try {
++            for (File file : files) {
++                signal.throwIfCanceled();
++                if (!isLegacyDcimThumbnail(file.getName())) {
++                    continue;
++                }
++                Logging.logIfLoggable(TAG, "Deleting DCIM thumbnail " + file,
++                        Log.VERBOSE, /* logOnlyIfDebuggable */ true);
++                if (!file.delete()) {
++                    continue;
++                }
++                final String path = file.getAbsolutePath();
++                markPathAsDeletedAndInvalidateFuseDentry(path);
++                deletedCount++;
++                deletedPaths.add(path);
++                if (deletedPaths.size() >= 100) {
++                    deleteDcimThumbnailDbRows(helper, deletedPaths);
++                }
++                if (afterEachDelete != null) {
++                    afterEachDelete.run();
++                }
++            }
++        } finally {
++            if (!deletedPaths.isEmpty()) {
++                deleteDcimThumbnailDbRows(helper, deletedPaths);
++            }
++        }
++        return deletedCount;
++    }
++
++    /**
++     * Returns true for files that legacy camera and gallery code wrote to DCIM/.thumbnails:
++     * {@code .thumbdata*} caches and JPEG files named by a numeric id.
++     */
++    @VisibleForTesting
++    static boolean isLegacyDcimThumbnail(@NonNull String name) {
++        if (name.regionMatches(true, 0, ".thumbdata", 0, ".thumbdata".length())) {
++            return true;
++        }
++        final int dot = name.lastIndexOf('.');
++        if (dot <= 0) {
++            return false;
++        }
++        final String extension = name.substring(dot + 1);
++        if (!extension.equalsIgnoreCase("jpg") && !extension.equalsIgnoreCase("jpeg")) {
++            return false;
++        }
++        for (int i = 0; i < dot; i++) {
++            final char c = name.charAt(i);
++            if (c < '0' || c > '9') {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    /** Deletes the rows of the given paths and clears the list. */
++    private void deleteDcimThumbnailDbRows(@Nullable DatabaseHelper helper,
++            @NonNull List<String> paths) {
++        if (helper == null || paths.isEmpty()) {
++            paths.clear();
++            return;
++        }
++        final String[] args = paths.toArray(new String[0]);
++        paths.clear();
++        final String placeholders = String.join(",", Collections.nCopies(args.length, "?"));
++        final String selection = MediaColumns.DATA + " IN (" + placeholders + ")";
++        final String thumbSelection =
++                MediaColumns.DATA + " COLLATE NOCASE IN (" + placeholders + ")";
++        helper.runWithTransaction((db) -> {
++            db.delete("files", selection, args);
++            db.delete("thumbnails", thumbSelection, args);
++            db.delete("videothumbnails", thumbSelection, args);
++            return null;
++        });
++    }
++
+     private int pruneThumbnails(@NonNull SQLiteDatabase db, @NonNull CancellationSignal signal) {
+         int prunedCount = 0;
+ 
+diff --git a/tests/src/com/android/providers/media/MediaProviderTest.java b/tests/src/com/android/providers/media/MediaProviderTest.java
+index 72fe0e5127d2e36b5b93d4e70404673cba894de4..a1725badfad2a1283fe340474c7563cbb4b7b066 100644
+--- a/tests/src/com/android/providers/media/MediaProviderTest.java
++++ b/tests/src/com/android/providers/media/MediaProviderTest.java
+@@ -2974,4 +2974,17 @@ public class MediaProviderTest {
+                 MediaStore.PICKER_CATEGORIES_AND_ALBUMS_INIT_CALL, null, extras);
+         assertNotNull(result);
+     }
++
++    @Test
++    public void testIsLegacyDcimThumbnail() {
++        assertTrue(MediaProvider.isLegacyDcimThumbnail(".thumbdata3--1967290299"));
++        assertTrue(MediaProvider.isLegacyDcimThumbnail(".THUMBDATA4"));
++        assertTrue(MediaProvider.isLegacyDcimThumbnail("1234.jpg"));
++        assertTrue(MediaProvider.isLegacyDcimThumbnail("1234.JPEG"));
++        assertFalse(MediaProvider.isLegacyDcimThumbnail(".jpg"));
++        assertFalse(MediaProvider.isLegacyDcimThumbnail("IMG_1234.jpg"));
++        assertFalse(MediaProvider.isLegacyDcimThumbnail("1234.png"));
++        assertFalse(MediaProvider.isLegacyDcimThumbnail(".nomedia"));
++        assertFalse(MediaProvider.isLegacyDcimThumbnail("1234"));
++    }
+ }

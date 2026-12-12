@@ -1,0 +1,80 @@
+diff --git a/libs/gui/LayerState.cpp b/libs/gui/LayerState.cpp
+index 3917fa3173092111bbd89fc6921f4e400f9e2c57..7dc2cefcbb97d3f5ec17849ef6b4bafe9d283c44 100644
+--- a/libs/gui/LayerState.cpp
++++ b/libs/gui/LayerState.cpp
+@@ -726,6 +726,23 @@ void layer_state_t::sanitize(int32_t permissions) {
+             backgroundBlurScale = 0.0f;
+         }
+     }
++    if (!(permissions & Permission::INTERNAL_SYSTEM_WINDOW)) {
++        if (what & eShadowRadiusChanged) {
++            what &= ~eShadowRadiusChanged;
++            shadowRadius = 0.0f;
++            ALOGE("Stripped attempt to set eShadowRadiusChanged in sanitize");
++        }
++        if (what & eBorderSettingsChanged) {
++            what &= ~eBorderSettingsChanged;
++            borderSettings = {};
++            ALOGE("Stripped attempt to set eBorderSettingsChanged in sanitize");
++        }
++        if (what & eBoxShadowSettingsChanged) {
++            what &= ~eBoxShadowSettingsChanged;
++            boxShadowSettings = {};
++            ALOGE("Stripped attempt to set eBoxShadowSettingsChanged in sanitize");
++        }
++    }
+ }
+ 
+ void layer_state_t::merge(const layer_state_t& other) {
+diff --git a/libs/gui/tests/LayerState_test.cpp b/libs/gui/tests/LayerState_test.cpp
+index 54f4fc5d065d1adbc55d3ecaff963b9fbbe7d0bb..1c0e026d17ec1c80f752cc7d7a90a655e2816e5c 100644
+--- a/libs/gui/tests/LayerState_test.cpp
++++ b/libs/gui/tests/LayerState_test.cpp
+@@ -87,6 +87,47 @@ TEST(LayerStateTest, SanitizeCompositionFilterFlag) {
+     EXPECT_EQ(0x1u, state.compositionFilterFlag);
+ }
+ 
++TEST(LayerStateTest, SanitizeShadowAndBorderWithoutPermission) {
++    layer_state_t state;
++    state.what = layer_state_t::eShadowRadiusChanged | layer_state_t::eBorderSettingsChanged |
++            layer_state_t::eBoxShadowSettingsChanged;
++    state.shadowRadius = 100.0f;
++    state.borderSettings.strokeWidth = 50.0f;
++    gui::BoxShadowSettings::BoxShadowParams boxShadow;
++    boxShadow.blurRadius = 100.0f;
++    boxShadow.spreadRadius = 100.0f;
++    state.boxShadowSettings.boxShadows.push_back(boxShadow);
++
++    state.sanitize(layer_state_t::Permission::ACCESS_SURFACE_FLINGER |
++                   layer_state_t::Permission::READ_FRAME_BUFFER);
++    EXPECT_FALSE(state.what & layer_state_t::eShadowRadiusChanged);
++    EXPECT_FALSE(state.what & layer_state_t::eBorderSettingsChanged);
++    EXPECT_FALSE(state.what & layer_state_t::eBoxShadowSettingsChanged);
++    EXPECT_EQ(0.0f, state.shadowRadius);
++    EXPECT_EQ(0.0f, state.borderSettings.strokeWidth);
++    EXPECT_TRUE(state.boxShadowSettings.boxShadows.empty());
++}
++
++TEST(LayerStateTest, SanitizeShadowAndBorderWithPermission) {
++    layer_state_t state;
++    state.what = layer_state_t::eShadowRadiusChanged | layer_state_t::eBorderSettingsChanged |
++            layer_state_t::eBoxShadowSettingsChanged;
++    state.shadowRadius = 100.0f;
++    state.borderSettings.strokeWidth = 50.0f;
++    gui::BoxShadowSettings::BoxShadowParams boxShadow;
++    boxShadow.blurRadius = 100.0f;
++    boxShadow.spreadRadius = 100.0f;
++    state.boxShadowSettings.boxShadows.push_back(boxShadow);
++
++    state.sanitize(layer_state_t::Permission::INTERNAL_SYSTEM_WINDOW);
++    EXPECT_TRUE(state.what & layer_state_t::eShadowRadiusChanged);
++    EXPECT_TRUE(state.what & layer_state_t::eBorderSettingsChanged);
++    EXPECT_TRUE(state.what & layer_state_t::eBoxShadowSettingsChanged);
++    EXPECT_EQ(100.0f, state.shadowRadius);
++    EXPECT_EQ(50.0f, state.borderSettings.strokeWidth);
++    EXPECT_EQ(1u, state.boxShadowSettings.boxShadows.size());
++}
++
+ TEST(LayerStateTest, SanitizeOoprFieldsWithoutPermission) {
+     if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
+         GTEST_SKIP() << "out_of_process_rendering flag is disabled";

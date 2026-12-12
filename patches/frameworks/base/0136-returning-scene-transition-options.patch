@@ -1,0 +1,333 @@
+diff --git a/core/java/android/app/ActivityOptions.java b/core/java/android/app/ActivityOptions.java
+index 97fc6e27ecf94b6f27adb511172dea1e2ff36e27..add9545d341d0bb513219cf4d6cfc820c13d343f 100644
+--- a/core/java/android/app/ActivityOptions.java
++++ b/core/java/android/app/ActivityOptions.java
+@@ -1546,6 +1546,9 @@ public class ActivityOptions extends ComponentOptions {
+     @Hide
+     public ActivityOptions setSceneTransitionInfo(SceneTransitionInfo info) {
+         mSceneTransitionInfo = info;
++        if (info == null && mAnimationType == ANIM_SCENE_TRANSITION) {
++            mAnimationType = ANIM_UNDEFINED;
++        }
+         return this;
+     }
+ 
+diff --git a/core/java/android/app/ActivityTransitionState.java b/core/java/android/app/ActivityTransitionState.java
+index d947a9b8eaa70d1a659629c1beff1a556717bfd5..77fef82d6fa92663c84c0689e4e511829748927f 100644
+--- a/core/java/android/app/ActivityTransitionState.java
++++ b/core/java/android/app/ActivityTransitionState.java
+@@ -17,6 +17,7 @@ package android.app;
+ 
+ import android.app.ActivityOptions.SceneTransitionInfo;
+ import android.content.Intent;
++import android.content.pm.ActivityInfo;
+ import android.os.Bundle;
+ import android.os.ResultReceiver;
+ import android.transition.Transition;
+@@ -185,6 +186,11 @@ class ActivityTransitionState {
+                     Intent intent = mEnterSceneTransitionInfo.getResultData();
+                     if (intent != null) {
+                         intent.setExtrasClassLoader(activity.getClassLoader());
++                        final ActivityInfo activityInfo = activity.getActivityInfo();
++                        final boolean isProtected = activityInfo != null
++                                && ActivityThread.isProtectedComponent(activityInfo);
++                        intent.prepareToEnterProcess(isProtected,
++                                activity.getAttributionSource());
+                     }
+                     activity.onActivityReenter(result, intent);
+                 }
+diff --git a/core/java/android/app/ExitTransitionCoordinator.java b/core/java/android/app/ExitTransitionCoordinator.java
+index 8957e32c5281ba68ea3aca82349d1d60ee02d533..b1b524c3b519b48280b333de8b3f6d6ad9a0d738 100644
+--- a/core/java/android/app/ExitTransitionCoordinator.java
++++ b/core/java/android/app/ExitTransitionCoordinator.java
+@@ -223,10 +223,14 @@ public class ExitTransitionCoordinator extends ActivityTransitionCoordinator {
+      * Starts the exit animation and sends back the activity result
+      */
+     public void startExit(Activity activity) {
+-        int resultCode = activity.mResultCode;
+-        Intent data = activity.mResultData;
+         if (!mIsExitStarted) {
+             mIsExitStarted = true;
++            final int resultCode;
++            final Intent data;
++            synchronized (activity) {
++                resultCode = activity.mResultCode;
++                data = activity.mResultData;
++            }
+             pauseInput();
+             ViewGroup decorView = getDecor();
+             if (decorView != null) {
+@@ -248,6 +252,9 @@ public class ExitTransitionCoordinator extends ActivityTransitionCoordinator {
+                     .getApplicationInfo().targetSdkVersion >= VERSION_CODES.M;
+             ArrayList<String> sharedElementNames = targetsM ? mSharedElementNames :
+                     mAllSharedElementNames;
++            if (data != null) {
++                data.prepareToLeaveProcess(activity);
++            }
+             ActivityOptions options = ActivityOptions.makeSceneTransitionAnimation(activity, this,
+                     sharedElementNames, resultCode, data);
+             activity.convertToTranslucent(new Activity.TranslucentConversionListener() {
+diff --git a/services/core/java/com/android/server/wm/ActivityClientController.java b/services/core/java/com/android/server/wm/ActivityClientController.java
+index e7a6690e118edfac33085c918ca363ca67a1da86..59e4828b85ff23c8ad4b369e48941df7b9c2c00d 100644
+--- a/services/core/java/com/android/server/wm/ActivityClientController.java
++++ b/services/core/java/com/android/server/wm/ActivityClientController.java
+@@ -71,6 +71,7 @@ import android.annotation.NonNull;
+ import android.annotation.Nullable;
+ import android.app.Activity;
+ import android.app.ActivityManager;
++import android.app.ActivityOptions;
+ import android.app.ActivityTaskManager;
+ import android.app.ApplicationExitInfo;
+ import android.app.FullscreenRequestHandler.RequestAllowMode;
+@@ -473,7 +474,7 @@ class ActivityClientController extends IActivityClientController.Stub {
+                         ? r.computeResultCallerInfo(resultData) : null;
+ 
+         mService.mAmInternal.addCreatorToken(destIntent, r.packageName);
+-        mService.mAmInternal.addCreatorToken(resultData, r.packageName);
++        mService.mAmInternal.addCreatorToken(resultData, r.packageName, true /* alwaysStamp */);
+ 
+         synchronized (mGlobalLock) {
+             return r.getRootTask().navigateUpTo(r, destIntent, resolvedType,
+@@ -575,7 +576,8 @@ class ActivityClientController extends IActivityClientController.Stub {
+                 r.app.setLastActivityFinishTimeIfNeeded(SystemClock.uptimeMillis());
+             }
+ 
+-            mService.mAmInternal.addCreatorToken(resultData, r.packageName);
++            mService.mAmInternal.addCreatorToken(resultData, r.packageName,
++                    true /* alwaysStamp */);
+ 
+             final long origId = Binder.clearCallingIdentity();
+             Trace.traceBegin(TRACE_TAG_WINDOW_MANAGER, "finishActivity");
+@@ -1005,6 +1007,23 @@ class ActivityClientController extends IActivityClientController.Stub {
+         }
+     }
+ 
++    /**
++     * Checks the result data of returning options and stamps its nested intents with the caller
++     * as their creator, as is done for the result data of a finishing activity.
++     */
++    void prepareReturningOptions(ActivityOptions options, String callerPackage) {
++        final ActivityOptions.SceneTransitionInfo info =
++                options != null ? options.getSceneTransitionInfo() : null;
++        final Intent resultData = info != null ? info.getResultData() : null;
++        if (resultData == null) {
++            return;
++        }
++        if (resultData.hasFileDescriptors()) {
++            throw new IllegalArgumentException("File descriptors passed in Intent");
++        }
++        mService.mAmInternal.addCreatorToken(resultData, callerPackage, true /* alwaysStamp */);
++    }
++
+     @Override
+     public boolean convertToTranslucent(IBinder token, Bundle options) {
+         final int callingPid = Binder.getCallingPid();
+@@ -1013,14 +1032,31 @@ class ActivityClientController extends IActivityClientController.Stub {
+                 options, callingPid, callingUid);
+         final long origId = Binder.clearCallingIdentity();
+         try {
++            final ActivityRecord r;
++            final ActivityOptions returningOptions;
+             synchronized (mGlobalLock) {
+-                final ActivityRecord r = ActivityRecord.isInRootTaskLocked(token);
++                r = ActivityRecord.isInRootTaskLocked(token);
+                 if (r == null) {
+                     return false;
+                 }
++                returningOptions = safeOptions != null ? safeOptions.getReturningOptions(r) : null;
++            }
++            if (returningOptions != null) {
++                // Stamp nested intents of the result data with the caller as their creator.
++                Binder.restoreCallingIdentity(origId);
++                try {
++                    prepareReturningOptions(returningOptions, r.packageName);
++                } finally {
++                    Binder.clearCallingIdentity();
++                }
++            }
++            synchronized (mGlobalLock) {
++                if (!r.isInRootTaskLocked()) {
++                    return false;
++                }
+                 final ActivityRecord under = r.getTask().getActivityBelow(r);
+                 if (under != null) {
+-                    under.returningOptions = safeOptions != null ? safeOptions.getOptions(r) : null;
++                    under.returningOptions = returningOptions;
+                 }
+                 final ActionChain chain = mService.mChainTracker.startTransit("toTransluce");
+                 // Create a transition to make sure the activity change is collected.
+diff --git a/services/core/java/com/android/server/wm/SafeActivityOptions.java b/services/core/java/com/android/server/wm/SafeActivityOptions.java
+index eea7508aa2c19883bf2db119bc91db6400ad50d4..7cce8138e59e46b74035526e870ee504e9d4bce4 100644
+--- a/services/core/java/com/android/server/wm/SafeActivityOptions.java
++++ b/services/core/java/com/android/server/wm/SafeActivityOptions.java
+@@ -175,21 +175,59 @@ public class SafeActivityOptions {
+     ActivityOptions getOptions(@Nullable Intent intent, @Nullable ActivityInfo aInfo,
+             @Nullable WindowProcessController callerApp,
+             ActivityTaskSupervisor supervisor) throws SecurityException {
++        return getOptions(intent, aInfo, callerApp, supervisor, false /* allowReturning */);
++    }
++
++    /**
++     * Performs permission check and retrieves the options for a returning scene transition to the
++     * activity below the given one.
++     *
++     * @param r The record of the activity that converts to translucent.
++     */
++    ActivityOptions getReturningOptions(ActivityRecord r) throws SecurityException {
++        return getOptions(r.intent, r.info, r.app, r.mTaskSupervisor, true /* allowReturning */);
++    }
++
++    @VisibleForTesting
++    ActivityOptions getOptions(@Nullable Intent intent, @Nullable ActivityInfo aInfo,
++            @Nullable WindowProcessController callerApp, ActivityTaskSupervisor supervisor,
++            boolean allowReturning) throws SecurityException {
+         if (mOriginalOptions != null) {
+             checkPermissions(intent, aInfo, callerApp, supervisor, mOriginalOptions,
+                     mOriginalCallingPid, mOriginalCallingUid);
+             setCallingPidUidForRemoteAnimationAdapter(mOriginalOptions, mOriginalCallingPid,
+                     mOriginalCallingUid);
++            if (!allowReturning) {
++                stripReturningSceneTransitionInfo(mOriginalOptions);
++            }
+         }
+         if (mCallerOptions != null) {
+             checkPermissions(intent, aInfo, callerApp, supervisor, mCallerOptions,
+                     mRealCallingPid, mRealCallingUid);
+             setCallingPidUidForRemoteAnimationAdapter(mCallerOptions, mRealCallingPid,
+                     mRealCallingUid);
++            if (!allowReturning) {
++                stripReturningSceneTransitionInfo(mCallerOptions);
++            }
+         }
+         return mergeActivityOptions(mOriginalOptions, mCallerOptions);
+     }
+ 
++    /**
++     * Drops a scene transition that carries returning state or result data. Only the activity
++     * below a translucent activity may receive such a transition, never a newly started one.
++     */
++    @VisibleForTesting
++    static void stripReturningSceneTransitionInfo(@Nullable ActivityOptions options) {
++        if (options == null) {
++            return;
++        }
++        final ActivityOptions.SceneTransitionInfo info = options.getSceneTransitionInfo();
++        if (info != null && (info.isReturning() || info.getResultData() != null)) {
++            options.setSceneTransitionInfo(null);
++        }
++    }
++
+     private void setCallingPidUidForRemoteAnimationAdapter(ActivityOptions options,
+             int callingPid, int callingUid) {
+         final RemoteAnimationAdapter adapter = options.getRemoteAnimationAdapter();
+diff --git a/services/tests/wmtests/src/com/android/server/wm/SafeActivityOptionsTest.java b/services/tests/wmtests/src/com/android/server/wm/SafeActivityOptionsTest.java
+index ccc6225b854469f3dbc3954d53d9c03895bf747d..678e7c41e487943817ed9600a1e05607a5edee13 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/SafeActivityOptionsTest.java
++++ b/services/tests/wmtests/src/com/android/server/wm/SafeActivityOptionsTest.java
+@@ -33,6 +33,7 @@ import static com.android.dx.mockito.inline.extended.ExtendedMockito.spyOn;
+ 
+ import static org.junit.Assert.assertEquals;
+ import static org.junit.Assert.assertNotSame;
++import static org.junit.Assert.assertNull;
+ import static org.junit.Assert.assertSame;
+ import static org.junit.Assert.assertThrows;
+ import static org.mockito.ArgumentMatchers.any;
+@@ -44,9 +45,11 @@ import static org.junit.Assert.assertNotNull;
+ import android.app.ActivityManager;
+ import android.app.ActivityOptions;
+ import android.app.PictureInPictureParams;
++import android.content.Intent;
+ import android.content.pm.ActivityInfo;
+ import android.content.pm.ApplicationInfo;
+ import android.os.Binder;
++import android.os.Bundle;
+ import android.os.Looper;
+ import android.platform.test.annotations.EnableFlags;
+ import android.platform.test.annotations.Presubmit;
+@@ -342,6 +345,86 @@ public class SafeActivityOptionsTest {
+                 () -> safeActivityOptions.getOptions(null, aInfo, null, taskSupervisor));
+     }
+ 
++    @Test
++    public void stripReturningSceneTransitionInfo_returning_dropsInfo() {
++        final ActivityOptions options = ActivityOptions.makeBasic();
++        final ActivityOptions.SceneTransitionInfo info = new ActivityOptions.SceneTransitionInfo();
++        info.setReturning(true);
++        options.setSceneTransitionInfo(info);
++
++        SafeActivityOptions.stripReturningSceneTransitionInfo(options);
++
++        assertNull(options.getSceneTransitionInfo());
++    }
++
++    @Test
++    public void stripReturningSceneTransitionInfo_resultData_dropsInfo() {
++        final ActivityOptions options = ActivityOptions.makeBasic();
++        final ActivityOptions.SceneTransitionInfo info = new ActivityOptions.SceneTransitionInfo();
++        info.setResultCode(1);
++        info.setResultData(new Intent("test.action"));
++        options.setSceneTransitionInfo(info);
++
++        SafeActivityOptions.stripReturningSceneTransitionInfo(options);
++
++        assertNull(options.getSceneTransitionInfo());
++    }
++
++    @Test
++    public void stripReturningSceneTransitionInfo_enterTransition_keepsInfo() {
++        final ActivityOptions options = ActivityOptions.makeBasic();
++        final ActivityOptions.SceneTransitionInfo info = new ActivityOptions.SceneTransitionInfo();
++        options.setSceneTransitionInfo(info);
++
++        SafeActivityOptions.stripReturningSceneTransitionInfo(options);
++
++        assertSame(info, options.getSceneTransitionInfo());
++    }
++
++    @Test
++    public void getOptions_activityStart_dropsReturningInfo() {
++        final SafeActivityOptions safeOptions = new SafeActivityOptions(
++                makeReturningOptions(), Binder.getCallingPid(), Binder.getCallingUid());
++
++        final ActivityOptions result = safeOptions.getOptions(null, makeCallerActivityInfo(),
++                null, mTaskSupervisor);
++
++        assertNull(safeOptions.getOriginalOptions().getSceneTransitionInfo());
++        assertNull(result.getSceneTransitionInfo());
++        assertEquals(ActivityOptions.ANIM_UNDEFINED, result.getAnimationType());
++    }
++
++    @Test
++    public void getOptions_returningTransition_keepsReturningInfo() {
++        final ActivityOptions options = makeReturningOptions();
++        final ActivityOptions.SceneTransitionInfo info = options.getSceneTransitionInfo();
++        final SafeActivityOptions safeOptions = new SafeActivityOptions(
++                options, Binder.getCallingPid(), Binder.getCallingUid());
++
++        final ActivityOptions result = safeOptions.getOptions(null, makeCallerActivityInfo(),
++                null, mTaskSupervisor, true /* allowReturning */);
++
++        assertSame(info, result.getSceneTransitionInfo());
++    }
++
++    private static ActivityOptions makeReturningOptions() {
++        final ActivityOptions.SceneTransitionInfo info = new ActivityOptions.SceneTransitionInfo();
++        info.setReturning(true);
++        info.setResultCode(1);
++        info.setResultData(new Intent("test.action"));
++        final Bundle bundle = new Bundle();
++        bundle.putInt(ActivityOptions.KEY_ANIM_TYPE, ActivityOptions.ANIM_SCENE_TRANSITION);
++        bundle.putParcelable("android:activity.sceneTransitionInfo", info);
++        return new ActivityOptions(bundle);
++    }
++
++    private static ActivityInfo makeCallerActivityInfo() {
++        final ActivityInfo aInfo = new ActivityInfo();
++        aInfo.applicationInfo = new ApplicationInfo();
++        aInfo.applicationInfo.uid = Binder.getCallingUid();
++        return aInfo;
++    }
++
+     private ActivityTaskSupervisor createMockedSupervisor() {
+         final ActivityTaskManagerService atm = mock(ActivityTaskManagerService.class);
+         final LockTaskController lockTaskController = mock(LockTaskController.class);

@@ -1,0 +1,1217 @@
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+index 125decd088c56af9134dc01d6fcde9ad19850302..15690b65fed3b35861bae131c25e82ba46b54095 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -909,6 +909,10 @@ final class ActivityRecord extends WindowToken {
+     // SystemUi sets the pinned mode on activity after transition is done.
+     boolean mWaitForEnteringPinnedMode;
+ 
++    // The last time a launch into this pinned activity was authorised by another eligible caller.
++    // It is passed to the process if the activity is attached to one later.
++    private long mPinnedLaunchAuthTime;
++
+     final ActivityRecordInputSink mActivityRecordInputSink;
+     // System activities with INTERNAL_SYSTEM_WINDOW can disable ActivityRecordInputSink.
+     boolean mActivityRecordInputSinkEnabled = true;
+@@ -4305,7 +4309,16 @@ final class ActivityRecord extends WindowToken {
+         mInputDispatchingTimeoutMillis = DEFAULT_DISPATCHING_TIMEOUT_MILLIS;
+     }
+ 
++    long getPinnedLaunchAuthTime() {
++        return mPinnedLaunchAuthTime;
++    }
++
++    void setPinnedLaunchAuthTime(long authTime) {
++        mPinnedLaunchAuthTime = authTime;
++    }
++
+     void makeFinishingLocked() {
++        mPinnedLaunchAuthTime = 0;
+         if (finishing) {
+             return;
+         }
+@@ -4686,6 +4699,7 @@ final class ActivityRecord extends WindowToken {
+     }
+ 
+     void onRemovedFromDisplay() {
++        mPinnedLaunchAuthTime = 0;
+         if (mRemovingFromDisplay) {
+             return;
+         }
+diff --git a/services/core/java/com/android/server/wm/ActivityStarter.java b/services/core/java/com/android/server/wm/ActivityStarter.java
+index bb548bf2712515ef80f08a4b99decae4b0220af6..58122961633efb6eebddc1b5945953633aacef5b 100644
+--- a/services/core/java/com/android/server/wm/ActivityStarter.java
++++ b/services/core/java/com/android/server/wm/ActivityStarter.java
+@@ -1662,6 +1662,16 @@ class ActivityStarter {
+                 inTask, inTaskFragment, balVerdict, intentGrants, realCallingUid,
+                 transition, isIndependent, request.userAllowlistStatus, resolvedCallerInfo);
+ 
++        // A start into a pinned task allowed by another eligible caller lets the pinned app
++        // finish its launch, for example a trampoline that starts the activity to show.
++        if (mDoResume && mCanMoveToFrontCode == MOVE_TO_FRONT_ALLOWED
++                && (mLastStartActivityResult == START_SUCCESS
++                        || mLastStartActivityResult == START_TASK_TO_FRONT
++                        || mLastStartActivityResult == START_DELIVERED_TO_TOP)) {
++            mSupervisor.getBackgroundActivityLaunchController()
++                    .authorizePinnedTaskLaunchIfNeeded(r, mLastStartActivityRecord, balVerdict);
++        }
++
+         // Important to do this after task has been resolved.
+         if (ActivityManager.isStartResultSuccessful(mLastStartActivityResult)
+                 && chain.isCollecting()) {
+diff --git a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+index 608fc816183e4c6d20247ea85a8dd02c09e69ae0..c6dbee408697ddf13fea3236928c17093364f43b 100644
+--- a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
++++ b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+@@ -798,6 +798,13 @@ public class BackgroundActivityStartController {
+         private boolean mAllowsNewTask;
+         private boolean mVisibleOrForeground;
+         private SparseBooleanArray mAdditionalBalCodes;
++        // Whether this verdict may authorise a launch into a pinned task, and the uids whose
++        // pinned task it may not authorise because their own state produced the verdict.
++        private boolean mAllowsPinnedLaunch;
++        private int mPinnedBlockedUid0 = INVALID_UID;
++        private int mPinnedBlockedUid1 = INVALID_UID;
++        private int mPinnedBlockedUid2 = INVALID_UID;
++        private int mPinnedBlockedUid3 = INVALID_UID;
+ 
+         BalVerdict(@BalCode int balCode, String message, boolean immutable) {
+             mCode = balCode;
+@@ -974,6 +981,24 @@ public class BackgroundActivityStartController {
+         public boolean isVisibleOrForeground() {
+             return mVisibleOrForeground;
+         }
++
++        void setPinnedLaunchAuth(int blockedUid0, int blockedUid1, int blockedUid2,
++                int blockedUid3) {
++            if (mImmutable) {
++                return;
++            }
++            mAllowsPinnedLaunch = true;
++            mPinnedBlockedUid0 = blockedUid0;
++            mPinnedBlockedUid1 = blockedUid1;
++            mPinnedBlockedUid2 = blockedUid2;
++            mPinnedBlockedUid3 = blockedUid3;
++        }
++
++        boolean canAuthorizePinnedLaunch(int uid) {
++            return mAllowsPinnedLaunch && uid >= 0
++                    && uid != mPinnedBlockedUid0 && uid != mPinnedBlockedUid1
++                    && uid != mPinnedBlockedUid2 && uid != mPinnedBlockedUid3;
++        }
+     }
+ 
+     /**
+@@ -1095,6 +1120,7 @@ public class BackgroundActivityStartController {
+     }
+ 
+     private BalVerdict allowBasedOnCaller(BalState state) {
++        populatePinnedLaunchAuth(state, state.mResultForCaller);
+         if (DEBUG_ACTIVITY_STARTS) {
+             Slog.d(TAG, "Background activity launch allowed based on caller. " + state);
+         }
+@@ -1102,12 +1128,257 @@ public class BackgroundActivityStartController {
+     }
+ 
+     private BalVerdict allowBasedOnRealCaller(BalState state) {
++        populatePinnedLaunchAuth(state, state.mResultForRealCaller);
+         if (DEBUG_ACTIVITY_STARTS) {
+             Slog.d(TAG, "Background activity launch allowed based on real caller. " + state);
+         }
+         return statsLog(state.mResultForRealCaller, state);
+     }
+ 
++    /**
++     * Marks the allowing verdict as able to authorise a launch into a pinned task when the start
++     * was allowed by an eligible caller. The uids whose own state allowed the start are recorded,
++     * so a pinned app cannot authorise its own launch.
++     */
++    @VisibleForTesting
++    void populatePinnedLaunchAuth(BalState state, BalVerdict verdict) {
++        if (verdict.isImmutable() || verdict.blocks() || verdict.onlyCreatorAllows()) {
++            return;
++        }
++        if (state.isPendingIntent()) {
++            if (state.realCallerExplicitOptOut()) {
++                return;
++            }
++            BalVerdict realCallerVerdict = state.mResultForRealCaller;
++            if (state.callerIsRealCaller() && state.mResultForCaller != null
++                    && state.mResultForCaller.allows()
++                    && !isEligiblePinnedVerdict(state.mResultForCaller, state.mCallingUid,
++                            state.mCallingPid)) {
++                // The real caller result was taken from the caller, so check the sender on its
++                // own.
++                realCallerVerdict = checkBackgroundActivityStartAllowedByRealCaller(state);
++            }
++            if (state.realCallerExplicitOptInOrAutoOptIn()
++                    || state.mBalAllowedByPiSender.allowsBackgroundActivityStarts()) {
++                applyPinnedAuth(verdict, realCallerVerdict, state.mRealCallingUid,
++                        state.mRealCallingPid, INVALID_UID);
++                return;
++            }
++            if (!state.callerExplicitOptOut()
++                    && (state.callerExplicitOptInOrAutoOptIn()
++                            || state.mBalAllowedByPiCreator.allowsBackgroundActivityStarts())) {
++                applyDualPinnedAuth(verdict, state.mResultForCaller, state.mCallingUid,
++                        state.mCallingPid, realCallerVerdict, state.mRealCallingUid,
++                        state.mRealCallingPid);
++            }
++            return;
++        }
++        if (!verdict.isBasedOnRealCaller() && state.hasRealCaller()
++                && !state.callerIsRealCaller()) {
++            if (state.mResultForCaller != null && isEligiblePinnedVerdict(
++                    state.mResultForCaller, state.mCallingUid, state.mCallingPid)) {
++                applyPinnedAuth(verdict, state.mResultForCaller, state.mCallingUid,
++                        state.mCallingPid, state.mRealCallingUid);
++                return;
++            }
++            if (state.realCallerExplicitOptOut() || state.mAllowBalExemptionForSystemProcess) {
++                return;
++            }
++            applyPinnedAuth(verdict, state.mResultForRealCaller, state.mRealCallingUid,
++                    state.mRealCallingPid, state.mRealCallingUid);
++            return;
++        }
++        if (verdict.isBasedOnRealCaller() && !state.callerIsRealCaller()
++                && state.mAllowBalExemptionForSystemProcess) {
++            return;
++        }
++        final boolean basedOnRealCaller = verdict.isBasedOnRealCaller();
++        applyPinnedAuth(verdict, verdict,
++                basedOnRealCaller ? state.mRealCallingUid : state.mCallingUid,
++                basedOnRealCaller ? state.mRealCallingPid : state.mCallingPid, INVALID_UID);
++    }
++
++    /**
++     * Lets {@code target} authorise a pinned launch if {@code source}, the result for
++     * {@code uid}, is eligible. The uid whose state produced {@code source}, {@code uid} and
++     * {@code extraBlockedUid} cannot be authorised.
++     */
++    @VisibleForTesting
++    void applyPinnedAuth(BalVerdict target, BalVerdict source, int uid, int pid,
++            int extraBlockedUid) {
++        if (source == null || !isEligiblePinnedVerdict(source, uid, pid)) {
++            return;
++        }
++        if (isPrivilegedPinnedVerdict(source)) {
++            target.setPinnedLaunchAuth(extraBlockedUid, INVALID_UID, INVALID_UID, INVALID_UID);
++            return;
++        }
++        final int blockedUid = blockedUidForPinnedVerdict(source, uid);
++        if (blockedUid == INVALID_UID) {
++            return;
++        }
++        target.setPinnedLaunchAuth(blockedUid, blockedUid == uid ? INVALID_UID : uid,
++                extraBlockedUid, INVALID_UID);
++    }
++
++    /**
++     * Lets {@code target} authorise a pinned launch only if both the caller and the real caller
++     * results are eligible. The uids behind both results cannot be authorised.
++     */
++    @VisibleForTesting
++    void applyDualPinnedAuth(BalVerdict target, BalVerdict callerVerdict, int callingUid,
++            int callingPid, BalVerdict realCallerVerdict, int realCallingUid,
++            int realCallingPid) {
++        if (callerVerdict == null || realCallerVerdict == null
++                || !isEligiblePinnedVerdict(callerVerdict, callingUid, callingPid)
++                || !isEligiblePinnedVerdict(realCallerVerdict, realCallingUid, realCallingPid)) {
++            return;
++        }
++        int callerBlockedUid = INVALID_UID;
++        int callingUidBlocked = INVALID_UID;
++        if (!isPrivilegedPinnedVerdict(callerVerdict)) {
++            callerBlockedUid = blockedUidForPinnedVerdict(callerVerdict, callingUid);
++            if (callerBlockedUid == INVALID_UID) {
++                return;
++            }
++            callingUidBlocked = callerBlockedUid == callingUid ? INVALID_UID : callingUid;
++        }
++        int realCallerBlockedUid = INVALID_UID;
++        int realCallingUidBlocked = INVALID_UID;
++        if (!isPrivilegedPinnedVerdict(realCallerVerdict)) {
++            realCallerBlockedUid = blockedUidForPinnedVerdict(realCallerVerdict, realCallingUid);
++            if (realCallerBlockedUid == INVALID_UID) {
++                return;
++            }
++            realCallingUidBlocked =
++                    realCallerBlockedUid == realCallingUid ? INVALID_UID : realCallingUid;
++        }
++        target.setPinnedLaunchAuth(callerBlockedUid, callingUidBlocked, realCallerBlockedUid,
++                realCallingUidBlocked);
++    }
++
++    /**
++     * Returns whether a verdict for {@code uid} may authorise a launch into a pinned task.
++     * Grace period, token, pending intent, alert window, bound service and companion results
++     * never do.
++     */
++    @VisibleForTesting
++    boolean isEligiblePinnedVerdict(BalVerdict verdict, int uid, int pid) {
++        if (verdict.blocks()) {
++            return false;
++        }
++        final int code = verdict.getCode();
++        if (code == BAL_ALLOW_TOKEN || code == BAL_ALLOW_NOTIFICATION_TOKEN) {
++            return false;
++        }
++        if (code == BAL_ALLOW_PERMISSION) {
++            final int permissionPid = sanitizePidForPermissionCheck(uid, pid);
++            return permissionPid == pid || hasBalPermission(uid, permissionPid);
++        }
++        if (verdict.isAllowlistedUid() || isPrivilegedPinnedCode(code)) {
++            return true;
++        }
++        if (code == BAL_ALLOW_SDK_SANDBOX) {
++            return Process.isSdkSandboxUid(uid);
++        }
++        if (code == BAL_ALLOW_PCC_DEFINING_APP_HAS_VISIBLE_WINDOW) {
++            return Process.isPrivateComputeCoreUid(uid);
++        }
++        return code == BAL_ALLOW_VISIBLE_WINDOW
++                || code == BAL_ALLOW_FOREGROUND
++                || code == BAL_ALLOW_WALLPAPER
++                || code == BAL_ALLOW_ACTIVE_IME
++                || code == BAL_ALLOW_NON_APP_VISIBLE_WINDOW;
++    }
++
++    /** A pid of the system server is not trusted for a permission check of an app uid. */
++    @VisibleForTesting
++    static int sanitizePidForPermissionCheck(int uid, int pid) {
++        if (pid == Process.myPid() && UserHandle.getAppId(uid) != SYSTEM_UID) {
++            return INVALID_PID;
++        }
++        return pid;
++    }
++
++    @VisibleForTesting
++    static boolean isPrivilegedPinnedCode(@BalCode int code) {
++        return code == BAL_ALLOW_ALLOWLISTED_UID
++                || code == BAL_ALLOW_ALLOWLISTED_COMPONENT
++                || code == BAL_ALLOW_HOME_APP
++                || code == BAL_ALLOW_RECENTS_COMPONENT
++                || code == BAL_ALLOW_DEVICE_OWNER
++                || code == BAL_ALLOW_AFFILIATED_PROFILE_OWNER
++                || code == BAL_ALLOW_ROOT_UID
++                || code == BAL_ALLOW_SYSTEM_UID
++                || code == BAL_ALLOW_NFC_UID
++                || code == BAL_ALLOW_SHELL_UID
++                || code == BAL_ALLOW_PERSISTENT_SYSTEM_PROCESS
++                || code == BAL_ALLOW_SYSTEM_EXEMPT_APPOP
++                || code == BAL_ALLOW_INSTRUMENTATION
++                || code == BAL_ALLOW_VISIBLE_SYSTEM_WINDOW;
++    }
++
++    /** A privileged verdict does not depend on the state of the uid being authorised. */
++    @VisibleForTesting
++    static boolean isPrivilegedPinnedVerdict(BalVerdict verdict) {
++        final int code = verdict.getCode();
++        return code == BAL_ALLOW_PERMISSION || verdict.isAllowlistedUid()
++                || isPrivilegedPinnedCode(code);
++    }
++
++    /**
++     * Returns the app uid whose state produced {@code verdict} for {@code uid}, or
++     * {@link Process#INVALID_UID} if it cannot be found.
++     */
++    @VisibleForTesting
++    int blockedUidForPinnedVerdict(BalVerdict verdict, int uid) {
++        if (uid < 0) {
++            return INVALID_UID;
++        }
++        final int code = verdict.getCode();
++        if (code == BAL_ALLOW_SDK_SANDBOX) {
++            uid = Process.getAppUidForSdkSandboxUid(uid);
++        } else if (code == BAL_ALLOW_PCC_DEFINING_APP_HAS_VISIBLE_WINDOW) {
++            final PackageManager pm = getService().mContext.getPackageManager();
++            uid = pm != null ? pm.getAppUidForPrivateComputeCoreUid(uid) : INVALID_UID;
++        }
++        return uid >= 0 ? uid : INVALID_UID;
++    }
++
++    @VisibleForTesting
++    boolean canAuthorizePinnedTaskLaunch(int uid, BalVerdict verdict) {
++        return verdict != null && verdict.allows() && !verdict.onlyCreatorAllows()
++                && verdict.canAuthorizePinnedLaunch(uid);
++    }
++
++    /**
++     * Gives a pinned record and its process a short window for a follow-up activity start, after
++     * a start into the pinned task that an eligible caller other than the pinned app allowed.
++     *
++     * @param r the record of the start request
++     * @param startedActivity the record the start resolved to
++     * @param balVerdict the verdict of the start request
++     */
++    void authorizePinnedTaskLaunchIfNeeded(ActivityRecord r,
++            @Nullable ActivityRecord startedActivity, BalVerdict balVerdict) {
++        if (startedActivity == null || startedActivity.finishing
++                || !startedActivity.isUid(r.getUid())) {
++            return;
++        }
++        if (!WindowProcessController.isPinned(startedActivity)
++                || WindowProcessController.isActivityOnUntrustedDisplay(startedActivity)) {
++            return;
++        }
++        if (!canAuthorizePinnedTaskLaunch(startedActivity.getUid(), balVerdict)) {
++            return;
++        }
++        final long now = SystemClock.uptimeMillis();
++        startedActivity.setPinnedLaunchAuthTime(now);
++        if (startedActivity.attachedToProcess()) {
++            startedActivity.app.authorizePinnedActivityLaunchTime(startedActivity, now);
++        }
++    }
++
+     private BalVerdict abortLaunch(BalState state) {
+         Slog.e(TAG, "Background activity launch blocked! goo.gle/android-bal " + state);
+         if (Build.IS_DEBUGGABLE && (
+diff --git a/services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java b/services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java
+index 53d52ce594e5abde05687fcc44a7445a5eb240be..e07c36509527c33350dc3a164c01a2ea51786322 100644
+--- a/services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java
++++ b/services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java
+@@ -76,6 +76,9 @@ class BackgroundLaunchProcessController {
+     @EnabledSince(targetSdkVersion = Build.VERSION_CODES.TIRAMISU)
+     private static final long CALLBACK_IS_NOOP = 447255745;
+ 
++    /** How long an authorised launch into a pinned task allows a follow-up start. */
++    static final long PINNED_LAUNCH_AUTH_WINDOW_MS = 10000;
++
+     /** It is {@link ActivityTaskManagerService#hasActiveVisibleWindow(int)}. */
+     private final IntPredicate mUidHasActiveVisibleWindowPredicate;
+ 
+@@ -133,6 +136,20 @@ class BackgroundLaunchProcessController {
+             boolean hasBackgroundActivityStartPrivileges,
+             long lastStopAppSwitchesTime, long lastActivityLaunchTime,
+             long lastActivityFinishTime) {
++        return areBackgroundActivityStartsAllowed(pid, uid, packageName, appSwitchState,
++                checkConfiguration, hasActivityInVisibleTask, inPinnedWindow,
++                hasBackgroundActivityStartPrivileges, lastStopAppSwitchesTime,
++                lastActivityLaunchTime, lastActivityFinishTime,
++                /* authorizedPinnedLaunchTime */ 0);
++    }
++
++    BalVerdict areBackgroundActivityStartsAllowed(
++            int pid, int uid, String packageName,
++            int appSwitchState, BalCheckConfiguration checkConfiguration,
++            boolean hasActivityInVisibleTask, boolean inPinnedWindow,
++            boolean hasBackgroundActivityStartPrivileges,
++            long lastStopAppSwitchesTime, long lastActivityLaunchTime,
++            long lastActivityFinishTime, long authorizedPinnedLaunchTime) {
+         // Allow if the proc is instrumenting with background activity starts privs.
+         if (checkConfiguration.checkOtherExemptions && hasBackgroundActivityStartPrivileges) {
+             return new BalVerdict(BAL_ALLOW_INSTRUMENTATION, /*background*/
+@@ -165,6 +182,19 @@ class BackgroundLaunchProcessController {
+                     "process has activity in foreground task").setVisibleOrForeground();
+         }
+ 
++        // Allow a short follow-up start after a launch into a pinned task of this process that
++        // another eligible caller authorised, unless app switches were stopped since then. The
++        // code is shared with token grants, so such a verdict can never authorise again.
++        if (!checkConfiguration.isCheckingForFgsStart && checkConfiguration.checkOtherExemptions
++                && appSwitchState == APP_SWITCH_ALLOW && authorizedPinnedLaunchTime > 0
++                && authorizedPinnedLaunchTime > lastStopAppSwitchesTime) {
++            final long now = SystemClock.uptimeMillis();
++            if (now >= authorizedPinnedLaunchTime
++                    && now - authorizedPinnedLaunchTime < PINNED_LAUNCH_AUTH_WINDOW_MS) {
++                return new BalVerdict(BAL_ALLOW_TOKEN, "authorized pinned activity launch");
++            }
++        }
++
+         // If app switching is not allowed, we ignore all the start activity grace period
+         // exception so apps cannot start itself in onPause() after pressing home button.
+         if (checkConfiguration.gracePeriod > 0 && appSwitchState == APP_SWITCH_ALLOW) {
+diff --git a/services/core/java/com/android/server/wm/WindowProcessController.java b/services/core/java/com/android/server/wm/WindowProcessController.java
+index b0bd9745050d833a4ce2905f9622c9f437f06871..7dd1fb2c0ab0e39ae61c994e44098dbef35ea5b7 100644
+--- a/services/core/java/com/android/server/wm/WindowProcessController.java
++++ b/services/core/java/com/android/server/wm/WindowProcessController.java
+@@ -62,6 +62,7 @@ import static com.android.server.wm.ActivityTaskManagerDebugConfig.TAG_WITH_CLAS
+ import static com.android.server.wm.ActivityTaskManagerService.INSTRUMENTATION_KEY_DISPATCHING_TIMEOUT_MILLIS;
+ import static com.android.server.wm.ActivityTaskManagerService.RELAUNCH_REASON_NONE;
+ import static com.android.server.wm.ActivityTaskManagerService.relaunchReasonToString;
++import static com.android.server.wm.BackgroundLaunchProcessController.PINNED_LAUNCH_AUTH_WINDOW_MS;
+ import static com.android.server.wm.DesktopModeHelper.canEnterDesktopMode;
+ import static com.android.server.wm.WindowManagerService.MY_PID;
+ 
+@@ -97,6 +98,7 @@ import android.os.LocaleList;
+ import android.os.Message;
+ import android.os.Process;
+ import android.os.RemoteException;
++import android.os.SystemClock;
+ import android.os.SystemProperties;
+ import android.os.UserHandle;
+ import android.util.ArrayMap;
+@@ -294,6 +296,9 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+     // The last time an activity was finished in the process while the process participated
+     // in a visible task
+     private volatile long mLastActivityFinishTime;
++    // The last time a launch into a pinned task of the process was authorised by another
++    // eligible caller
++    private volatile long mAuthorizedPinnedLaunchTime;
+ 
+     // Last configuration that was reported to the process.
+     private final Configuration mLastReportedConfiguration = new Configuration();
+@@ -679,7 +684,21 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+         return mLastActivityLaunchTime > 0;
+     }
+ 
++    long getLastActivityLaunchTime() {
++        return mLastActivityLaunchTime;
++    }
++
++    long getAuthorizedPinnedLaunchTime() {
++        return mAuthorizedPinnedLaunchTime;
++    }
++
+     void setLastActivityLaunchTime(ActivityRecord r) {
++        if (isPinned(r)) {
++            // A start into a pinned window must not extend the grace period for background starts.
++            // Only an authorised launch gives the short pinned launch window.
++            authorizePinnedActivityLaunchTime(r, r.getPinnedLaunchAuthTime());
++            return;
++        }
+         long launchTime = r.lastLaunchTime;
+         if (launchTime <= mLastActivityLaunchTime) {
+             if (launchTime < mLastActivityLaunchTime) {
+@@ -689,14 +708,31 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+             }
+             return;
+         }
+-        if (isPinned(r)) {
+-            // A start into a pinned window must not extend the grace period for background starts.
+-            return;
+-        }
+         updateRapidActivityLaunch(r, launchTime, mLastActivityLaunchTime);
+         mLastActivityLaunchTime = launchTime;
+     }
+ 
++    /**
++     * Records an authorised launch into the pinned activity {@code r} if it is newer than the
++     * last one, after the last stop of app switches and still within the pinned launch window.
++     */
++    void authorizePinnedActivityLaunchTime(ActivityRecord r, long authTime) {
++        if (authTime <= 0 || authTime <= mAuthorizedPinnedLaunchTime) {
++            return;
++        }
++        if (!isPinned(r) || isActivityOnUntrustedDisplay(r)) {
++            return;
++        }
++        if (authTime <= mAtm.getLastStopAppSwitchesTime()) {
++            return;
++        }
++        final long now = SystemClock.uptimeMillis();
++        if (now < authTime || now - authTime >= PINNED_LAUNCH_AUTH_WINDOW_MS) {
++            return;
++        }
++        mAuthorizedPinnedLaunchTime = authTime;
++    }
++
+     void updateRapidActivityLaunch(ActivityRecord r, long launchTime, long lastLaunchTime) {
+         if (mInstrumenting || mDebugging || lastLaunchTime <= 0) {
+             return;
+@@ -760,20 +796,30 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+      */
+     @HotPath(caller = HotPath.START_SERVICE)
+     public boolean areBackgroundFgsStartsAllowed() {
++        // An authorised pinned launch allows activity starts only, not foreground services.
+         return areBackgroundActivityStartsAllowed(
+                 mAtm.getBalAppSwitchesState(),
+-                BackgroundLaunchProcessController.CHECK_FOR_FGS_START).allows();
++                BackgroundLaunchProcessController.CHECK_FOR_FGS_START,
++                /* allowAuthorizedPinnedLaunch */ false).allows();
+     }
+ 
+     BackgroundActivityStartController.BalVerdict areBackgroundActivityStartsAllowed(
+             int appSwitchState, BalCheckConfiguration checkConfiguration) {
++        return areBackgroundActivityStartsAllowed(appSwitchState, checkConfiguration,
++                /* allowAuthorizedPinnedLaunch */ true);
++    }
++
++    BackgroundActivityStartController.BalVerdict areBackgroundActivityStartsAllowed(
++            int appSwitchState, BalCheckConfiguration checkConfiguration,
++            boolean allowAuthorizedPinnedLaunch) {
+         return mBgLaunchController.areBackgroundActivityStartsAllowed(mPid, mUid,
+                 mInfo.packageName, appSwitchState, checkConfiguration,
+                 hasActivityInVisibleTask(),
+                 isExclusivelyInPinnedVisibleTask(),
+                 mInstrumentingWithBackgroundActivityStartPrivileges,
+                 mAtm.getLastStopAppSwitchesTime(),
+-                mLastActivityLaunchTime, mLastActivityFinishTime);
++                mLastActivityLaunchTime, mLastActivityFinishTime,
++                allowAuthorizedPinnedLaunch ? mAuthorizedPinnedLaunchTime : 0);
+     }
+ 
+     /**
+@@ -989,7 +1035,7 @@ public class WindowProcessController extends ConfigurationContainer<Configuratio
+      *         {@link ActivityRecord#getDisplayContent()} to return a trusted display to avoid
+      *         the activity being treated as untrusted.
+      */
+-    private boolean isActivityOnUntrustedDisplay(@NonNull ActivityRecord r) {
++    static boolean isActivityOnUntrustedDisplay(@NonNull ActivityRecord r) {
+         final DisplayContent dc = r.getDisplayContent();
+         return dc == null || !dc.isTrusted();
+     }
+diff --git a/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java b/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java
+index 3eb4c05a2ad372abca28269f5d8bd844d56f5f1a..353649691c7f8c96c6d170d4e149d17985dc0704 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java
+@@ -58,6 +58,7 @@ import static com.android.dx.mockito.inline.extended.ExtendedMockito.verify;
+ import static com.android.server.display.feature.flags.Flags.FLAG_ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT;
+ import static com.android.window.flags.Flags.FLAG_SHELL_CONTROLLED_LAUNCH_PARAMS;
+ import static com.android.server.wm.ActivityStarter.canEmbedActivity;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_VISIBLE_WINDOW;
+ import static com.android.server.wm.TaskFragment.EMBEDDING_ALLOWED;
+ import static com.android.server.wm.TaskFragment.EMBEDDING_DISALLOWED_MIN_DIMENSION_VIOLATION;
+ import static com.android.server.wm.TaskFragment.EMBEDDING_DISALLOWED_NEW_TASK;
+@@ -2313,6 +2314,65 @@ public final class ActivityStarterTests extends ActivityStarterTestBase {
+         assertEquals(START_ABORTED, result);
+     }
+ 
++    @Test
++    public void testPinnedLaunchAuth_resumedStart_isPassedToBalController() {
++        final BalVerdict verdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible");
++        final BackgroundActivityStartController balController = mockBalController(verdict);
++        final ActivityRecord[] outActivity = new ActivityRecord[1];
++
++        final int result = prepareStarter(FLAG_ACTIVITY_NEW_TASK)
++                .setOutActivity(outActivity)
++                .execute();
++
++        assertEquals(START_SUCCESS, result);
++        assertNotNull(outActivity[0]);
++        verify(balController).authorizePinnedTaskLaunchIfNeeded(outActivity[0], outActivity[0],
++                verdict);
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_startWithoutResume_isNotPassedToBalController() {
++        final BalVerdict verdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible");
++        final BackgroundActivityStartController balController = mockBalController(verdict);
++        final ActivityOptions options = ActivityOptions.makeBasic();
++        options.setAvoidMoveToFront();
++
++        final int result = prepareStarter(FLAG_ACTIVITY_NEW_TASK)
++                .setActivityOptions(options.toBundle(),
++                        Binder.getCallingPid(), Binder.getCallingUid())
++                .execute();
++
++        assertEquals(START_SUCCESS, result);
++        verify(balController, never()).authorizePinnedTaskLaunchIfNeeded(any(), any(), any());
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_abortedStart_isNotPassedToBalController() {
++        final BalVerdict verdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible");
++        final BackgroundActivityStartController balController = mockBalController(verdict);
++        final ActivityStarter starter = prepareStarter(FLAG_ACTIVITY_NEW_TASK);
++        spyOn(starter);
++        doReturn(START_ABORTED).when(starter).isAllowedToStart(any(), anyBoolean(), any());
++
++        final int result = starter.execute();
++
++        assertEquals(ActivityStarter.getExternalResult(START_ABORTED), result);
++        verify(balController, never()).authorizePinnedTaskLaunchIfNeeded(any(), any(), any());
++    }
++
++    /** Replaces the background start controller with a mock that allows the start. */
++    private BackgroundActivityStartController mockBalController(BalVerdict verdict) {
++        final BackgroundActivityStartController balController =
++                mock(BackgroundActivityStartController.class);
++        doReturn(balController).when(mSupervisor).getBackgroundActivityLaunchController();
++        doReturn(verdict).when(balController).checkBackgroundActivityStart(
++                anyInt(), anyInt(), any(), anyInt(), anyInt(), any(), any(), anyBoolean(),
++                any(), any(), any());
++        doReturn(true).when(balController).checkActivityAllowedToStart(any(), any(),
++                anyBoolean(), anyBoolean(), any(), anyInt(), any(), anyInt(), anyInt(), any());
++        return balController;
++    }
++
+     @Test
+     @EnableFlags(FLAG_SHELL_CONTROLLED_LAUNCH_PARAMS)
+     public void testExecute_calculatesDisplay_usesLaunchParamsControllerV2() {
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+index abe3045c683f63146d6d4a9b560c76f074d51fa2..dc276613d285d14b2c26584a5b62eb8f66ed7b3f 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+@@ -17,10 +17,14 @@
+ package com.android.server.wm;
+ 
+ import static com.android.window.flags.Flags.FLAG_DIFFERENT_DISPLAY_LAUNCH_FOCUS_RESTRICTION;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_ALLOWLISTED_COMPONENT;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_COMPANION_APP;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_GRACE_PERIOD;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_NOTIFICATION_TOKEN;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_PCC_DEFINING_APP_HAS_VISIBLE_WINDOW;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_PERMISSION;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_SDK_SANDBOX;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_TOKEN;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_VISIBLE_WINDOW;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_BLOCK;
+ 
+@@ -85,9 +89,11 @@ public class BackgroundActivityStartControllerTests {
+ 
+     private static final int REGULAR_UID_1 = 10001;
+     private static final int REGULAR_UID_2 = 10002;
++    private static final int REGULAR_UID_3 = 10003;
+     private static final int NO_UID = 01;
+     private static final int REGULAR_PID_1 = 11001;
+     private static final int REGULAR_PID_2 = 11002;
++    private static final int REGULAR_PID_3 = 11003;
+     private static final int NO_PID = 01;
+     private static final String REGULAR_PACKAGE_1 = "package.app1";
+     private static final String REGULAR_PACKAGE_2 = "package.app2";
+@@ -1108,4 +1114,251 @@ public class BackgroundActivityStartControllerTests {
+ 
+         assertThat(realController.hasActiveInstrumentation()).isFalse();
+     }
++
++    // Tests for the authorisation of a launch into a pinned task
++
++    @Test
++    public void testPinnedLaunchAuth_visibleOtherApp_authorizesPinnedApp() {
++        // A visible app starts an activity of the pinned app
++        BalVerdict callerVerdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible");
++        mController.setCallerVerdict(callerVerdict);
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_2,
++                REGULAR_PID_2, REGULAR_PACKAGE_2, REGULAR_UID_2, REGULAR_PID_2, mCallerApp,
++                null, false, mResultRecord, TEST_INTENT, ActivityOptions.makeBasic());
++
++        assertThat(verdict).isEqualTo(callerVerdict);
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, verdict)).isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_ownUid_cannotAuthorizeItself() {
++        // The pinned app is allowed by its own visibility
++        BalVerdict callerVerdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible");
++        mController.setCallerVerdict(callerVerdict);
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_1,
++                REGULAR_PID_1, REGULAR_PACKAGE_1, REGULAR_UID_1, REGULAR_PID_1, mCallerApp,
++                null, false, mResultRecord, TEST_INTENT, ActivityOptions.makeBasic());
++
++        assertThat(verdict.allows()).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_visibleSender_authorizesPendingIntentCreator() {
++        // A visible sender opts in to send a pending intent of the pinned app
++        BalVerdict realCallerVerdict =
++                new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "RealCallerIsVisible");
++        mController.setCallerVerdict(BalVerdict.BLOCK);
++        mController.setRealCallerVerdict(realCallerVerdict);
++        ActivityOptions checkedOptions = ActivityOptions.makeBasic()
++                .setPendingIntentBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_1,
++                REGULAR_PID_1, REGULAR_PACKAGE_1, REGULAR_UID_2, REGULAR_PID_2, mCallerApp,
++                mPendingIntentRecord, false, mResultRecord, TEST_INTENT, checkedOptions);
++
++        assertThat(verdict).isEqualTo(realCallerVerdict);
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, verdict)).isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_onlyCreatorAllows_doesNotAuthorize() {
++        // Only the creator of the pending intent allows the start, the sender does not
++        BalVerdict callerVerdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible");
++        mController.setCallerVerdict(callerVerdict);
++        mController.setRealCallerVerdict(BalVerdict.BLOCK);
++        ActivityOptions checkedOptions = ActivityOptions.makeBasic()
++                .setPendingIntentCreatorBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_2,
++                REGULAR_PID_2, REGULAR_PACKAGE_2, REGULAR_UID_1, REGULAR_PID_1, mCallerApp,
++                mPendingIntentRecord, false, mResultRecord, TEST_INTENT, checkedOptions);
++
++        assertThat(verdict).isEqualTo(callerVerdict);
++        assertThat(verdict.onlyCreatorAllows()).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isFalse();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, verdict)).isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_gracePeriodOrToken_doesNotAuthorize() {
++        // Neither a grace period nor a token, which includes an authorised pinned launch,
++        // authorises another launch
++        for (int code : new int[] {BAL_ALLOW_GRACE_PERIOD, BAL_ALLOW_TOKEN}) {
++            BalVerdict verdict = new BalVerdict(code, "NotEligible");
++            assertThat(mController.isEligiblePinnedVerdict(verdict, REGULAR_UID_2,
++                    REGULAR_PID_2)).isFalse();
++            mController.applyPinnedAuth(verdict, verdict, REGULAR_UID_2, REGULAR_PID_2,
++                    Process.INVALID_UID);
++            assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict))
++                    .isFalse();
++        }
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_blockedStart_doesNotAuthorize() {
++        mController.setCallerVerdict(BalVerdict.BLOCK);
++        mController.setRealCallerVerdict(BalVerdict.BLOCK);
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_1,
++                REGULAR_PID_1, REGULAR_PACKAGE_1, REGULAR_UID_1, REGULAR_PID_1, mCallerApp,
++                null, false, mResultRecord, TEST_INTENT, ActivityOptions.makeBasic());
++
++        assertThat(verdict.blocks()).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isFalse();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, verdict)).isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_dual_blocksCreatorAndSender() {
++        // Both the creator and the sender of a pending intent allow the start
++        BalVerdict creatorVerdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CreatorIsVisible");
++        BalVerdict senderVerdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "SenderIsVisible");
++
++        mController.applyDualPinnedAuth(creatorVerdict, creatorVerdict, REGULAR_UID_1,
++                REGULAR_PID_1, senderVerdict, REGULAR_UID_2, REGULAR_PID_2);
++
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, creatorVerdict))
++                .isFalse();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, creatorVerdict))
++                .isFalse();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_3, creatorVerdict))
++                .isTrue();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_dual_ineligibleSender_doesNotAuthorize() {
++        BalVerdict creatorVerdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CreatorIsVisible");
++        BalVerdict senderVerdict = new BalVerdict(BAL_ALLOW_GRACE_PERIOD, "SenderInGracePeriod");
++
++        mController.applyDualPinnedAuth(creatorVerdict, creatorVerdict, REGULAR_UID_1,
++                REGULAR_PID_1, senderVerdict, REGULAR_UID_2, REGULAR_PID_2);
++
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_3, creatorVerdict))
++                .isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_callerNotSender_blocksCallerAndSender() {
++        // A visible caller starts for another app outside a pending intent
++        BalVerdict callerVerdict = new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible");
++        mController.setCallerVerdict(callerVerdict);
++        mController.setRealCallerVerdict(BalVerdict.BLOCK);
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_2,
++                REGULAR_PID_2, REGULAR_PACKAGE_2, REGULAR_UID_3, REGULAR_PID_3, mCallerApp,
++                null, false, mResultRecord, TEST_INTENT, ActivityOptions.makeBasic());
++
++        assertThat(verdict).isEqualTo(callerVerdict);
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, verdict)).isFalse();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_3, verdict)).isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_callerNotSender_visibleSender_blocksSender() {
++        // The caller is not eligible, so the visible sender is used and cannot be authorised
++        BalVerdict callerVerdict = new BalVerdict(BAL_ALLOW_GRACE_PERIOD, "CallerInGracePeriod");
++        mController.setCallerVerdict(callerVerdict);
++        mController.setRealCallerVerdict(
++                new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "RealCallerIsVisible"));
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_2,
++                REGULAR_PID_2, REGULAR_PACKAGE_2, REGULAR_UID_3, REGULAR_PID_3, mCallerApp,
++                null, false, mResultRecord, TEST_INTENT, ActivityOptions.makeBasic());
++
++        assertThat(verdict).isEqualTo(callerVerdict);
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_3, verdict)).isFalse();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_callerNotSender_systemExemption_doesNotAuthorize() {
++        // Same start, but with the system process exemption the sender is not used
++        BalVerdict callerVerdict = new BalVerdict(BAL_ALLOW_GRACE_PERIOD, "CallerInGracePeriod");
++        mController.setCallerVerdict(callerVerdict);
++        mController.setRealCallerVerdict(
++                new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "RealCallerIsVisible"));
++
++        BalVerdict verdict = mController.checkBackgroundActivityStart(REGULAR_UID_2,
++                REGULAR_PID_2, REGULAR_PACKAGE_2, REGULAR_UID_3, REGULAR_PID_3, mCallerApp,
++                null, true, mResultRecord, TEST_INTENT, ActivityOptions.makeBasic());
++
++        assertThat(verdict).isEqualTo(callerVerdict);
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isFalse();
++    }
++
++    @Test
++    public void testSanitizePidForPermissionCheck() {
++        final int systemPid = Process.myPid();
++        assertThat(BackgroundActivityStartController.sanitizePidForPermissionCheck(
++                REGULAR_UID_1, systemPid)).isEqualTo(Process.INVALID_PID);
++        assertThat(BackgroundActivityStartController.sanitizePidForPermissionCheck(
++                REGULAR_UID_1, REGULAR_PID_1)).isEqualTo(REGULAR_PID_1);
++        assertThat(BackgroundActivityStartController.sanitizePidForPermissionCheck(
++                Process.SYSTEM_UID, systemPid)).isEqualTo(systemPid);
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_permissionWithSystemPid_checksAppUid() {
++        final List<Integer> checkedPids = new ArrayList<>();
++        TestableBackgroundActivityStartController controller =
++                new TestableBackgroundActivityStartController(mService, mSupervisor) {
++                    @Override
++                    boolean hasBalPermission(int uid, int pid) {
++                        checkedPids.add(pid);
++                        return false;
++                    }
++                };
++        BalVerdict verdict = new BalVerdict(BAL_ALLOW_PERMISSION, "CallerHasPermission");
++
++        // A system server pid does not count for an app uid
++        assertThat(controller.isEligiblePinnedVerdict(verdict, REGULAR_UID_2, Process.myPid()))
++                .isFalse();
++        assertThat(checkedPids).containsExactly(Process.INVALID_PID);
++
++        // The pid of the app needs no second check
++        assertThat(controller.isEligiblePinnedVerdict(verdict, REGULAR_UID_2, REGULAR_PID_2))
++                .isTrue();
++        assertThat(checkedPids).containsExactly(Process.INVALID_PID);
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_privilegedVerdict_blocksNoUid() {
++        BalVerdict verdict = new BalVerdict(BAL_ALLOW_ALLOWLISTED_COMPONENT, "Allowlisted");
++        mController.applyPinnedAuth(verdict, verdict, REGULAR_UID_2, REGULAR_PID_2,
++                Process.INVALID_UID);
++
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isTrue();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, verdict)).isTrue();
++
++        // Only an extra blocked uid stays blocked
++        BalVerdict verdictWithExtra =
++                new BalVerdict(BAL_ALLOW_ALLOWLISTED_COMPONENT, "Allowlisted");
++        mController.applyPinnedAuth(verdictWithExtra, verdictWithExtra, REGULAR_UID_2,
++                REGULAR_PID_2, REGULAR_UID_1);
++
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdictWithExtra))
++                .isFalse();
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_2, verdictWithExtra))
++                .isTrue();
++    }
++
++    @Test
++    public void testPinnedLaunchAuth_notificationToken_doesNotAuthorize() {
++        BalVerdict verdict = new BalVerdict(BAL_ALLOW_NOTIFICATION_TOKEN, "NotificationToken");
++        assertThat(mController.isEligiblePinnedVerdict(verdict, REGULAR_UID_2, REGULAR_PID_2))
++                .isFalse();
++
++        mController.applyPinnedAuth(verdict, verdict, REGULAR_UID_2, REGULAR_PID_2,
++                Process.INVALID_UID);
++
++        assertThat(mController.canAuthorizePinnedTaskLaunch(REGULAR_UID_1, verdict)).isFalse();
++    }
+ }
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundLaunchProcessControllerTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundLaunchProcessControllerTests.java
+index 6d621751e1852395a1076cd3c9887a09362cc419..2257a7cb87f75e7b79bdd79ff0608e5c209a7cae 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundLaunchProcessControllerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundLaunchProcessControllerTests.java
+@@ -25,6 +25,7 @@ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_INSTRUMENTATION;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_TOKEN;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_BLOCK;
++import static com.android.server.wm.BackgroundLaunchProcessController.PINNED_LAUNCH_AUTH_WINDOW_MS;
+ 
+ import static com.google.common.truth.Truth.assertThat;
+ 
+@@ -115,6 +116,7 @@ public class BackgroundLaunchProcessControllerTests {
+     long mLastStopAppSwitchesTime = 0L;
+     long mLastActivityLaunchTime = 0L;
+     long mLastActivityFinishTime = 0L;
++    long mAuthorizedPinnedLaunchTime = 0L;
+ 
+     @Test
+     public void testNothingAllows() {
+@@ -309,4 +311,83 @@ public class BackgroundLaunchProcessControllerTests {
+         // Assert
+         assertThat(balVerdict.getCode()).isEqualTo(BAL_ALLOW_BOUND_BY_FOREGROUND);
+     }
++
++    @Test
++    public void testAuthorizedPinnedLaunch_withinWindow_isAllowed() {
++        mAppSwitchState = APP_SWITCH_ALLOW;
++        mHasActivityInVisibleTask = true;
++        mInPinnedWindowMode = true;
++        Instant now = Instant.now(SystemClock.uptimeClock());
++        mLastStopAppSwitchesTime = now.minus(Duration.ofSeconds(30)).toEpochMilli();
++        mAuthorizedPinnedLaunchTime = now.minus(Duration.ofMillis(100)).toEpochMilli();
++        BalVerdict balVerdict = checkWithAuthorizedPinnedLaunch(mBalCheckConfiguration);
++        assertThat(balVerdict.getCode()).isEqualTo(BAL_ALLOW_TOKEN);
++    }
++
++    @Test
++    public void testAuthorizedPinnedLaunch_afterWindow_isBlocked() {
++        mAppSwitchState = APP_SWITCH_ALLOW;
++        mHasActivityInVisibleTask = true;
++        mInPinnedWindowMode = true;
++        Instant now = Instant.now(SystemClock.uptimeClock());
++        mLastStopAppSwitchesTime = now.minus(Duration.ofSeconds(30)).toEpochMilli();
++        mAuthorizedPinnedLaunchTime =
++                now.minus(Duration.ofMillis(PINNED_LAUNCH_AUTH_WINDOW_MS)).toEpochMilli();
++        BalVerdict balVerdict = checkWithAuthorizedPinnedLaunch(mBalCheckConfiguration);
++        assertThat(balVerdict.getCode()).isEqualTo(BAL_BLOCK);
++    }
++
++    @Test
++    public void testAuthorizedPinnedLaunch_appSwitchesStoppedSince_isBlocked() {
++        mAppSwitchState = APP_SWITCH_ALLOW;
++        mHasActivityInVisibleTask = true;
++        mInPinnedWindowMode = true;
++        Instant now = Instant.now(SystemClock.uptimeClock());
++        mAuthorizedPinnedLaunchTime = now.minus(Duration.ofMillis(200)).toEpochMilli();
++        mLastStopAppSwitchesTime = now.minus(Duration.ofMillis(100)).toEpochMilli();
++        BalVerdict balVerdict = checkWithAuthorizedPinnedLaunch(mBalCheckConfiguration);
++        assertThat(balVerdict.getCode()).isEqualTo(BAL_BLOCK);
++    }
++
++    @Test
++    public void testAuthorizedPinnedLaunch_appSwitchesDisallowed_isBlocked() {
++        mAppSwitchState = APP_SWITCH_DISALLOW;
++        mHasActivityInVisibleTask = true;
++        mInPinnedWindowMode = true;
++        Instant now = Instant.now(SystemClock.uptimeClock());
++        mLastStopAppSwitchesTime = now.minus(Duration.ofSeconds(30)).toEpochMilli();
++        mAuthorizedPinnedLaunchTime = now.minus(Duration.ofMillis(100)).toEpochMilli();
++        BalVerdict balVerdict = checkWithAuthorizedPinnedLaunch(mBalCheckConfiguration);
++        assertThat(balVerdict.getCode()).isEqualTo(BAL_BLOCK);
++    }
++
++    @Test
++    public void testAuthorizedPinnedLaunch_fgsStart_isBlocked() {
++        mAppSwitchState = APP_SWITCH_ALLOW;
++        Instant now = Instant.now(SystemClock.uptimeClock());
++        mLastStopAppSwitchesTime = now.minus(Duration.ofSeconds(30)).toEpochMilli();
++        mAuthorizedPinnedLaunchTime = now.minus(Duration.ofMillis(100)).toEpochMilli();
++        BalVerdict balVerdict = checkWithAuthorizedPinnedLaunch(mFgsCheckConfiguration);
++        assertThat(balVerdict.getCode()).isEqualTo(BAL_BLOCK);
++    }
++
++    @Test
++    public void testPinnedWithoutAuthorizedLaunch_isBlocked() {
++        mAppSwitchState = APP_SWITCH_ALLOW;
++        mHasActivityInVisibleTask = true;
++        mInPinnedWindowMode = true;
++        BalVerdict balVerdict = checkWithAuthorizedPinnedLaunch(mBalCheckConfiguration);
++        assertThat(balVerdict.getCode()).isEqualTo(BAL_BLOCK);
++    }
++
++    private BalVerdict checkWithAuthorizedPinnedLaunch(
++            BackgroundLaunchProcessController.BalCheckConfiguration checkConfiguration) {
++        return mController.areBackgroundActivityStartsAllowed(
++                mPid, mUid, mPackageName,
++                mAppSwitchState, checkConfiguration,
++                mHasActivityInVisibleTask, mInPinnedWindowMode,
++                mHasBackgroundActivityStartPrivileges,
++                mLastStopAppSwitchesTime, mLastActivityLaunchTime,
++                mLastActivityFinishTime, mAuthorizedPinnedLaunchTime);
++    }
+ }
+diff --git a/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java b/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java
+index e6d97a0222cd8c4c9ccbb784c77faa3fd5127d5e..7521d458781e185f1041968e71e4462d3a71746f 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java
+@@ -41,9 +41,13 @@ import static com.android.server.wm.ActivityRecord.State.RESUMED;
+ import static com.android.server.wm.ActivityRecord.State.STARTED;
+ import static com.android.server.wm.ActivityRecord.State.STOPPED;
+ import static com.android.server.wm.ActivityRecord.State.STOPPING;
++import static com.android.server.wm.ActivityTaskManagerService.ACTIVITY_BG_START_GRACE_PERIOD_MS;
+ import static com.android.server.wm.ActivityTaskManagerService.APP_SWITCH_ALLOW;
+ import static com.android.server.wm.ActivityTaskManagerService.RELAUNCH_REASON_WINDOWING_MODE_RESIZE;
+ import static com.android.server.wm.ActivityTaskManagerService.relaunchReasonToString;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_TOKEN;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_VISIBLE_WINDOW;
++import static com.android.server.wm.BackgroundLaunchProcessController.PINNED_LAUNCH_AUTH_WINDOW_MS;
+ import static com.android.server.wm.ConfigurationContainer.applySizeOverrideIfNeeded;
+ import static com.android.server.wm.WindowProcessController.MAX_RAPID_ACTIVITY_LAUNCH_COUNT;
+ import static com.android.server.wm.WindowProcessController.RAPID_ACTIVITY_LAUNCH_MS;
+@@ -73,6 +77,7 @@ import android.content.pm.ServiceInfo;
+ import android.content.res.Configuration;
+ import android.graphics.Rect;
+ import android.os.LocaleList;
++import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.SystemClock;
+ import android.platform.test.annotations.DisableFlags;
+@@ -105,6 +110,22 @@ import java.util.List;
+ @RunWith(WindowTestRunner.class)
+ public class WindowProcessControllerTests extends WindowTestsBase {
+ 
++    private static final int OTHER_UID = 10099;
++    private static final int OTHER_PID = 12345;
++    // The process check for background activity starts, without visibility checks
++    private static final BackgroundLaunchProcessController.BalCheckConfiguration
++            BAL_BACKGROUND_CHECK = new BackgroundLaunchProcessController.BalCheckConfiguration(
++                    /* isCheckingForFgsStart */ false,
++                    /* checkVisibility */ false,
++                    /* checkOtherExemptions */ true,
++                    /* gracePeriod */ 0);
++    private static final BackgroundLaunchProcessController.BalCheckConfiguration
++            BAL_GRACE_PERIOD_CHECK = new BackgroundLaunchProcessController.BalCheckConfiguration(
++                    /* isCheckingForFgsStart */ false,
++                    /* checkVisibility */ false,
++                    /* checkOtherExemptions */ false,
++                    ACTIVITY_BG_START_GRACE_PERIOD_MS);
++
+     WindowProcessController mWpc;
+     WindowProcessListener mMockListener;
+     StubOrganizer mStubOrganizer;
+@@ -1273,6 +1294,147 @@ public class WindowProcessControllerTests extends WindowTestsBase {
+         assertFalse(verdict.allows());
+     }
+ 
++    @Test
++    public void testAuthorizePinnedTaskLaunch_byOtherApp_allowsFollowUpStart() {
++        final ActivityRecord pipActivity = createVisiblePinnedActivityInProcess();
++        assertFalse(mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK).allows());
++
++        // Another visible app starts the activity into the pinned task
++        final BackgroundActivityStartController balController =
++                mSupervisor.getBackgroundActivityLaunchController();
++        final BackgroundActivityStartController.BalVerdict verdict =
++                new BackgroundActivityStartController.BalVerdict(BAL_ALLOW_VISIBLE_WINDOW,
++                        "other app visible");
++        balController.applyPinnedAuth(verdict, verdict, OTHER_UID, OTHER_PID,
++                Process.INVALID_UID);
++        balController.authorizePinnedTaskLaunchIfNeeded(pipActivity, pipActivity, verdict);
++
++        assertTrue(pipActivity.getPinnedLaunchAuthTime() > 0);
++        assertEquals(pipActivity.getPinnedLaunchAuthTime(),
++                mWpc.getAuthorizedPinnedLaunchTime());
++        final BackgroundActivityStartController.BalVerdict followUp =
++                mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW, BAL_BACKGROUND_CHECK);
++        assertEquals(BAL_ALLOW_TOKEN, followUp.getCode());
++        assertFalse(mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK, /* allowAuthorizedPinnedLaunch */ false).allows());
++    }
++
++    @Test
++    public void testAuthorizePinnedTaskLaunch_byPinnedAppItself_staysBlocked() {
++        final ActivityRecord pipActivity = createVisiblePinnedActivityInProcess();
++        final long lastLaunchTime = mWpc.getLastActivityLaunchTime();
++
++        // The pinned app starts its own activity into the pinned task
++        final BackgroundActivityStartController balController =
++                mSupervisor.getBackgroundActivityLaunchController();
++        final BackgroundActivityStartController.BalVerdict verdict =
++                new BackgroundActivityStartController.BalVerdict(BAL_ALLOW_VISIBLE_WINDOW,
++                        "pinned app visible");
++        balController.applyPinnedAuth(verdict, verdict, pipActivity.getUid(), OTHER_PID,
++                Process.INVALID_UID);
++        balController.authorizePinnedTaskLaunchIfNeeded(pipActivity, pipActivity, verdict);
++        pipActivity.lastLaunchTime = SystemClock.uptimeMillis();
++        mWpc.setLastActivityLaunchTime(pipActivity);
++
++        assertEquals(0, pipActivity.getPinnedLaunchAuthTime());
++        assertEquals(0, mWpc.getAuthorizedPinnedLaunchTime());
++        assertEquals(lastLaunchTime, mWpc.getLastActivityLaunchTime());
++        assertFalse(mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK).allows());
++        assertFalse(mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_GRACE_PERIOD_CHECK).allows());
++    }
++
++    @Test
++    public void testPinnedLaunchAuthTime_reachesProcessWhenLaunched() {
++        final ActivityRecord pipActivity = createVisiblePinnedActivityInProcess();
++        final long authTime = SystemClock.uptimeMillis();
++        pipActivity.setPinnedLaunchAuthTime(authTime);
++
++        mWpc.setLastActivityLaunchTime(pipActivity);
++
++        assertEquals(authTime, mWpc.getAuthorizedPinnedLaunchTime());
++        assertEquals(BAL_ALLOW_TOKEN, mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK).getCode());
++    }
++
++    @Test
++    public void testPinnedLaunchAuthTime_afterWindow_isIgnored() {
++        final ActivityRecord pipActivity = createVisiblePinnedActivityInProcess();
++        pipActivity.setPinnedLaunchAuthTime(
++                SystemClock.uptimeMillis() - PINNED_LAUNCH_AUTH_WINDOW_MS);
++
++        mWpc.setLastActivityLaunchTime(pipActivity);
++
++        assertEquals(0, mWpc.getAuthorizedPinnedLaunchTime());
++        assertFalse(mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK).allows());
++    }
++
++    @Test
++    public void testAuthorizedPinnedLaunch_stopAppSwitches_revokesWindow() {
++        final ActivityRecord pipActivity = createVisiblePinnedActivityInProcess();
++        // Built before the service is spied on, since building records reads the user manager
++        final ActivityRecord pipActivity2 = createVisiblePinnedActivityInProcess();
++        final long now = SystemClock.uptimeMillis();
++        final long authTime = now - 3000;
++        mWpc.authorizePinnedActivityLaunchTime(pipActivity, authTime);
++        assertEquals(authTime, mWpc.getAuthorizedPinnedLaunchTime());
++        assertEquals(BAL_ALLOW_TOKEN, mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK).getCode());
++
++        // App switches are stopped after the authorised launch
++        spyOn(mAtm);
++        doReturn(now - 1000).when(mAtm).getLastStopAppSwitchesTime();
++
++        assertFalse(mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK).allows());
++        // A newer launch that was authorised before the stop is not taken either
++        pipActivity2.setPinnedLaunchAuthTime(now - 2000);
++        mWpc.setLastActivityLaunchTime(pipActivity2);
++        assertEquals(authTime, mWpc.getAuthorizedPinnedLaunchTime());
++        assertFalse(mWpc.areBackgroundActivityStartsAllowed(APP_SWITCH_ALLOW,
++                BAL_BACKGROUND_CHECK).allows());
++    }
++
++    @Test
++    public void testPinnedLaunchAuthTime_clearedWhenFinishing() {
++        final ActivityRecord pipActivity = createVisiblePinnedActivityInProcess();
++        pipActivity.setPinnedLaunchAuthTime(SystemClock.uptimeMillis());
++
++        pipActivity.makeFinishingLocked();
++        mWpc.setLastActivityLaunchTime(pipActivity);
++
++        assertEquals(0, pipActivity.getPinnedLaunchAuthTime());
++        assertEquals(0, mWpc.getAuthorizedPinnedLaunchTime());
++    }
++
++    @Test
++    public void testPinnedLaunchAuthTime_clearedWhenRemovedFromDisplay() {
++        final ActivityRecord pipActivity = createVisiblePinnedActivityInProcess();
++        pipActivity.setPinnedLaunchAuthTime(SystemClock.uptimeMillis());
++
++        pipActivity.onRemovedFromDisplay();
++        mWpc.setLastActivityLaunchTime(pipActivity);
++
++        assertEquals(0, pipActivity.getPinnedLaunchAuthTime());
++        assertEquals(0, mWpc.getAuthorizedPinnedLaunchTime());
++    }
++
++    private ActivityRecord createVisiblePinnedActivityInProcess() {
++        final Task task = new TaskBuilder(mSupervisor).build();
++        task.mLayerRank = 1;
++        final ActivityRecord pipActivity = new ActivityBuilder(mAtm)
++                .setTask(task)
++                .setUseProcess(mWpc)
++                .build();
++        pipActivity.setWindowingMode(WINDOWING_MODE_PINNED);
++        pipActivity.setVisibleRequested(true);
++        mWpc.computeProcessActivityState();
++        return pipActivity;
++    }
++
+     private TestDisplayContent createTestDisplayContentInContainer() {
+         return new TestDisplayContent.Builder(mAtm, 1000, 1500).build();
+     }

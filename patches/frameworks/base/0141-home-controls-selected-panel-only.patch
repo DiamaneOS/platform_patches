@@ -1,0 +1,38 @@
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt
+index f347668aae77860a83e1eb50d2924956ece86511..9a46cdcd5b849860811285d01a3a0315ce475014 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt
+@@ -94,6 +94,18 @@ class HomeControlsComponentInteractorTest : SysuiTestCase() {
+             }
+         }
+ 
++    @Test
++    fun testPanelComponentReturnsNullWithoutSelectedItem() =
++        with(kosmos) {
++            testScope.runTest {
++                setActiveUser(PRIMARY_USER)
++                authorizedPanelsRepository.addAuthorizedPanels(setOf(TEST_PACKAGE))
++                val actualValue by collectLastValue(underTest.panelComponent)
++                runServicesUpdate()
++                assertThat(actualValue).isNull()
++            }
++        }
++
+     @Test
+     fun testPanelComponentReturnsNullForHomeControlsThatDoesNotSupportPanel() =
+         with(kosmos) {
+diff --git a/packages/SystemUI/src/com/android/systemui/dreams/homecontrols/system/domain/interactor/HomeControlsComponentInteractor.kt b/packages/SystemUI/src/com/android/systemui/dreams/homecontrols/system/domain/interactor/HomeControlsComponentInteractor.kt
+index 26aa0211cbcaed2ec8fd31ebad12fe972245b528..341cb1b316c300b1b02c8ecf5bd97095d3682039 100644
+--- a/packages/SystemUI/src/com/android/systemui/dreams/homecontrols/system/domain/interactor/HomeControlsComponentInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/dreams/homecontrols/system/domain/interactor/HomeControlsComponentInteractor.kt
+@@ -100,9 +100,7 @@ constructor(
+ 
+     val panelComponent: StateFlow<ComponentName?> =
+         combine(allAvailableAndAuthorizedPanels, selectedPanel) { panels, selected ->
+-                val item =
+-                    panels.firstOrNull { it.componentName == selected?.componentName }
+-                        ?: panels.firstOrNull()
++                val item = panels.firstOrNull { it.componentName == selected?.componentName }
+                 item?.panelActivity
+             }
+             .stateIn(bgScope, SharingStarted.Eagerly, null)

@@ -1,0 +1,133 @@
+diff --git a/core/java/android/service/voice/VisualQueryDetector.java b/core/java/android/service/voice/VisualQueryDetector.java
+index 5c313a2aafadae74a1e50fc06392a12896840e04..bf1bccaea83261cdbdce28e950f75d247e4e56c9 100644
+--- a/core/java/android/service/voice/VisualQueryDetector.java
++++ b/core/java/android/service/voice/VisualQueryDetector.java
+@@ -34,7 +34,11 @@ import android.os.ParcelFileDescriptor;
+ import android.os.PersistableBundle;
+ import android.os.RemoteException;
+ import android.os.SharedMemory;
++import android.system.ErrnoException;
++import android.system.Os;
++import android.system.OsConstants;
+ import android.text.TextUtils;
++import android.util.EventLog;
+ import android.util.Slog;
+ 
+ import com.android.internal.app.IHotwordRecognitionStatusCallback;
+@@ -42,9 +46,14 @@ import com.android.internal.app.IVoiceInteractionAccessibilitySettingsListener;
+ import com.android.internal.app.IVoiceInteractionManagerService;
+ import com.android.internal.infra.AndroidFuture;
+ 
++import libcore.io.IoUtils;
++
+ import java.io.File;
+-import java.io.FileNotFoundException;
++import java.io.FileDescriptor;
++import java.io.IOException;
+ import java.io.PrintWriter;
++import java.nio.file.InvalidPathException;
++import java.nio.file.Path;
+ import java.util.concurrent.Executor;
+ import java.util.function.Consumer;
+ 
+@@ -611,20 +620,93 @@ public class VisualQueryDetector {
+         }
+         @Override
+         public void onOpenFile(String filename, AndroidFuture future) throws RemoteException {
+-            Slog.v(TAG, "BinderCallback#onOpenFile " + filename);
++            Slog.v(TAG, "BinderCallback#onOpenFile");
++            if (future == null) {
++                Slog.w(TAG, "onOpenFile called with null future");
++                return;
++            }
+             Binder.withCleanCallingIdentity(() -> mExecutor.execute(() -> {
+-                Slog.v(TAG, "onOpenFile: " + filename + "under internal app storage.");
+-                File f = new File(mContext.getFilesDir(), filename);
++                Slog.v(TAG, "onOpenFile under internal app storage.");
+                 ParcelFileDescriptor pfd = null;
+                 try {
+-                    pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+-                    Slog.d(TAG, "Successfully opened a file with ParcelFileDescriptor.");
+-                } catch (FileNotFoundException e) {
++                    pfd = openFileInFilesDir(filename);
++                    future.complete(pfd);
++                } catch (IOException | InvalidPathException e) {
+                     Slog.e(TAG, "Cannot open file. No ParcelFileDescriptor returned.");
++                    future.complete(null);
++                } catch (RuntimeException e) {
++                    future.complete(null);
++                    throw e;
+                 } finally {
+-                    future.complete(pfd);
++                    IoUtils.closeQuietly(pfd);
+                 }
+             }));
+         }
++
++        /**
++         * Opens a regular file inside the internal files directory for reading. Names that leave
++         * the directory, contain a NUL character or end at a symbolic link are refused.
++         */
++        @Nullable
++        private ParcelFileDescriptor openFileInFilesDir(String filename) throws IOException {
++            if (TextUtils.isEmpty(filename)) {
++                Slog.e(TAG, "Cannot open file with empty filename.");
++                return null;
++            }
++            if (filename.indexOf('\0') >= 0) {
++                logSafetyNetEvent("NUL byte in onOpenFile filename");
++                Slog.e(TAG, "Rejecting filename containing NUL character.");
++                return null;
++            }
++            final File filesDir = mContext.getFilesDir();
++            if (filesDir == null) {
++                Slog.e(TAG, "Cannot open file: internal files directory is unavailable.");
++                return null;
++            }
++            final Path base = filesDir.getCanonicalFile().toPath();
++            final Path target = new File(base.toFile(), filename).getCanonicalFile().toPath();
++            if (!target.startsWith(base)) {
++                logSafetyNetEvent("Path traversal attempt in onOpenFile");
++                Slog.e(TAG, "Rejecting file open outside internal app files directory.");
++                return null;
++            }
++            if (target.equals(base)) {
++                Slog.e(TAG, "Cannot open internal app files directory.");
++                return null;
++            }
++
++            final FileDescriptor fd;
++            try {
++                fd = Os.open(target.toString(), OsConstants.O_RDONLY | OsConstants.O_CLOEXEC
++                        | OsConstants.O_NOFOLLOW | OsConstants.O_NONBLOCK, 0);
++            } catch (ErrnoException e) {
++                if (e.errno == OsConstants.ELOOP) {
++                    logSafetyNetEvent("Symlink rejected in onOpenFile");
++                }
++                Slog.e(TAG, "Cannot open file. No ParcelFileDescriptor returned.");
++                return null;
++            }
++            FileDescriptor fdToClose = fd;
++            try {
++                if (!OsConstants.S_ISREG(Os.fstat(fd).st_mode)) {
++                    Slog.e(TAG, "Cannot open file. Not a regular file.");
++                    return null;
++                }
++                IoUtils.setBlocking(fd, true);
++                final ParcelFileDescriptor pfd = new ParcelFileDescriptor(fd);
++                fdToClose = null;
++                Slog.d(TAG, "Successfully opened a file with ParcelFileDescriptor.");
++                return pfd;
++            } catch (ErrnoException e) {
++                Slog.e(TAG, "Cannot open file due to system error.");
++                return null;
++            } finally {
++                IoUtils.closeQuietly(fdToClose);
++            }
++        }
++
++        private static void logSafetyNetEvent(String message) {
++            EventLog.writeEvent(0x534e4554, "545181116", -1, message);
++        }
+     }
+ }

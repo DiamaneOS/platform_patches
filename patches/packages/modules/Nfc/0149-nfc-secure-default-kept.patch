@@ -1,0 +1,32 @@
+diff --git a/NfcNci/src/com/android/nfc/DeviceConfigFacade.java b/NfcNci/src/com/android/nfc/DeviceConfigFacade.java
+index 35a6370987e2fb2b76f61e4b5185b0a1b085f9db..9ac92df0914b5358f58a029988fb1777c8b526ca 100644
+--- a/NfcNci/src/com/android/nfc/DeviceConfigFacade.java
++++ b/NfcNci/src/com/android/nfc/DeviceConfigFacade.java
+@@ -309,10 +309,6 @@ public class DeviceConfigFacade {
+         return mSecureNfcDefault;
+     }
+ 
+-    public void setDefaultSecureNfcState(boolean SecureNfcDefault) {
+-        mSecureNfcDefault = SecureNfcDefault;
+-    }
+-
+     public boolean getEnableAutoPlay() {
+         return mEnableAutoPlay;
+     }
+diff --git a/NfcNci/src/com/android/nfc/NfcService.java b/NfcNci/src/com/android/nfc/NfcService.java
+index 6fbd1f0286016716e3cc332d120383a77a1f5ee9..3206678f92ec5813b111b172818eac5b0ab824dd 100644
+--- a/NfcNci/src/com/android/nfc/NfcService.java
++++ b/NfcNci/src/com/android/nfc/NfcService.java
+@@ -3295,12 +3295,6 @@ public class NfcService implements DeviceHostListener, ForegroundUtils.Callback
+                         getSecureNfcPreferenceKeyForUser(currentUserId);
+                 mPrefsEditor.putBoolean(secureNfcPreferenceKey, enable);
+                 Log.i(TAG, "currentUserId: " + currentUserId);
+-                // If the change is made by the Primary User (SYSTEM), use the setting
+-                // as new default.
+-                // Check for System User ID
+-                if (currentUserId == UserHandle.SYSTEM.getIdentifier()) {
+-                    mDeviceConfigFacade.setDefaultSecureNfcState(enable);
+-                }
+ 
+                 mPrefsEditor.apply();
+                 mIsSecureNfcEnabled = enable;

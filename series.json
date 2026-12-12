@@ -5799,6 +5799,498 @@
       },
       "test": "Videos recorded on the phone play in the software decoder with every frame shown, and the decoded frames match a reference decode",
       "drop_when": "external/libavc carries 6d5853425d16 (libavc v1.10.0)"
+    },
+    {
+      "id": "0136",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0136-returning-scene-transition-options.patch",
+      "sha256": "5aaadfd1b362560ad88f501f76a367740950a7f1186c70b87cfdc614a3848728",
+      "title": "Keep returning scene transition data out of activity starts",
+      "kind": "fix",
+      "files": {
+        "core/java/android/app/ActivityOptions.java": [
+          "100644 97fc6e27ecf94b6f27adb511172dea1e2ff36e27",
+          "100644 add9545d341d0bb513219cf4d6cfc820c13d343f"
+        ],
+        "core/java/android/app/ActivityTransitionState.java": [
+          "100644 d947a9b8eaa70d1a659629c1beff1a556717bfd5",
+          "100644 77fef82d6fa92663c84c0689e4e511829748927f"
+        ],
+        "core/java/android/app/ExitTransitionCoordinator.java": [
+          "100644 8957e32c5281ba68ea3aca82349d1d60ee02d533",
+          "100644 b1b524c3b519b48280b333de8b3f6d6ad9a0d738"
+        ],
+        "services/core/java/com/android/server/wm/ActivityClientController.java": [
+          "100644 e7a6690e118edfac33085c918ca363ca67a1da86",
+          "100644 59e4828b85ff23c8ad4b369e48941df7b9c2c00d"
+        ],
+        "services/core/java/com/android/server/wm/SafeActivityOptions.java": [
+          "100644 eea7508aa2c19883bf2db119bc91db6400ad50d4",
+          "100644 7cce8138e59e46b74035526e870ee504e9d4bce4"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/SafeActivityOptionsTest.java": [
+          "100644 ccc6225b854469f3dbc3954d53d9c03895bf747d",
+          "100644 678e7c41e487943817ed9600a1e05607a5edee13"
+        ]
+      },
+      "test": "A test app starting another app with ActivityOptions carrying a returning SceneTransitionInfo with result data: the target's onActivityReenter is not called. Shared element return transitions between two activities of one app still animate. SafeActivityOptionsTest passes, including getOptions dropping the returning info and the returning path keeping it",
+      "drop_when": "Upstream SafeActivityOptions strips returning scene transition info outside convertToTranslucent"
+    },
+    {
+      "id": "0137",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0137-managed-services-approved-uids.patch",
+      "sha256": "41499ecb76401e704fe4c66753e94095b1cfb8231246c0662cc2411eacd5988e",
+      "title": "Rebuild approved service uids when approvals change",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/modes/ConditionProviders.java": [
+          "100644 f5c7532b2320c7440c7413559f7ca075c15fb02a",
+          "100644 93f72e3dfdc608658fa81551f436aab1f5e53180"
+        ],
+        "services/core/java/com/android/server/notification/ManagedServices.java": [
+          "100644 5e2172d18e30efcc233c4ee4ec7ae9d94956524d",
+          "100644 9d8638637f1448a3ae02d22bbb5a8872c62ceec5"
+        ],
+        "services/tests/uiservicestests/src/com/android/server/notification/ManagedServicesTest.java": [
+          "100644 7767274f30bc92fc213cd5fe398f8ee53d400882",
+          "100644 4ff87a9637a0e3e516ae697a567158387ea3c88c"
+        ]
+      },
+      "test": "Grant notification access to an app, then revoke or uninstall it: dumpsys notification shows no approved uid for it. ManagedServicesTest isUidAllowed tests pass",
+      "drop_when": "Upstream ManagedServices recomputes mApprovedUids on every approval change"
+    },
+    {
+      "id": "0138",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0138-visual-query-open-file-confined.patch",
+      "sha256": "6d1264126feea7cf96f82060d2ec75d3fbd8dcdb8b626798924a550884f36a6d",
+      "title": "Confine visual query file opens to the internal files directory",
+      "kind": "fix",
+      "files": {
+        "core/java/android/service/voice/VisualQueryDetector.java": [
+          "100644 5c313a2aafadae74a1e50fc06392a12896840e04",
+          "100644 bf1bccaea83261cdbdce28e950f75d247e4e56c9"
+        ]
+      },
+      "test": "A visual query detection service requesting ../shared_prefs/x or a symlink that points outside files/ gets a null descriptor and a 'Rejecting' log line. A plain file in files/ still opens. The path is only reachable with an installed assistant that holds the hotword detection permission",
+      "drop_when": "Upstream VisualQueryDetector checks onOpenFile paths"
+    },
+    {
+      "id": "0139",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0139-forwarder-inner-intent-creator-token.patch",
+      "sha256": "67709bee40064ce512759d8d68bcd825a9fbe4d49d5a80fe207119416d621c0e",
+      "title": "Refresh the creator token of the sanitized chooser target intent",
+      "kind": "fix",
+      "files": {
+        "core/java/com/android/internal/app/IntentForwarderActivity.java": [
+          "100644 27cc9c51e4d8587db2d021b4130d9f16dc373bde",
+          "100644 119e9fcc04934a4215e1e916369eaf8bea1e429b"
+        ]
+      },
+      "test": "Share from a work profile app to the personal tab: the chooser opens and the share completes. No IntentRedirect hardening warning for the inner intent in logcat",
+      "drop_when": "Upstream IntentForwarderActivity refreshes the inner intent token"
+    },
+    {
+      "id": "0140",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0140-media-output-receiver-permission.patch",
+      "sha256": "a711e8243a16c118ad2a42e3d85bb0b05d0b90bff1eacda759a4bc33c1c1e7e8",
+      "title": "Require audio routing permission for the media output dialog receiver",
+      "kind": "fix",
+      "files": {
+        "packages/SettingsLib/src/com/android/settingslib/media/MediaOutputConstants.java": [
+          "100644 eaf7947bfe06603c8168af8d6495183216615d99",
+          "100644 e36b568e6a6d9545647c6d2f17655a836d0902fa"
+        ],
+        "packages/SystemUI/AndroidManifest.xml": [
+          "100644 ac0ebb1ef6b5c5e638cdb5a8da9f64ee84a75056",
+          "100644 8d9a1d3e309694b03185f29c631c60b00fb9258a"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/media/dialog/MediaOutputDialogReceiverTest.kt": [
+          "100644 9c4a30bcbf05a9e3d0528c7059f6adc29574b5ac",
+          "100644 9524ff1b56863c5401489eeed992ba1559c63f34"
+        ],
+        "packages/SystemUI/src/com/android/systemui/media/dialog/MediaOutputDialogReceiver.kt": [
+          "100644 8b3c379edcf6373364b88e427c38bc31bc55baa0",
+          "100644 20d360fc973c36dcc186185026d53b83483df8ce"
+        ]
+      },
+      "test": "adb shell am broadcast -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG -p com.android.systemui --es package_name com.android.settings is refused (permission denial in logcat, no dialog). Settings > Sound media output and the media controls output chip still open the dialog. Needs the Settings commit that sends LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL",
+      "drop_when": "Upstream SystemUI protects MediaOutputDialogReceiver with MODIFY_AUDIO_ROUTING"
+    },
+    {
+      "id": "0141",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0141-home-controls-selected-panel-only.patch",
+      "sha256": "9ae81a7ac304b615609151b0f59db2c59ec35f80a715787ea04f9ae1d212ddf3",
+      "title": "Show only the selected home controls panel in the dream",
+      "kind": "fix",
+      "files": {
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt": [
+          "100644 f347668aae77860a83e1eb50d2924956ece86511",
+          "100644 9a46cdcd5b849860811285d01a3a0315ce475014"
+        ],
+        "packages/SystemUI/src/com/android/systemui/dreams/homecontrols/system/domain/interactor/HomeControlsComponentInteractor.kt": [
+          "100644 26aa0211cbcaed2ec8fd31ebad12fe972245b528",
+          "100644 341cb1b316c300b1b02c8ecf5bd97095d3682039"
+        ]
+      },
+      "test": "HomeControlsComponentInteractorTest passes. With no controls app selected, the home controls dream shows no panel",
+      "drop_when": "Upstream HomeControlsComponentInteractor drops the first-panel fallback"
+    },
+    {
+      "id": "0142",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0142-settings-slice-grants.patch",
+      "sha256": "5e06be2f45cfb60c5d7c3fd9b2ea4133ae46a594fb8348f756e37a403c7e9487",
+      "title": "Grant slice access only for own slices in the caller's user",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/slices/SettingsSliceProvider.java": [
+          "100644 71676fd7333de39f0b3f4f1144af5e76296ff13c",
+          "100644 df71373e09382871de92acf685e5bb39322385f2"
+        ],
+        "tests/robotests/src/com/android/settings/slices/SettingsSliceProviderTest.java": [
+          "100644 9cf0cec2382e97b8fb7f655e527d8e6c0e043558",
+          "100644 29f2be070b75072470c5adaf44a0029a3fc40ceb"
+        ]
+      },
+      "test": "Settings robotests SettingsSliceProviderTest pass, including a caller in another user, a caller without a package and an already granted slice. An app with READ_SEARCH_INDEXABLES cannot bind a slice of another authority or user through Settings. Settings search slices still show",
+      "drop_when": "upstream SettingsSliceProvider overrides getWrapper with an own-authority, same-user grant check"
+    },
+    {
+      "id": "0143",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0143-settings-restriction-intent-clipdata.patch",
+      "sha256": "84e1f14abf6eaea064f577d49072a8ae529edfc27f84b668daa8a71d09dc4272",
+      "title": "Keep EXTRA_STREAM from becoming a URI grant in custom restriction intents",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/users/AppRestrictionsFragment.java": [
+          "100644 999c43041fdd540a68821209b726bae78e81d811",
+          "100644 8622e82d87197ec6b6e7faac0f05a9497c361fac"
+        ],
+        "tests/robotests/src/com/android/settings/users/AppRestrictionsFragmentTest.java": [
+          "100644 31a7abea6a906910433b25b965bb6c61805bac63",
+          "100644 4541d7ebf9a75ad1abd3a94c41b6449b99f1097b"
+        ]
+      },
+      "test": "AppRestrictionsFragmentTest passes. A custom restriction intent with EXTRA_STREAM or EXTRA_OUTPUT reaches the target with an empty clip and no URI grant",
+      "drop_when": "upstream assertSafeToStartCustomActivity sets an empty ClipData"
+    },
+    {
+      "id": "0144",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0144-settings-a11y-setup-caller-check.patch",
+      "sha256": "91fdaf44a093ed6715c753c0cdc5f424c3e13c42a2acd3d14a92a96876d8fb89",
+      "title": "Close the accessibility setup flow for callers that cannot manage accessibility",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt": [
+          "100644 fa85307bd6b4320b347d94bd97e9a92b71c9ba27",
+          "100644 e8efba49452fefabe41cc1ad389d176a7641b403"
+        ]
+      },
+      "test": "After setup, am start of the accessibility setup activity from a plain app finishes at once and logs event 576202616, the setup wizard flow still opens it",
+      "drop_when": "upstream AccessibilitySetupWizardActivity checks MANAGE_ACCESSIBILITY of the launching uid"
+    },
+    {
+      "id": "0145",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0145-settings-media-output-internal-action.patch",
+      "sha256": "724904de6a3d0dc1fd8007ec72ff6bb0fa35fecae2d42bf2597a3b9d90c06d3c",
+      "title": "Open the media output dialog through the internal action",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/media/MediaOutputIndicatorSlice.java": [
+          "100644 de5757407b59692b8d97d57e7356757ebec8e69e",
+          "100644 c7406f2103932371404239b7940cbc7a507fe5d3"
+        ],
+        "src/com/android/settings/media/RemoteMediaSlice.java": [
+          "100644 ef788c711545440325a620a58aa97950d0d21eb3",
+          "100644 8994994102d8ccc69d6ae64ac17e6ca695703d03"
+        ],
+        "src/com/android/settings/notification/RemoteVolumeGroupController.java": [
+          "100644 e3dc60c4dba2b896270f3533b54d296621450368",
+          "100644 7c2c7e891c94a7d1620c7181219116f96c4cb264"
+        ],
+        "src/com/android/settings/sound/MediaOutputPreferenceController.java": [
+          "100644 d89d63aee21a68b2dda277282ad0362078a6e2de",
+          "100644 78b8aa052acab2a9edc2f68f7bba00fcb496db6c"
+        ],
+        "tests/robotests/src/com/android/settings/media/MediaOutputIndicatorSliceTest.java": [
+          "100644 36f29a162dd493e43fa04bf3e7b9648030034114",
+          "100644 483d1618996387d98695813bdd92434b9612027a"
+        ],
+        "tests/robotests/src/com/android/settings/media/RemoteMediaSliceTest.java": [
+          "100644 d90c0dfead60ffff908a2567a10af02e83e20a6e",
+          "100644 a3b5daaec41d085d26e286196d32cc5c9c1c79cd"
+        ],
+        "tests/robotests/src/com/android/settings/notification/RemoteVolumeGroupControllerTest.java": [
+          "100644 71cc4feb6731f19bb30be8857b25b8f6fe714ae1",
+          "100644 e076dc95525e39c0e58de4f0344c8075b1f7fa5e"
+        ],
+        "tests/robotests/src/com/android/settings/sound/MediaOutputPreferenceControllerTest.java": [
+          "100644 8c5fa9a12745ddeb479d8a0a91e0eed12d8d3928",
+          "100644 2cbede41f9b92ecf76955712aa4daa9d09426ecc"
+        ]
+      },
+      "test": "Media output slice and sound settings still open the output dialog, an app broadcast of the internal action is refused for missing MODIFY_AUDIO_ROUTING. Needs the frameworks/base half",
+      "drop_when": "upstream Settings and SystemUI use ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL"
+    },
+    {
+      "id": "0146",
+      "project": "packages/apps/KeyChain",
+      "file": "patches/packages/apps/KeyChain/0146-keychain-sanitize-chooser-labels.patch",
+      "sha256": "7fe98a6ce88d33a417afbb5e13ac34dc137af67c6f82cb018ba189820da7e518",
+      "title": "Sanitize the app label and server name in the certificate chooser",
+      "kind": "fix",
+      "files": {
+        "robotests/src/com/android/keychain/LabelSanitizerTest.java": [
+          null,
+          "100644 a53c84d1cada327bbdba7af4634618641709ea90"
+        ],
+        "src/com/android/keychain/KeyChainActivity.java": [
+          "100644 6cd700f138cc1eb19f0069ccf45e89cacb619908",
+          "100644 0cc140509011c236a53652dee5ef2df32270d445"
+        ],
+        "src/com/android/keychain/LabelSanitizer.java": [
+          null,
+          "100644 709a3ea0fc0af7d743c32daf01edec4276f656d6"
+        ]
+      },
+      "test": "LabelSanitizerTest passes. KeyChain.choosePrivateKeyAlias from an app with bidi or control characters in its label shows a clean, isolated label and host",
+      "drop_when": "upstream KeyChain ships a label sanitizer for the chooser"
+    },
+    {
+      "id": "0147",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0147-mediaprovider-dcim-thumbnails.patch",
+      "sha256": "f59b3d9ed0eed43cd13eb100259c67f1e5f4cc584ea197309ead7516c8459b6e",
+      "title": "Delete legacy DCIM thumbnails during idle maintenance",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/MediaProvider.java": [
+          "100644 dbac0356a83350b736de9d30e6d90d4a45d4add3",
+          "100644 533e0138a5acf243e7b19913e955f901d4456020"
+        ],
+        "tests/src/com/android/providers/media/MediaProviderTest.java": [
+          "100644 72fe0e5127d2e36b5b93d4e70404673cba894de4",
+          "100644 a1725badfad2a1283fe340474c7563cbb4b7b066"
+        ]
+      },
+      "test": "MediaProviderTest testIsLegacyDcimThumbnail passes. After cmd media_provider idle-maintenance, files in DCIM/.thumbnails and their rows are gone",
+      "drop_when": "upstream onIdleMaintenance deletes DCIM thumbnails"
+    },
+    {
+      "id": "0148",
+      "project": "packages/providers/ContactsProvider",
+      "file": "patches/packages/providers/ContactsProvider/0148-contacts-field-case-variants.patch",
+      "sha256": "71bcab321a36e73826745437fa0b2ad8470a03c5a7bf5b339feb19a1e3b909b0",
+      "title": "Truncate every case variant of a size-limited contact field",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/contacts/DataRowHandler.java": [
+          "100644 6474c241d6201bbb2da3a13f6095e90c3fae4adc",
+          "100644 55bed70205c121486437f03106b4c93512c320b9"
+        ],
+        "tests/src/com/android/providers/contacts/ContactsProvider2Test.java": [
+          "100644 32480b1a0fbfdba82611e368baddfbf617af212c",
+          "100644 b30a0d1ca940f87713c0a16020f0c72613d1ba94"
+        ]
+      },
+      "test": "ContactsProvider2Test testFieldUnderSeveralCaseVariantsIsTruncatedToMaxSize passes",
+      "drop_when": "upstream applySimpleFieldMaxSize handles all case variants"
+    },
+    {
+      "id": "0149",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0149-nfc-secure-default-kept.patch",
+      "sha256": "b252189242b46ceaf8a43857b19f7b828282f03b2333b2d77e95f91b95ed8564",
+      "title": "Keep the secure NFC default when the system user turns it off",
+      "kind": "fix",
+      "files": {
+        "NfcNci/src/com/android/nfc/DeviceConfigFacade.java": [
+          "100644 35a6370987e2fb2b76f61e4b5185b0a1b085f9db",
+          "100644 9ac92df0914b5358f58a029988fb1777c8b526ca"
+        ],
+        "NfcNci/src/com/android/nfc/NfcService.java": [
+          "100644 6fbd1f0286016716e3cc332d120383a77a1f5ee9",
+          "100644 3206678f92ec5813b111b172818eac5b0ab824dd"
+        ]
+      },
+      "test": "Turning secure NFC off and on in Settings works, after a reset of NFC data secure NFC defaults to on again",
+      "drop_when": "upstream NfcService.setNfcSecure no longer writes the secure NFC default"
+    },
+    {
+      "id": "0150",
+      "project": "packages/apps/DocumentsUI",
+      "file": "patches/packages/apps/DocumentsUI/0150-documentsui-restricted-storage.patch",
+      "sha256": "71b7b32d94784e794dce89b32b0886378bdf31aa576df078ce8e7460c044790f",
+      "title": "Keep restricted storage folders out of stacks, shares and view grants",
+      "kind": "fix",
+      "files": {
+        "src/com/android/documentsui/AbstractActionHandler.java": [
+          "100644 f8dc9d236b8a75bedc3f07d910e4268d3e3f12d0",
+          "100644 e1a650fc6a08505fae7fe31d9a20916a4606976e"
+        ],
+        "src/com/android/documentsui/files/ActionHandler.java": [
+          "100644 b46bfcda8947ca7e5f603b6eee3523d3a1a70129",
+          "100644 9de377f2845990e82e7aa64bd48736ade15672e8"
+        ],
+        "src/com/android/documentsui/files/QuickViewIntentBuilder.java": [
+          "100644 e6ae3c8a0b4cd32ba8a54053e0f4cdc96e5c5211",
+          "100644 8c4fec831c4eb13d43c900875d7ba8c67580c26c"
+        ],
+        "src/com/android/documentsui/picker/ActionHandler.java": [
+          "100644 6fe40faa39484483221378a077c42fa2a8f17f3f",
+          "100644 55ea08a23d101269a0cfe3400cd67c0e5c5b231b"
+        ],
+        "src/com/android/documentsui/util/FileUtils.java": [
+          "100644 4c2684a0c0e9636aebc318c9ab29738270c6244a",
+          "100644 f88ed29917ae9fff27c614425d6fc3f15c63b3c9"
+        ],
+        "tests/common/com/android/documentsui/TestActivity.java": [
+          "100644 5ef8f775f958b567cea2cb520e032c54687f95a3",
+          "100644 1d47e748fad8e72019546391752187aab364765a"
+        ],
+        "tests/unit/com/android/documentsui/files/ActionHandlerTest.java": [
+          "100644 21a1d6b5cf48b9f2e83fc59ea745dfc80f86625b",
+          "100644 28744715256040fd4781860c53ea0320b7287a85"
+        ],
+        "tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java": [
+          "100644 5adaa4d652b43e3ad04a53f39840690a008af3fd",
+          "100644 e66f84e71bcc92f334790ec35cd996e874cfb7a8"
+        ],
+        "tests/unit/com/android/documentsui/util/FileUtilsTest.kt": [
+          "100644 106bd0d8e047185c7301f7184e01e3886a8a000e",
+          "100644 4d896d67a90fec06ce5c746b2019bd62e3eba5ff"
+        ]
+      },
+      "test": "An app starting Files with EXTRA_STACK pointing at Android/data lands on the default location. Share and quick view are refused and a view intent carries no URI grant for documents under Android/data, Android/obb or Android/sandbox, also on USB drives. DocumentsUI unit tests ActionHandlerTest, FileUtilsTest and QuickViewIntentBuilderTest cover the stack, path, view grant and quick view checks",
+      "drop_when": "upstream DocumentsUI checks restricted storage uris in stacks, shares and grants"
+    },
+    {
+      "id": "0151",
+      "project": "frameworks/opt/telephony",
+      "file": "patches/frameworks/opt/telephony/0151-euicc-bounded-waits.patch",
+      "sha256": "e9bac925978f01b21dfe7662afcf21ef526adc6e605929735bf2aaf33946a079",
+      "title": "Bound the eUICC service waits behind getEuiccInfo and getAvailableMemoryInBytes",
+      "kind": "fix",
+      "files": {
+        "src/java/com/android/internal/telephony/euicc/EuiccController.java": [
+          "100644 4d494341bc6588336a0886757596be8239b9ddaa",
+          "100644 8e654eb6a62b3da2b4fe35df6f571bde7ca831d2"
+        ],
+        "tests/telephonytests/src/com/android/internal/telephony/euicc/EuiccControllerTest.java": [
+          "100644 25cff7133cd37a7f47cbea83a48cc5594c2a76ac",
+          "100644 ce1ba33e963f7c162750567c77094cc58f16e746"
+        ]
+      },
+      "test": "eSIM settings and download still work, dumpsys econtroller shows waiter counts back at 0. EuiccControllerTest testGetEuiccInfo_noCallbackTimesOut covers the timeout",
+      "drop_when": "upstream EuiccController bounds the waits and caps concurrent waiters"
+    },
+    {
+      "id": "0152",
+      "project": "art",
+      "file": "patches/art/0152-elf-segment-reservation-check.patch",
+      "sha256": "91e210b5b8845e28abf00ebcd43198961f41c5ab4877770b0ebbabf16d82c0fc",
+      "title": "Check ELF segments against the reservation before mapping them",
+      "kind": "fix",
+      "files": {
+        "runtime/oat/elf_file.cc": [
+          "100644 c878e926cfc54b954e86a424e282ae78ab7ef30b",
+          "100644 6c6674a4fa21ef5ed43e9a2a711abffb2324d9c6"
+        ]
+      },
+      "test": "Device boots and apps start (oat files load). An oat file whose PT_LOAD header points outside the reserved range fails to load with 'ELF segment N range ... exceeds reservation size' instead of being mapped. That case needs the file to change between the two reads, so it is checked by reading",
+      "drop_when": "AOSP art runtime/oat/elf_file.cc ElfFileImpl::Load copies each program header and checks it against the reservation"
+    },
+    {
+      "id": "0153",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0153-dumpstate-retrieve-checks.patch",
+      "sha256": "5bb78e3e741020472b8c7b4f1ae22b43d25bc67415cafe373d767c4d465b2238",
+      "title": "dumpstate: limit bugreport retrieval to system and to the bugreport directory",
+      "kind": "fix",
+      "files": {
+        "cmds/dumpstate/DumpstateService.cpp": [
+          "100644 3c631f1a714093650c4b8dfbefef4910597d488c",
+          "100644 ac4449c6669f1aa53fcc641edbc079b298fb0458"
+        ]
+      },
+      "test": "adb bugreport still produces a zip. retrieveBugreport refuses callers other than system with 'UID ... is not allowed to retrieve bugreports' and paths outside /bugreports with 'is not in /bugreports'. Shell cannot reach the dumpstate service, so the refusals are checked by reading",
+      "drop_when": "AOSP DumpstateService::retrieveBugreport checks the calling uid and that the file is inside bugreport_internal_dir_"
+    },
+    {
+      "id": "0154",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0154-sanitize-shadow-border.patch",
+      "sha256": "46f8d25e83b116afdc837ad57fbf5a9a122e464adb1fb91f12c0d05ee640a56b",
+      "title": "Restrict shadow and border layer settings to system windows",
+      "kind": "fix",
+      "files": {
+        "libs/gui/LayerState.cpp": [
+          "100644 3917fa3173092111bbd89fc6921f4e400f9e2c57",
+          "100644 7dc2cefcbb97d3f5ec17849ef6b4bafe9d283c44"
+        ],
+        "libs/gui/tests/LayerState_test.cpp": [
+          "100644 54f4fc5d065d1adbc55d3ecaff963b9fbbe7d0bb",
+          "100644 1c0e026d17ec1c80f752cc7d7a90a655e2816e5c"
+        ]
+      },
+      "test": "libgui_test LayerStateTest.SanitizeShadowAndBorder* pass. Window shadows, freeform borders and SystemUI effects still draw on the phone. An app transaction setting a shadow radius logs 'Stripped attempt to set eShadowRadiusChanged in sanitize'",
+      "drop_when": "AOSP layer_state_t::sanitize strips eShadowRadiusChanged, eBorderSettingsChanged and eBoxShadowSettingsChanged without INTERNAL_SYSTEM_WINDOW"
+    },
+    {
+      "id": "0155",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0155-pinned-launch-authorization.patch",
+      "sha256": "204620904ad2b39813c30975f450fa7bf8ad30e96ae8fe4c983cb12e7228480e",
+      "title": "Allow a short follow-up start after an authorised launch into a pinned task",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/ActivityRecord.java": [
+          "100644 125decd088c56af9134dc01d6fcde9ad19850302",
+          "100644 15690b65fed3b35861bae131c25e82ba46b54095"
+        ],
+        "services/core/java/com/android/server/wm/ActivityStarter.java": [
+          "100644 bb548bf2712515ef80f08a4b99decae4b0220af6",
+          "100644 58122961633efb6eebddc1b5945953633aacef5b"
+        ],
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 608fc816183e4c6d20247ea85a8dd02c09e69ae0",
+          "100644 c6dbee408697ddf13fea3236928c17093364f43b"
+        ],
+        "services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java": [
+          "100644 53d52ce594e5abde05687fcc44a7445a5eb240be",
+          "100644 e07c36509527c33350dc3a164c01a2ea51786322"
+        ],
+        "services/core/java/com/android/server/wm/WindowProcessController.java": [
+          "100644 b0bd9745050d833a4ce2905f9622c9f437f06871",
+          "100644 7dd1fb2c0ab0e39ae61c994e44098dbef35ea5b7"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java": [
+          "100644 3eb4c05a2ad372abca28269f5d8bd844d56f5f1a",
+          "100644 353649691c7f8c96c6d170d4e149d17985dc0704"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java": [
+          "100644 abe3045c683f63146d6d4a9b560c76f074d51fa2",
+          "100644 dc276613d285d14b2c26584a5b62eb8f66ed7b3f"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundLaunchProcessControllerTests.java": [
+          "100644 6d621751e1852395a1076cd3c9887a09362cc419",
+          "100644 2257a7cb87f75e7b79bdd79ff0608e5c209a7cae"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java": [
+          "100644 e6d97a0222cd8c4c9ccbb784c77faa3fd5127d5e",
+          "100644 7521d458781e185f1041968e71e4462d3a71746f"
+        ]
+      },
+      "test": "An app in picture-in-picture whose notification opens a trampoline activity in its own task: the trampoline starts the next activity and it shows inside the pinned window, with no abort line. The same app starting its own activity from the pinned task with no start by another app first is still aborted. BackgroundActivityStartControllerTests, BackgroundLaunchProcessControllerTests, WindowProcessControllerTests and ActivityStarterTests pass",
+      "drop_when": "Upstream BackgroundActivityStartController grants a pinned task process a short start window after a start into the task allowed by another eligible caller"
     }
   ]
 }

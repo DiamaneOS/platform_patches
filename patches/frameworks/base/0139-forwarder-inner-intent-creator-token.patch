@@ -1,0 +1,12 @@
+diff --git a/core/java/com/android/internal/app/IntentForwarderActivity.java b/core/java/com/android/internal/app/IntentForwarderActivity.java
+index 27cc9c51e4d8587db2d021b4130d9f16dc373bde..119e9fcc04934a4215e1e916369eaf8bea1e429b 100644
+--- a/core/java/com/android/internal/app/IntentForwarderActivity.java
++++ b/core/java/com/android/internal/app/IntentForwarderActivity.java
+@@ -510,6 +510,7 @@ public class IntentForwarderActivity extends Activity  {
+             return;
+         }
+         sanitizeIntent(innerIntent);
++        TargetInfo.refreshIntentCreatorToken(innerIntent);
+         TargetInfo.refreshIntentCreatorToken(intentReceived);
+         startActivityAsCaller(intentReceived, null, false, getUserId());
+         finish();

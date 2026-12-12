@@ -1,0 +1,39 @@
+diff --git a/src/com/android/settings/users/AppRestrictionsFragment.java b/src/com/android/settings/users/AppRestrictionsFragment.java
+index 999c43041fdd540a68821209b726bae78e81d811..8622e82d87197ec6b6e7faac0f05a9497c361fac 100644
+--- a/src/com/android/settings/users/AppRestrictionsFragment.java
++++ b/src/com/android/settings/users/AppRestrictionsFragment.java
+@@ -22,6 +22,7 @@ import android.app.admin.flags.Flags;
+ import android.app.settings.SettingsEnums;
+ import android.content.ActivityNotFoundException;
+ import android.content.BroadcastReceiver;
++import android.content.ClipData;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.content.IntentFilter;
+@@ -731,7 +732,9 @@ public class AppRestrictionsFragment extends SettingsPreferenceFragment implemen
+                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                     | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+             vettedIntent.setData(null);
+-            vettedIntent.setClipData(null);
++            // A non-null clip keeps EXTRA_STREAM or EXTRA_OUTPUT from being turned into a URI
++            // grant on start
++            vettedIntent.setClipData(ClipData.newPlainText(null, null));
+             return vettedIntent;
+         }
+     }
+diff --git a/tests/robotests/src/com/android/settings/users/AppRestrictionsFragmentTest.java b/tests/robotests/src/com/android/settings/users/AppRestrictionsFragmentTest.java
+index 31a7abea6a906910433b25b965bb6c61805bac63..4541d7ebf9a75ad1abd3a94c41b6449b99f1097b 100644
+--- a/tests/robotests/src/com/android/settings/users/AppRestrictionsFragmentTest.java
++++ b/tests/robotests/src/com/android/settings/users/AppRestrictionsFragmentTest.java
+@@ -90,6 +90,10 @@ public class AppRestrictionsFragmentTest {
+                 .isEqualTo(0);
+         assertThat(vettedIntent.getFlags() & Intent.FLAG_GRANT_PREFIX_URI_PERMISSION).isEqualTo(0);
+         assertThat(vettedIntent.getData()).isNull();
+-        assertThat(vettedIntent.getClipData()).isNull();
++        // A placeholder clip without a URI, so EXTRA_STREAM or EXTRA_OUTPUT cannot become a URI
++        // grant later
++        assertThat(vettedIntent.getClipData()).isNotNull();
++        assertThat(vettedIntent.getClipData().getItemCount()).isEqualTo(1);
++        assertThat(vettedIntent.getClipData().getItemAt(0).getUri()).isNull();
+     }
+ }

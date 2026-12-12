@@ -1,0 +1,292 @@
+diff --git a/src/com/android/settings/slices/SettingsSliceProvider.java b/src/com/android/settings/slices/SettingsSliceProvider.java
+index 71676fd7333de39f0b3f4f1144af5e76296ff13c..df71373e09382871de92acf685e5bb39322385f2 100644
+--- a/src/com/android/settings/slices/SettingsSliceProvider.java
++++ b/src/com/android/settings/slices/SettingsSliceProvider.java
+@@ -22,15 +22,19 @@ import static android.app.slice.Slice.HINT_PARTIAL;
+ import android.app.PendingIntent;
+ import android.app.settings.SettingsEnums;
+ import android.app.slice.SliceManager;
++import android.content.ContentProvider;
+ import android.content.ContentResolver;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.content.IntentFilter;
+ import android.content.pm.PackageManager;
++import android.content.pm.ProviderInfo;
+ import android.net.Uri;
+ import android.os.Binder;
+ import android.os.Build;
++import android.os.Bundle;
+ import android.os.StrictMode;
++import android.os.UserHandle;
+ import android.os.UserManager;
+ import android.provider.Settings;
+ import android.provider.SettingsSlicesContract;
+@@ -46,6 +50,7 @@ import androidx.annotation.VisibleForTesting;
+ import androidx.collection.ArraySet;
+ import androidx.slice.Slice;
+ import androidx.slice.SliceProvider;
++import androidx.slice.compat.SliceProviderWrapperContainer;
+ 
+ import com.android.settings.R;
+ import com.android.settings.Utils;
+@@ -131,6 +136,18 @@ public class SettingsSliceProvider extends SliceProvider {
+             CustomSliceRegistry.ZEN_MODE_SLICE_URI
+     );
+ 
++    /**
++     * Passed to the platform wrapper so it does not grant slice access on its own. Grants for
++     * callers holding {@link android.Manifest.permission#READ_SEARCH_INDEXABLES} go through
++     * {@link #checkAndGrantCallingPermissions} instead.
++     */
++    private static final String[] NO_AUTO_GRANT_PERMISSIONS = new String[0];
++
++    private static final String METHOD_SLICE = "bind_slice";
++    private static final String METHOD_MAP_INTENT = "map_slice";
++    private static final String EXTRA_BIND_URI = "slice_uri";
++    private static final String EXTRA_INTENT = "slice_intent";
++
+     private static final KeyValueListParser KEY_VALUE_LIST_PARSER = new KeyValueListParser(',');
+ 
+     @VisibleForTesting
+@@ -145,12 +162,97 @@ public class SettingsSliceProvider extends SliceProvider {
+     private Boolean mNightMode;
+     private boolean mFirstSlicePinned;
+     private boolean mFirstSliceBound;
++    private Set<String> mOwnedAuthorities;
+ 
+     public SettingsSliceProvider() {
+-        super(READ_SEARCH_INDEXABLES);
++        super();
+         Log.d(TAG, "init");
+     }
+ 
++    @Override
++    public void attachInfo(Context context, ProviderInfo info) {
++        if (info != null && info.authority != null) {
++            mOwnedAuthorities = new ArraySet<>(Arrays.asList(info.authority.split(";")));
++        }
++        super.attachInfo(context, info);
++    }
++
++    @Override
++    public Object getWrapper() {
++        return new SettingsSliceProviderWrapper(this);
++    }
++
++    /**
++     * Grants slice access to a caller holding READ_SEARCH_INDEXABLES, only for a slice of this
++     * provider in this provider's user, and only to the caller's own package.
++     */
++    @VisibleForTesting
++    void checkAndGrantCallingPermissions(Context context, String callingPackage, String method,
++            Bundle extras) {
++        if (extras == null) {
++            return;
++        }
++        Uri uri = null;
++        if (METHOD_SLICE.equals(method)) {
++            uri = extras.getParcelable(EXTRA_BIND_URI);
++        } else if (METHOD_MAP_INTENT.equals(method)) {
++            final Intent intent = extras.getParcelable(EXTRA_INTENT);
++            if (intent != null) {
++                try {
++                    uri = onMapIntentToUri(intent);
++                } catch (UnsupportedOperationException e) {
++                    Log.w(TAG, "Unable to map slice intent to uri", e);
++                }
++            }
++        }
++        if (uri == null) {
++            return;
++        }
++        uri = ContentProvider.getUriWithoutUserId(uri);
++        final String authority = uri.getAuthority();
++        if (!isOwnedAuthority(authority)) {
++            Log.w(TAG, "Not granting " + method + ": authority " + authority
++                    + " is not served by this provider");
++            return;
++        }
++        final int pid = Binder.getCallingPid();
++        final int uid = Binder.getCallingUid();
++        final SliceManager sliceManager = context.getSystemService(SliceManager.class);
++        if (sliceManager == null) {
++            Log.w(TAG, "Not granting " + method + ": SliceManager unavailable");
++            return;
++        }
++        if (sliceManager.checkSlicePermission(uri, pid, uid)
++                == PackageManager.PERMISSION_GRANTED) {
++            return;
++        }
++        if (UserHandle.getUserId(uid) != UserHandle.myUserId()) {
++            Log.w(TAG, "Not granting " + method + ": caller uid " + uid
++                    + " is in a different user than this provider");
++            return;
++        }
++        if (context.checkPermission(READ_SEARCH_INDEXABLES, pid, uid)
++                != PackageManager.PERMISSION_GRANTED) {
++            return;
++        }
++        if (callingPackage == null) {
++            Log.w(TAG, "Not granting " + method + ": no calling package for uid " + uid);
++            return;
++        }
++        sliceManager.grantSlicePermission(callingPackage, uri);
++    }
++
++    private boolean isOwnedAuthority(String authority) {
++        if (authority == null) {
++            return false;
++        }
++        if (mOwnedAuthorities != null) {
++            return mOwnedAuthorities.contains(authority);
++        }
++        return SLICE_AUTHORITY.equals(authority)
++                || SettingsSlicesContract.AUTHORITY.equals(authority);
++    }
++
+     @Override
+     public boolean onCreateSliceProvider() {
+         Log.d(TAG, "onCreateSliceProvider");
+@@ -412,6 +514,36 @@ public class SettingsSliceProvider extends SliceProvider {
+         });
+     }
+ 
++    @VisibleForTesting
++    static class SettingsSliceProviderWrapper
++            extends SliceProviderWrapperContainer.SliceProviderWrapper {
++        private final SettingsSliceProvider mProvider;
++
++        SettingsSliceProviderWrapper(SettingsSliceProvider provider) {
++            super(provider, NO_AUTO_GRANT_PERMISSIONS);
++            mProvider = provider;
++        }
++
++        @Override
++        public Bundle call(String method, String arg, Bundle extras) {
++            if (extras != null) {
++                extras.setClassLoader(mProvider.getClass().getClassLoader());
++            }
++            final Context context = mProvider.getContext();
++            if (context != null
++                    && (METHOD_SLICE.equals(method) || METHOD_MAP_INTENT.equals(method))) {
++                mProvider.checkAndGrantCallingPermissions(context, resolveCallingPackage(),
++                        method, extras);
++            }
++            return super.call(method, arg, extras);
++        }
++
++        @VisibleForTesting
++        String resolveCallingPackage() {
++            return getCallingPackage();
++        }
++    }
++
+     @VisibleForTesting
+     void loadSlice(Uri uri) {
+         if (mSliceWeakDataCache.containsKey(uri)) {
+diff --git a/tests/robotests/src/com/android/settings/slices/SettingsSliceProviderTest.java b/tests/robotests/src/com/android/settings/slices/SettingsSliceProviderTest.java
+index 9cf0cec2382e97b8fb7f655e527d8e6c0e043558..29f2be070b75072470c5adaf44a0029a3fc40ceb 100644
+--- a/tests/robotests/src/com/android/settings/slices/SettingsSliceProviderTest.java
++++ b/tests/robotests/src/com/android/settings/slices/SettingsSliceProviderTest.java
+@@ -42,7 +42,9 @@ import android.content.Context;
+ import android.content.Intent;
+ import android.content.res.Resources.Theme;
+ import android.net.Uri;
++import android.os.Bundle;
+ import android.os.StrictMode;
++import android.os.UserHandle;
+ import android.provider.Settings;
+ import android.provider.SettingsSlicesContract;
+ import android.util.ArraySet;
+@@ -117,6 +119,7 @@ public class SettingsSliceProviderTest {
+                     .build();
+ 
+     private static final Uri URI = Uri.parse("content://com.android.settings.slices/test");
++    private static final String CALLING_PACKAGE = "com.android.example.caller";
+ 
+     private Context mContext;
+     private SettingsSliceProvider mProvider;
+@@ -733,6 +736,82 @@ public class SettingsSliceProviderTest {
+                 .build();
+     }
+ 
++    @Test
++    public void checkAndGrantCallingPermissions_ownSliceWithPermission_grantsToCaller() {
++        stubGrantChecks(PERMISSION_GRANTED);
++
++        mProvider.checkAndGrantCallingPermissions(mContext, CALLING_PACKAGE, "bind_slice",
++                bindExtras(URI));
++
++        verify(mManager).grantSlicePermission(CALLING_PACKAGE, URI);
++    }
++
++    @Test
++    public void checkAndGrantCallingPermissions_otherAuthority_doesNotGrant() {
++        stubGrantChecks(PERMISSION_GRANTED);
++
++        mProvider.checkAndGrantCallingPermissions(mContext, CALLING_PACKAGE, "bind_slice",
++                bindExtras(Uri.parse("content://com.android.example.other/test")));
++
++        verify(mManager, never()).grantSlicePermission(anyString(), any(Uri.class));
++    }
++
++    @Test
++    public void checkAndGrantCallingPermissions_withoutPermission_doesNotGrant() {
++        stubGrantChecks(PERMISSION_DENIED);
++
++        mProvider.checkAndGrantCallingPermissions(mContext, CALLING_PACKAGE, "bind_slice",
++                bindExtras(URI));
++
++        verify(mManager, never()).grantSlicePermission(anyString(), any(Uri.class));
++    }
++
++    @Test
++    public void checkAndGrantCallingPermissions_callerInOtherUser_doesNotGrant() {
++        stubGrantChecks(PERMISSION_GRANTED);
++        ShadowBinder.setCallingUid(UserHandle.getUid(10, 10123));
++
++        mProvider.checkAndGrantCallingPermissions(mContext, CALLING_PACKAGE, "bind_slice",
++                bindExtras(URI));
++
++        verify(mManager, never()).grantSlicePermission(anyString(), any(Uri.class));
++    }
++
++    @Test
++    public void checkAndGrantCallingPermissions_noCallingPackage_doesNotGrant() {
++        stubGrantChecks(PERMISSION_GRANTED);
++
++        mProvider.checkAndGrantCallingPermissions(mContext, null, "bind_slice",
++                bindExtras(URI));
++
++        verify(mManager, never()).grantSlicePermission(anyString(), any(Uri.class));
++    }
++
++    @Test
++    public void checkAndGrantCallingPermissions_permissionAlreadyHeld_doesNotGrantAgain() {
++        stubGrantChecks(PERMISSION_GRANTED);
++        when(mManager.checkSlicePermission(any(Uri.class), anyInt(), anyInt()))
++                .thenReturn(PERMISSION_GRANTED);
++
++        mProvider.checkAndGrantCallingPermissions(mContext, CALLING_PACKAGE, "bind_slice",
++                bindExtras(URI));
++
++        verify(mManager, never()).grantSlicePermission(anyString(), any(Uri.class));
++    }
++
++    private void stubGrantChecks(int searchIndexablesPermission) {
++        when(mManager.checkSlicePermission(any(Uri.class), anyInt(), anyInt()))
++                .thenReturn(PERMISSION_DENIED);
++        doReturn(searchIndexablesPermission).when(mContext).checkPermission(
++                eq(android.Manifest.permission.READ_SEARCH_INDEXABLES), anyInt(), anyInt());
++    }
++
++    private static Bundle bindExtras(Uri uri) {
++        final Bundle extras = new Bundle();
++        extras.putParcelable("slice_uri", uri);
++        return extras;
++    }
++
+     @Implements(value = StrictMode.class)
+     public static class ShadowStrictMode {
+ 

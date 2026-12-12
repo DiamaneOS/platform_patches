@@ -1,0 +1,262 @@
+diff --git a/packages/SettingsLib/src/com/android/settingslib/media/MediaOutputConstants.java b/packages/SettingsLib/src/com/android/settingslib/media/MediaOutputConstants.java
+index eaf7947bfe06603c8168af8d6495183216615d99..e36b568e6a6d9545647c6d2f17655a836d0902fa 100644
+--- a/packages/SettingsLib/src/com/android/settingslib/media/MediaOutputConstants.java
++++ b/packages/SettingsLib/src/com/android/settingslib/media/MediaOutputConstants.java
+@@ -57,6 +57,13 @@ public class MediaOutputConstants {
+     public static final String ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG =
+             "com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG";
+ 
++    /**
++     * An intent action to launch media output dialog for the user given in
++     * {@link #EXTRA_USER_HANDLE}. Only senders holding the audio routing permission reach it.
++     */
++    public static final String ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL =
++            "com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL";
++
+     /**
+      * An intent action to launch a media output dialog without any app or playback metadata, which
+      * only controls system routing.
+diff --git a/packages/SystemUI/AndroidManifest.xml b/packages/SystemUI/AndroidManifest.xml
+index ac0ebb1ef6b5c5e638cdb5a8da9f64ee84a75056..8d9a1d3e309694b03185f29c631c60b00fb9258a 100644
+--- a/packages/SystemUI/AndroidManifest.xml
++++ b/packages/SystemUI/AndroidManifest.xml
+@@ -1317,9 +1317,11 @@
+         </provider>
+ 
+         <receiver android:name=".media.dialog.MediaOutputDialogReceiver"
++                  android:permission="android.permission.MODIFY_AUDIO_ROUTING"
+                   android:exported="true">
+             <intent-filter android:priority="1">
+                 <action android:name="com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG" />
++                <action android:name="com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL" />
+                 <action android:name="com.android.systemui.action.LAUNCH_SYSTEM_MEDIA_OUTPUT_DIALOG" />
+                 <action android:name="com.android.systemui.action.DISMISS_MEDIA_OUTPUT_DIALOG" />
+             </intent-filter>
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/media/dialog/MediaOutputDialogReceiverTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/media/dialog/MediaOutputDialogReceiverTest.kt
+index 9c4a30bcbf05a9e3d0528c7059f6adc29574b5ac..9524ff1b56863c5401489eeed992ba1559c63f34 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/media/dialog/MediaOutputDialogReceiverTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/media/dialog/MediaOutputDialogReceiverTest.kt
+@@ -28,6 +28,8 @@ import com.android.settingslib.media.MediaOutputConstants
+ import com.android.systemui.Flags
+ import com.android.systemui.SysuiTestCase
+ import com.android.systemui.settings.FakeUserTracker
++import com.android.systemui.util.FakeEventLog
++import com.google.common.truth.Truth.assertThat
+ import org.junit.Before
+ import org.junit.Rule
+ import org.junit.Test
+@@ -49,6 +51,7 @@ class MediaOutputDialogReceiverTest : SysuiTestCase() {
+     private val fakeUserTracker = FakeUserTracker(TEST_USER_ID)
+     private val mockFocusedDisplayContext: FocusedDisplayContext = mock()
+     private val mockDisplayContext: Context = mock()
++    private val fakeEventLog = FakeEventLog()
+     private val UID = 42
+     private val MEDIA_SESSION_TOKEN = MediaSession.Token(UID, null)
+     private val USER_HANDLE = UserHandle.getUserHandleForUid(UID)
+@@ -62,11 +65,12 @@ class MediaOutputDialogReceiverTest : SysuiTestCase() {
+                 mockMediaOutputDialogManager,
+                 fakeUserTracker,
+                 mockFocusedDisplayContext,
++                fakeEventLog,
+             )
+     }
+ 
+     @Test
+-    fun launchMediaOutputDialog_allExtrasPresent_launchesAppRoutingDialog() {
++    fun launchMediaOutputDialog_userHandleExtra_launchesAppRoutingDialogForCurrentUser() {
+         val intent =
+             Intent(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG).apply {
+                 putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME, PACKAGE_NAME)
+@@ -76,6 +80,28 @@ class MediaOutputDialogReceiverTest : SysuiTestCase() {
+ 
+         mediaOutputDialogReceiver.onReceive(context, intent)
+ 
++        verify(mockMediaOutputDialogManager)
++            .createAndShow(
++                userHandle = fakeUserTracker.userHandle,
++                packageName = PACKAGE_NAME,
++                dialogContext = null,
++                token = MEDIA_SESSION_TOKEN,
++                useSystemColors = true,
++            )
++        assertThat(fakeEventLog.events).hasSize(1)
++    }
++
++    @Test
++    fun launchMediaOutputDialogInternal_allExtrasPresent_launchesAppRoutingDialog() {
++        val intent =
++            Intent(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL).apply {
++                putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME, PACKAGE_NAME)
++                putExtra(MediaOutputConstants.EXTRA_USER_HANDLE, USER_HANDLE)
++                putExtra(MediaOutputConstants.KEY_MEDIA_SESSION_TOKEN, MEDIA_SESSION_TOKEN)
++            }
++
++        mediaOutputDialogReceiver.onReceive(context, intent)
++
+         verify(mockMediaOutputDialogManager)
+             .createAndShow(
+                 userHandle = USER_HANDLE,
+@@ -84,6 +110,33 @@ class MediaOutputDialogReceiverTest : SysuiTestCase() {
+                 token = MEDIA_SESSION_TOKEN,
+                 useSystemColors = true,
+             )
++        assertThat(fakeEventLog.events).isEmpty()
++    }
++
++    @Test
++    fun launchMediaOutputDialogInternal_noUserHandle_fails() {
++        val intent =
++            Intent(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL).apply {
++                putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME, PACKAGE_NAME)
++                putExtra(MediaOutputConstants.KEY_MEDIA_SESSION_TOKEN, MEDIA_SESSION_TOKEN)
++            }
++
++        mediaOutputDialogReceiver.onReceive(context, intent)
++
++        verifyNoInteractions(mockMediaOutputDialogManager)
++    }
++
++    @Test
++    fun launchMediaOutputDialogInternal_allUsersHandle_fails() {
++        val intent =
++            Intent(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL).apply {
++                putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME, PACKAGE_NAME)
++                putExtra(MediaOutputConstants.EXTRA_USER_HANDLE, UserHandle.ALL)
++            }
++
++        mediaOutputDialogReceiver.onReceive(context, intent)
++
++        verifyNoInteractions(mockMediaOutputDialogManager)
+     }
+ 
+     @Test
+@@ -179,7 +232,7 @@ class MediaOutputDialogReceiverTest : SysuiTestCase() {
+         whenever(mockFocusedDisplayContext.getDisplayContext()).thenReturn(mockDisplayContext)
+ 
+         val intent =
+-            Intent(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG).apply {
++            Intent(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL).apply {
+                 putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME, PACKAGE_NAME)
+                 putExtra(MediaOutputConstants.EXTRA_USER_HANDLE, USER_HANDLE)
+                 putExtra(MediaOutputConstants.KEY_MEDIA_SESSION_TOKEN, MEDIA_SESSION_TOKEN)
+diff --git a/packages/SystemUI/src/com/android/systemui/media/dialog/MediaOutputDialogReceiver.kt b/packages/SystemUI/src/com/android/systemui/media/dialog/MediaOutputDialogReceiver.kt
+index 8b3c379edcf6373364b88e427c38bc31bc55baa0..20d360fc973c36dcc186185026d53b83483df8ce 100644
+--- a/packages/SystemUI/src/com/android/systemui/media/dialog/MediaOutputDialogReceiver.kt
++++ b/packages/SystemUI/src/com/android/systemui/media/dialog/MediaOutputDialogReceiver.kt
+@@ -25,10 +25,13 @@ import android.util.Log
+ import com.android.settingslib.media.MediaOutputConstants
+ import com.android.systemui.Flags
+ import com.android.systemui.settings.UserTracker
++import com.android.systemui.util.EventLog
+ import javax.inject.Inject
+ 
+ private const val TAG = "MediaOutputDlgReceiver"
+ private val DEBUG = Log.isLoggable(TAG, Log.DEBUG)
++private const val SAFETY_NET_TAG = 0x534e4554
++private const val SAFETY_NET_ID = "522375076"
+ 
+ /** BroadcastReceiver for handling media output intent */
+ class MediaOutputDialogReceiver
+@@ -37,6 +40,7 @@ constructor(
+     private val mediaOutputDialogManager: MediaOutputDialogManager,
+     private val userTracker: UserTracker,
+     private val focusedDisplayContext: FocusedDisplayContext,
++    private val eventLog: EventLog,
+ ) : BroadcastReceiver() {
+     override fun onReceive(context: Context, intent: Intent) {
+         val displayContext =
+@@ -47,35 +51,61 @@ constructor(
+             }
+         when (intent.action) {
+             MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG -> {
+-                val packageName = intent.getPackageNameExtra()
+-                val userHandle = intent.getUserHandleExtra()
+-                val mediaSessionToken = intent.getMediaSessionTokenExtra()
+-                launchAppRoutingDialog(displayContext, userHandle, packageName, mediaSessionToken)
++                // The legacy action only opens the dialog for the current user.
++                if (isSentToNonCurrentUser()) {
++                    Log.w(
++                        TAG,
++                        "Ignoring ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG for non-current $sendingUser",
++                    )
++                    eventLog.writeEvent(
++                        SAFETY_NET_TAG,
++                        SAFETY_NET_ID,
++                        sentFromUid,
++                        "Legacy LAUNCH_MEDIA_OUTPUT_DIALOG ignored for non-current user",
++                    )
++                    return
++                }
++                if (intent.hasExtra(MediaOutputConstants.EXTRA_USER_HANDLE)) {
++                    Log.w(
++                        TAG,
++                        "Ignoring EXTRA_USER_HANDLE on legacy ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG",
++                    )
++                    eventLog.writeEvent(
++                        SAFETY_NET_TAG,
++                        SAFETY_NET_ID,
++                        sentFromUid,
++                        "EXTRA_USER_HANDLE ignored on legacy LAUNCH_MEDIA_OUTPUT_DIALOG",
++                    )
++                }
++                launchAppRoutingDialog(displayContext, intent, userTracker.userHandle)
++            }
++            MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL -> {
++                launchAppRoutingDialog(displayContext, intent, intent.getUserHandleExtra())
+             }
+             MediaOutputConstants.ACTION_LAUNCH_SYSTEM_MEDIA_OUTPUT_DIALOG -> {
+-                val userHandle = intent.getUserHandleExtra()
+-                launchSystemRoutingDialog(displayContext, userHandle)
++                val userHandle = validateUserHandle(intent.getUserHandleExtra()) ?: return
++                mediaOutputDialogManager.createAndShowForSystemRouting(userHandle, displayContext)
+             }
+         }
+     }
+ 
++    private fun isSentToNonCurrentUser(): Boolean =
++        pendingResult != null &&
++            sendingUserId != UserHandle.USER_ALL &&
++            sendingUser != userTracker.userHandle
++
+     private fun launchAppRoutingDialog(
+         displayContext: Context?,
++        intent: Intent,
+         userHandle: UserHandle?,
+-        packageName: String?,
+-        mediaSessionToken: MediaSession.Token?,
+     ) {
++        val packageName = intent.getPackageNameExtra()
++        val mediaSessionToken = intent.getMediaSessionTokenExtra()
+         if (packageName.isNullOrEmpty()) {
+             Log.e(TAG, "Can't launch dialog. Package name is empty.")
+             return
+         }
+-        // TODO: b/437382985 - require userHandle to be non-null as soon as it's confirmed that
+-        // there are no calls to ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG outside of the AOSP code.
+-        val resolvedUserHandle =
+-            userHandle
+-                ?: userTracker.userHandle.also {
+-                    Log.w(TAG, "userHandle is null, using fallback from userTracker: $it")
+-                }
++        val resolvedUserHandle = validateUserHandle(userHandle) ?: return
+         mediaOutputDialogManager.createAndShow(
+             userHandle = resolvedUserHandle,
+             packageName,
+@@ -85,12 +115,12 @@ constructor(
+         )
+     }
+ 
+-    private fun launchSystemRoutingDialog(displayContext: Context?, userHandle: UserHandle?) {
+-        if (userHandle == null) {
+-            Log.e(TAG, "Can't launch dialog. UserHandle is empty.")
+-            return
++    private fun validateUserHandle(userHandle: UserHandle?): UserHandle? {
++        if (userHandle == null || userHandle.identifier < 0) {
++            Log.e(TAG, "Can't launch dialog. Invalid UserHandle: $userHandle.")
++            return null
+         }
+-        mediaOutputDialogManager.createAndShowForSystemRouting(userHandle, displayContext)
++        return userHandle
+     }
+ 
+     fun Intent.getPackageNameExtra(): String? =

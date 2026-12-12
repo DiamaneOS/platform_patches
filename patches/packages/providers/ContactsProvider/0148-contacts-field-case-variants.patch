@@ -1,0 +1,99 @@
+diff --git a/src/com/android/providers/contacts/DataRowHandler.java b/src/com/android/providers/contacts/DataRowHandler.java
+index 6474c241d6201bbb2da3a13f6095e90c3fae4adc..55bed70205c121486437f03106b4c93512c320b9 100644
+--- a/src/com/android/providers/contacts/DataRowHandler.java
++++ b/src/com/android/providers/contacts/DataRowHandler.java
+@@ -35,6 +35,8 @@ import com.android.providers.contacts.ContactsDatabaseHelper.PresenceColumns;
+ import com.android.providers.contacts.ContactsDatabaseHelper.Tables;
+ import com.android.providers.contacts.aggregation.AbstractContactAggregator;
+ 
++import java.util.ArrayList;
++
+ /**
+  * Handles inserts and update for a specific Data type.
+  */
+@@ -445,34 +447,31 @@ public abstract class DataRowHandler {
+ 
+     protected static void applySimpleFieldMaxSize(ContentValues cv, String column) {
+         final int maxSize = ContactsDatabaseHelper.getSimpleFieldMaxSize();
+-        String key = findKey(cv, column);
+-        String v = cv.getAsString(key);
+-        if (v == null || v.length() <= maxSize) {
+-            return;
+-        }
+-        Log.w(TAG, "Truncating field " + column + ": length=" + v.length() + " max=" + maxSize);
+-        cv.put(column, v.substring(0, maxSize));
+-    }
+-
+-    /**
+-     * Returns the key from {@code cv} matching {@code column}, ignoring case.
+-     *
+-     * <p>Examples:
+-     * <ul>
+-     * <li>{@code findKey({"data1": "v"}, "data1")} &rarr; "data1"
+-     * <li>{@code findKey({"DaTa1": "v"}, "data1")} &rarr; "DaTa1"
+-     * <li>{@code findKey({}, "data1")} &rarr; "data1"
+-     * </ul>
+-     */
+-    private static String findKey(ContentValues cv, String column) {
+-        if (cv.containsKey(column)) {
+-            return column;
+-        }
++        // The column can be present under several keys that differ only in case, check them all
++        ArrayList<String> matchingKeys = null;
++        String truncated = null;
+         for (String key : cv.keySet()) {
+-            if (key.equalsIgnoreCase(column)) {
+-                return key;
++            if (!key.equalsIgnoreCase(column)) {
++                continue;
++            }
++            if (matchingKeys == null) {
++                matchingKeys = new ArrayList<>();
++            }
++            matchingKeys.add(key);
++            final String v = cv.getAsString(key);
++            if (v == null || v.length() <= maxSize) {
++                continue;
+             }
++            Log.w(TAG, "Truncating field " + column + ": length=" + v.length() + " max="
++                    + maxSize);
++            truncated = v.substring(0, maxSize);
++        }
++        if (truncated == null) {
++            return;
++        }
++        for (String key : matchingKeys) {
++            cv.remove(key);
+         }
+-        return column;
++        cv.put(column, truncated);
+     }
+ }
+diff --git a/tests/src/com/android/providers/contacts/ContactsProvider2Test.java b/tests/src/com/android/providers/contacts/ContactsProvider2Test.java
+index 32480b1a0fbfdba82611e368baddfbf617af212c..b30a0d1ca940f87713c0a16020f0c72613d1ba94 100644
+--- a/tests/src/com/android/providers/contacts/ContactsProvider2Test.java
++++ b/tests/src/com/android/providers/contacts/ContactsProvider2Test.java
+@@ -1836,6 +1836,23 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
+         }
+     }
+ 
++    @Test
++    public void testFieldUnderSeveralCaseVariantsIsTruncatedToMaxSize() {
++        int maxSize = ContactsDatabaseHelper.getSimpleFieldMaxSize();
++        String tooLong = "D".repeat(maxSize + 100);
++
++        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
++        Uri nameUri = DataUtil.insertStructuredName(mResolver, rawContactId, "Jane", "Smith");
++
++        ContentValues values = new ContentValues();
++        values.put("data1", "Short");
++        values.put("DATA1", tooLong);
++        values.put("data14", "Sample Data");
++        mResolver.update(nameUri, values, null, null);
++
++        assertStoredValue(nameUri, Data.DATA1, tooLong.substring(0, maxSize));
++    }
++
+     @Test
+     public void testDataInsertAndUpdateHashId() {
+         long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");

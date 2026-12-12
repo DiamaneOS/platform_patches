@@ -1,0 +1,539 @@
+diff --git a/src/com/android/documentsui/AbstractActionHandler.java b/src/com/android/documentsui/AbstractActionHandler.java
+index f8dc9d236b8a75bedc3f07d910e4268d3e3f12d0..e1a650fc6a08505fae7fe31d9a20916a4606976e 100644
+--- a/src/com/android/documentsui/AbstractActionHandler.java
++++ b/src/com/android/documentsui/AbstractActionHandler.java
+@@ -24,6 +24,7 @@ import static android.content.pm.PackageManager.DONT_KILL_APP;
+ import static com.android.documentsui.base.Shared.LAUNCHER_TARGET_CLASS;
+ import static com.android.documentsui.base.Shared.isLauncherEnabled;
+ import static com.android.documentsui.base.SharedMinimal.DEBUG;
++import static com.android.documentsui.util.FileUtils.isRestrictedStorageUri;
+ import static com.android.documentsui.util.FlagUtils.isDesktopFileHandlingFlagEnabled;
+ import static com.android.documentsui.util.FlagUtils.isDocumentsProviderAsyncSequenceNumberEnabled;
+ import static com.android.documentsui.util.FlagUtils.isGetInfoDialogEnabled;
+@@ -898,6 +899,11 @@ public abstract class AbstractActionHandler<T extends FragmentActivity & CommonA
+             // open in a new window.
+             flags |= Intent.FLAG_ACTIVITY_NEW_TASK;
+         }
++        // Never grant access to restricted storage directories
++        if (isRestrictedStorageUri(doc.getDocumentUri())) {
++            flags &= ~(Intent.FLAG_GRANT_READ_URI_PERMISSION
++                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
++        }
+         intent.setFlags(flags);
+ 
+         return intent;
+@@ -1324,6 +1330,14 @@ public abstract class AbstractActionHandler<T extends FragmentActivity & CommonA
+             stack.pop();
+         }
+ 
++        if (stack.peek() != null && isRestrictedStorageUri(stack.peek().getDocumentUri())) {
++            Log.w(TAG, "Restricted storage uri in stack. Launching to default location.");
++            launchToDefaultLocation();
++
++            Metrics.logLaunchAtLocation(mState, null);
++            return;
++        }
++
+         mState.stack.reset(stack);
+         mActivity.refreshCurrentRootAndDirectory(AnimationView.ANIM_NONE);
+ 
+diff --git a/src/com/android/documentsui/files/ActionHandler.java b/src/com/android/documentsui/files/ActionHandler.java
+index b46bfcda8947ca7e5f603b6eee3523d3a1a70129..9de377f2845990e82e7aa64bd48736ade15672e8 100644
+--- a/src/com/android/documentsui/files/ActionHandler.java
++++ b/src/com/android/documentsui/files/ActionHandler.java
+@@ -17,6 +17,7 @@
+ package com.android.documentsui.files;
+ 
+ import static com.android.documentsui.base.SharedMinimal.DEBUG;
++import static com.android.documentsui.util.FileUtils.isRestrictedStorageUri;
+ import static com.android.documentsui.util.FlagUtils.isDesktopFileHandlingFlagEnabled;
+ import static com.android.documentsui.util.FlagUtils.isEnableFlagUnmountable;
+ import static com.android.documentsui.util.FlagUtils.isHomeScreenFilesFlagEnabled;
+@@ -426,6 +427,13 @@ public class ActionHandler<T extends FragmentActivity & AbstractActionHandler.Co
+             return null;
+         }
+ 
++        for (DocumentInfo doc : docs) {
++            if (isRestrictedStorageUri(doc.getDocumentUri())) {
++                Log.w(TAG, "One or more documents is from restricted storage, skipping share");
++                return null;
++            }
++        }
++
+         Intent intent;
+         if (docs.size() == 1) {
+             intent = new Intent(Intent.ACTION_SEND);
+@@ -766,10 +774,22 @@ public class ActionHandler<T extends FragmentActivity & AbstractActionHandler.Co
+     // Any other URI is *sorta* unexpected...except when browsing an archive
+     // in downloads.
+     private boolean launchToStackLocation(Intent intent) {
++        if (!intent.hasExtra(Shared.EXTRA_STACK)) {
++            return false;
++        }
++        // Only DocumentsUI itself may pick the initial stack
++        if (!isLaunchedBySelf()) {
++            Log.w(TAG, "Rejecting EXTRA_STACK launched from untrusted packages.");
++            return false;
++        }
+         DocumentStack stack = intent.getParcelableExtra(Shared.EXTRA_STACK);
+         if (stack == null || stack.getRoot() == null) {
+             return false;
+         }
++        if (stack.peek() != null && isRestrictedStorageUri(stack.peek().getDocumentUri())) {
++            Log.w(TAG, "Restricted storage uri in stack, ignoring.");
++            return false;
++        }
+ 
+         if (isHomeScreenFilesFlagEnabled()) {
+             ShortcutInfo shortcut = intent.getParcelableExtra(Shared.EXTRA_SELECTED_SHORTCUT);
+@@ -794,6 +814,17 @@ public class ActionHandler<T extends FragmentActivity & AbstractActionHandler.Co
+         return true;
+     }
+ 
++    private boolean isLaunchedBySelf() {
++        final String packageName = mActivity.getPackageName();
++        if (Objects.equals(packageName, mActivity.getCallingPackage())) {
++            return true;
++        }
++        if (!SdkLevel.isAtLeastU()) {
++            return false;
++        }
++        return Objects.equals(packageName, mActivity.getLaunchedFromPackage());
++    }
++
+     private boolean launchToScreenshots(Intent intent) {
+         if (!isHomeScreenFilesFlagEnabled()) {
+             return false;
+diff --git a/src/com/android/documentsui/files/QuickViewIntentBuilder.java b/src/com/android/documentsui/files/QuickViewIntentBuilder.java
+index e6ae3c8a0b4cd32ba8a54053e0f4cdc96e5c5211..8c4fec831c4eb13d43c900875d7ba8c67580c26c 100644
+--- a/src/com/android/documentsui/files/QuickViewIntentBuilder.java
++++ b/src/com/android/documentsui/files/QuickViewIntentBuilder.java
+@@ -20,6 +20,7 @@ import static com.android.documentsui.base.DocumentInfo.getCursorInt;
+ import static com.android.documentsui.base.DocumentInfo.getCursorString;
+ import static com.android.documentsui.base.Shared.MAX_DOCS_IN_INTENT;
+ import static com.android.documentsui.base.SharedMinimal.DEBUG;
++import static com.android.documentsui.util.FileUtils.isRestrictedStorageUri;
+ import static com.android.documentsui.util.Material3Config.getRes;
+ 
+ import android.content.ClipData;
+@@ -114,6 +115,10 @@ public final class QuickViewIntentBuilder {
+         String trustedPkg = getQuickViewPackage();
+ 
+         if (!TextUtils.isEmpty(trustedPkg)) {
++            // Never grant access to restricted storage directories
++            if (isRestrictedStorageUri(mDocument.getDocumentUri())) {
++                return null;
++            }
+             Intent intent = new Intent(Intent.ACTION_QUICK_VIEW);
+             intent.setDataAndType(mDocument.getDocumentUri(), mDocument.mimeType);
+             intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+diff --git a/src/com/android/documentsui/picker/ActionHandler.java b/src/com/android/documentsui/picker/ActionHandler.java
+index 6fe40faa39484483221378a077c42fa2a8f17f3f..55ea08a23d101269a0cfe3400cd67c0e5c5b231b 100644
+--- a/src/com/android/documentsui/picker/ActionHandler.java
++++ b/src/com/android/documentsui/picker/ActionHandler.java
+@@ -26,8 +26,6 @@ import static com.android.documentsui.base.State.ACTION_OPEN_TREE;
+ import static com.android.documentsui.base.State.ACTION_PICK_COPY_DESTINATION;
+ import static com.android.documentsui.util.FlagUtils.isUseMaterial3FlagEnabled;
+ 
+-import static java.util.regex.Pattern.CASE_INSENSITIVE;
+-
+ import android.content.ActivityNotFoundException;
+ import android.content.ClipData;
+ import android.content.ComponentName;
+@@ -75,33 +73,17 @@ import com.android.documentsui.services.FileOperationService;
+ import com.android.documentsui.util.FileUtils;
+ import com.android.documentsui.util.FlagUtils;
+ 
+-import java.io.IOException;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.List;
+ import java.util.Objects;
+ import java.util.concurrent.Executor;
+-import java.util.regex.Pattern;
+ 
+ /** Provides {@link PickActivity} action specializations to fragments. */
+ public class ActionHandler<T extends FragmentActivity & Addons> extends AbstractActionHandler<T> {
+ 
+     private static final String TAG = "PickerActionHandler";
+ 
+-    /**
+-     * Used to prevent applications from using {@link Intent#ACTION_OPEN_DOCUMENT_TREE} and
+-     * the {@link Intent#ACTION_OPEN_DOCUMENT} actions to request that the user select individual
+-     * files from "/Android/data", "/Android/obb", "/Android/sandbox" directories and all their
+-     * subdirectories (on the external storage), in accordance with the SAF privacy restrictions
+-     * introduced in Android 11 (R).
+-     *
+-     * <p>
+-     * See <a href="https://developer.android.com/about/versions/11/privacy/storage#file-access">
+-     * Storage updates in Android 11</a>.
+-     */
+-    private static final Pattern PATTERN_RESTRICTED_INITIAL_PATH =
+-            Pattern.compile("^/Android/(?:data|obb|sandbox).*", CASE_INSENSITIVE);
+-
+     private final Features mFeatures;
+     private final ActivityConfig mConfig;
+     private final LastAccessedStorage mLastAccessed;
+@@ -255,37 +237,9 @@ public class ActionHandler<T extends FragmentActivity & Addons> extends Abstract
+             return false;
+         }
+ 
+-        // We only need to restrict some locations on the "external" storage.
+-        if (!Providers.AUTHORITY_STORAGE.equals(uri.getAuthority())) {
+-            return false;
+-        }
+-
+-        // TODO(b/283962634): in the future this will have to be platform-version specific.
+-        //  For example, if the fix on the ExternalStorageProvider side makes it to the Android 15,
+-        //  we would change this to check if the platform version >= 15.
+-        //  In the upcoming Android 14 release, however, ExternalStorageProvider does NOT yet
+-        //  implement this logic.
+-        final boolean externalProviderImplementsSafRestrictions = false;
+-        if (externalProviderImplementsSafRestrictions) {
+-            return false;
+-        }
+-
+-        // External Storage Provider's docId format is "root:path/to/file"
+-        // The getPathFromStorageDocId() turns that into "/path/to/file"
+-        // Note the missing leading "/" in the path part of the docId, while the path returned by
+-        // the getPathFromStorageDocId() start with "/".
+-        final String docId = DocumentsContract.getDocumentId(uri);
+-        final String filePath;
+-        try {
+-            filePath = FileUtils.getPathFromStorageDocId(docId);
+-        } catch (IOException e) {
+-            Log.w(TAG, "Could not get canonical file path from docId '" + docId + "'");
+-            return true;
+-        }
+-
+         // Check if the app is asking for /Android/data, /Android/obb, /Android/sandbox or any of
+         // their subdirectories (on the external storage).
+-        return PATTERN_RESTRICTED_INITIAL_PATH.matcher(filePath).matches();
++        return FileUtils.isRestrictedStorageUri(uri);
+     }
+ 
+     private void initLoadLastAccessedStack() {
+diff --git a/src/com/android/documentsui/util/FileUtils.java b/src/com/android/documentsui/util/FileUtils.java
+index 4c2684a0c0e9636aebc318c9ab29738270c6244a..f88ed29917ae9fff27c614425d6fc3f15c63b3c9 100644
+--- a/src/com/android/documentsui/util/FileUtils.java
++++ b/src/com/android/documentsui/util/FileUtils.java
+@@ -22,34 +22,30 @@ import android.content.Context;
+ import android.content.Intent;
+ import android.content.pm.PackageManager;
+ import android.content.pm.ResolveInfo;
++import android.net.Uri;
++import android.provider.DocumentsContract;
+ 
+-import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import androidx.annotation.StringRes;
+ import androidx.annotation.VisibleForTesting;
+ 
+ import com.android.documentsui.R;
+ import com.android.documentsui.base.DocumentInfo;
++import com.android.documentsui.base.Providers;
+ 
+ import java.io.File;
+ import java.io.IOException;
+ import java.util.List;
+-import java.util.Objects;
++import java.util.regex.Pattern;
+ 
+ public class FileUtils {
+ 
+     /**
+-     * Returns the canonical pathname string of the provided abstract pathname.
+-     *
+-     * @return The canonical pathname string denoting the same file or directory as this abstract
+-     *         pathname.
+-     * @see File#getCanonicalPath()
++     * Paths of "Android/data/", "Android/obb/", "Android/sandbox/" and their subdirectories on
++     * the external storage, which apps may not reach through the Storage Access Framework.
+      */
+-    @NonNull
+-    public static String getCanonicalPath(@NonNull String path) throws IOException {
+-        Objects.requireNonNull(path);
+-        return new File(path).getCanonicalPath();
+-    }
++    private static final Pattern PATTERN_RESTRICTED_STORAGE_PATH =
++            Pattern.compile("^/Android/(?:data|obb|sandbox).*", Pattern.CASE_INSENSITIVE);
+ 
+     /**
+      * This is basically a very slightly tweaked fork of
+@@ -57,14 +53,67 @@ public class FileUtils {
+      * The difference between this fork and the "original" method is that here we do not strip
+      * the leading and trailing "/"s (because we don't worry about those).
+      *
+-     * @return canonicalized file path.
++     * @return canonicalized file path relative to the storage root, starting with "/", or an
++     *         empty string for the root itself.
++     * @throws IOException if the docId has no root tag or its path leaves the storage root.
+      */
+     public static String getPathFromStorageDocId(String docId) throws IOException {
+         // Remove the root tag from the docId, e.g. "primary:", which should leave with the file
+         // path.
+-        final String docIdPath = docId.substring(docId.indexOf(':', 1) + 1);
++        final int rootTagEnd = docId.indexOf(':', 1);
++        if (rootTagEnd == -1) {
++            throw new IOException("Invalid storage docId: " + docId);
++        }
++        final String docIdPath = docId.substring(rootTagEnd + 1);
++
++        // Resolve the path below a placeholder root, so "." and ".." segments cannot reach
++        // outside of it or depend on the working directory
++        final File storageRoot = new File(new File("dummy_root"), "dummy_storage");
++        final String rootPath = storageRoot.getCanonicalPath();
++        final String path = new File(storageRoot, docIdPath).getCanonicalPath();
++        if (!path.equals(rootPath) && !path.startsWith(rootPath + File.separator)) {
++            throw new IOException("Path traversed outside storage root: " + docId);
++        }
++        String relativePath = path.substring(rootPath.length());
++        if (File.separatorChar != '/') {
++            relativePath = relativePath.replace(File.separatorChar, '/');
++        }
++        return relativePath;
++    }
++
++    /**
++     * Returns whether the external storage docId points at a restricted directory, see
++     * {@link #PATTERN_RESTRICTED_STORAGE_PATH}. A docId that cannot be resolved counts as
++     * restricted.
++     */
++    public static boolean isRestrictedStorageDocId(@Nullable String docId) {
++        if (docId == null) {
++            return false;
++        }
++        final String path;
++        try {
++            path = getPathFromStorageDocId(docId);
++        } catch (IOException e) {
++            return true;
++        }
++        return PATTERN_RESTRICTED_STORAGE_PATH.matcher(path).matches();
++    }
+ 
+-        return getCanonicalPath(docIdPath);
++    /**
++     * Returns whether the uri is a document or tree uri of the external storage provider that
++     * points at a restricted directory. The host is compared, so a user id in the authority does
++     * not hide the provider.
++     */
++    public static boolean isRestrictedStorageUri(@Nullable Uri uri) {
++        if (uri == null || !Providers.AUTHORITY_STORAGE.equals(uri.getHost())) {
++            return false;
++        }
++        try {
++            return isRestrictedStorageDocId(DocumentsContract.getDocumentId(uri));
++        } catch (IllegalArgumentException e) {
++            return DocumentsContract.isTreeUri(uri)
++                    && isRestrictedStorageDocId(DocumentsContract.getTreeDocumentId(uri));
++        }
+     }
+ 
+     /**
+diff --git a/tests/common/com/android/documentsui/TestActivity.java b/tests/common/com/android/documentsui/TestActivity.java
+index 5ef8f775f958b567cea2cb520e032c54687f95a3..1d47e748fad8e72019546391752187aab364765a 100644
+--- a/tests/common/com/android/documentsui/TestActivity.java
++++ b/tests/common/com/android/documentsui/TestActivity.java
+@@ -88,6 +88,8 @@ public abstract class TestActivity extends AbstractBase {
+     public boolean throwOnStartActivity;
+     public Executor mainExecutor;
+     public Injector<?> injector;
++    public String callingPackage;
++    public String launchedFromPackage;
+ 
+     public TestEventListener<Intent> startActivity;
+     public TestEventListener<Pair<Intent, UserHandle>> startActivityAsUser;
+@@ -161,6 +163,16 @@ public abstract class TestActivity extends AbstractBase {
+         return "Banarama";
+     }
+ 
++    @Override
++    public final String getCallingPackage() {
++        return callingPackage;
++    }
++
++    @Override
++    public final String getLaunchedFromPackage() {
++        return launchedFromPackage;
++    }
++
+     @Override
+     public final void startActivity(Intent intent) {
+         if (throwOnStartActivity) {
+diff --git a/tests/unit/com/android/documentsui/files/ActionHandlerTest.java b/tests/unit/com/android/documentsui/files/ActionHandlerTest.java
+index 21a1d6b5cf48b9f2e83fc59ea745dfc80f86625b..28744715256040fd4781860c53ea0320b7287a85 100644
+--- a/tests/unit/com/android/documentsui/files/ActionHandlerTest.java
++++ b/tests/unit/com/android/documentsui/files/ActionHandlerTest.java
+@@ -690,6 +690,22 @@ public class ActionHandlerTest {
+         mActivity.assertActivityStarted(Intent.ACTION_VIEW);
+     }
+ 
++    @Test
++    public void testDocumentPicked_RestrictedStorage_ViewsWithoutGrant() throws Exception {
++        mActivity.currentRoot = TestProvidersAccess.HOME;
++        DocumentInfo doc = mEnv.model.createFile("hidden.gif");
++        doc.authority = "com.android.externalstorage.documents";
++        doc.documentId = "primary:Android/data/com.example/hidden.gif";
++        doc.derivedUri = DocumentsContract.buildDocumentUri(doc.authority, doc.documentId);
++
++        mHandler.openDocument(doc, ActionHandler.VIEW_TYPE_REGULAR, ActionHandler.VIEW_TYPE_NONE);
++
++        Intent intent = mActivity.startActivity.getLastValue();
++        assertEquals(Intent.ACTION_VIEW, intent.getAction());
++        assertEquals(0, intent.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION
++                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
++    }
++
+     @Test
+     public void testDocumentPicked_InArchive_QuickViewable() throws Exception {
+         mActivity.resources.setQuickViewerPackage("corptropolis.viewer");
+@@ -852,11 +868,25 @@ public class ActionHandlerTest {
+ 
+         Intent intent = LauncherActivity.createLaunchIntent(mActivity);
+         intent.putExtra(Shared.EXTRA_STACK, (Parcelable) path);
++        mActivity.callingPackage = mActivity.getPackageName();
+ 
+         mHandler.initLocation(intent);
+         mActivity.refreshCurrentRootAndDirectory.assertCalled();
+     }
+ 
++    @Test
++    public void testInitLocation_IgnoresStackFromOtherPackage() {
++        DocumentStack path = new DocumentStack(Roots.create("123"), mEnv.model.getDocument("1"));
++
++        Intent intent = LauncherActivity.createLaunchIntent(mActivity);
++        intent.putExtra(Shared.EXTRA_STACK, (Parcelable) path);
++        mActivity.callingPackage = "com.example.other";
++        mActivity.launchedFromPackage = "com.example.other";
++
++        mHandler.initLocation(intent);
++        mActivity.refreshCurrentRootAndDirectory.assertNotCalled();
++    }
++
+     @Test
+     public void testInitLocation_RestoresIfStackIsLoaded() throws Exception {
+         mEnv.state.stack.changeRoot(TestProvidersAccess.DOWNLOADS);
+diff --git a/tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java b/tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java
+index 5adaa4d652b43e3ad04a53f39840690a008af3fd..e66f84e71bcc92f334790ec35cd996e874cfb7a8 100644
+--- a/tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java
++++ b/tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java
+@@ -3,6 +3,7 @@ package com.android.documentsui.files;
+ import static com.google.common.truth.Truth.assertThat;
+ 
+ import static junit.framework.Assert.assertEquals;
++import static junit.framework.Assert.assertNull;
+ import static junit.framework.Assert.assertTrue;
+ 
+ import static org.mockito.Mockito.mock;
+@@ -13,6 +14,7 @@ import android.content.Context;
+ import android.content.Intent;
+ import android.content.QuickViewConstants;
+ import android.content.pm.PackageManager;
++import android.provider.DocumentsContract;
+ 
+ import androidx.test.InstrumentationRegistry;
+ import androidx.test.filters.SmallTest;
+@@ -54,6 +56,18 @@ public class QuickViewIntentBuilderTest {
+         mRes.setQuickViewerPackage(mTargetPackageName);
+     }
+ 
++    @Test
++    public void testReturnsNull_RestrictedStorageDocument() {
++        DocumentInfo doc = mEnv.model.createFile("hidden.jpg");
++        doc.authority = "com.android.externalstorage.documents";
++        doc.documentId = "primary:Android/data/com.example/hidden.jpg";
++        doc.derivedUri = DocumentsContract.buildDocumentUri(doc.authority, doc.documentId);
++        QuickViewIntentBuilder builder =
++                new QuickViewIntentBuilder(mContext, mRes, doc, mEnv.model, false);
++
++        assertNull(builder.build());
++    }
++
+     @Test
+     public void testSetsNoFeatures_InArchiveDocument() {
+         QuickViewIntentBuilder builder =
+diff --git a/tests/unit/com/android/documentsui/util/FileUtilsTest.kt b/tests/unit/com/android/documentsui/util/FileUtilsTest.kt
+index 106bd0d8e047185c7301f7184e01e3886a8a000e..4d896d67a90fec06ce5c746b2019bd62e3eba5ff 100644
+--- a/tests/unit/com/android/documentsui/util/FileUtilsTest.kt
++++ b/tests/unit/com/android/documentsui/util/FileUtilsTest.kt
+@@ -18,6 +18,7 @@ package com.android.documentsui.util
+ import android.content.pm.ResolveInfo
+ import android.net.Uri
+ import android.platform.test.annotations.EnableFlags
++import android.provider.DocumentsContract
+ import androidx.test.ext.junit.runners.AndroidJUnit4
+ import androidx.test.filters.SmallTest
+ import com.android.documentsui.R
+@@ -26,7 +27,9 @@ import com.android.documentsui.flags.Flags.FLAG_USE_MATERIAL3
+ import com.android.documentsui.rules.OverrideFlagsRule
+ import com.android.documentsui.testing.TestPackageManager
+ import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
+ import org.junit.Assert.assertThrows
++import org.junit.Assert.assertTrue
+ import org.junit.Before
+ import org.junit.Rule
+ import org.junit.Test
+@@ -130,4 +133,61 @@ class FileUtilsTest {
+         assertEquals(expectedError.message, exception.message)
+         assertEquals(expectedError.mResource, exception.mResource)
+     }
++
++    @Test
++    fun testGetPathFromStorageDocId() {
++        assertEquals("/Android/data", FileUtils.getPathFromStorageDocId("primary:Android/data"))
++        assertEquals("/Download", FileUtils.getPathFromStorageDocId("primary:./Download/"))
++        assertEquals("", FileUtils.getPathFromStorageDocId("primary:"))
++    }
++
++    @Test
++    fun testGetPathFromStorageDocId_rejectsTraversalAndMissingRoot() {
++        assertThrows(java.io.IOException::class.java) {
++            FileUtils.getPathFromStorageDocId("primary:../../Android/data")
++        }
++        assertThrows(java.io.IOException::class.java) {
++            FileUtils.getPathFromStorageDocId("Android/data")
++        }
++    }
++
++    @Test
++    fun testIsRestrictedStorageUri() {
++        val authority = "com.android.externalstorage.documents"
++        assertTrue(
++            FileUtils.isRestrictedStorageUri(
++                DocumentsContract.buildDocumentUri(authority, "primary:Android/data/com.example")
++            )
++        )
++        assertTrue(
++            FileUtils.isRestrictedStorageUri(
++                DocumentsContract.buildDocumentUri(authority, "primary:Download/../ANDROID/obb")
++            )
++        )
++        assertTrue(
++            FileUtils.isRestrictedStorageUri(
++                DocumentsContract.buildTreeDocumentUri(authority, "primary:Android/sandbox")
++            )
++        )
++        assertTrue(
++            FileUtils.isRestrictedStorageUri(
++                Uri.parse("content://10@$authority/document/primary%3AAndroid%2Fdata")
++            )
++        )
++        assertTrue(
++            FileUtils.isRestrictedStorageUri(
++                DocumentsContract.buildDocumentUri(authority, "primary:../Android/data")
++            )
++        )
++        assertFalse(
++            FileUtils.isRestrictedStorageUri(
++                DocumentsContract.buildDocumentUri(authority, "primary:Download")
++            )
++        )
++        assertFalse(
++            FileUtils.isRestrictedStorageUri(
++                DocumentsContract.buildDocumentUri("com.example.docs", "primary:Android/data")
++            )
++        )
++    }
+ }

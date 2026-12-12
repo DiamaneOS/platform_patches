@@ -1,0 +1,353 @@
+diff --git a/robotests/src/com/android/keychain/LabelSanitizerTest.java b/robotests/src/com/android/keychain/LabelSanitizerTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..a53c84d1cada327bbdba7af4634618641709ea90
+--- /dev/null
++++ b/robotests/src/com/android/keychain/LabelSanitizerTest.java
+@@ -0,0 +1,64 @@
++/*
++ * Copyright (C) 2026 The DiamaneOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.keychain;
++
++import static com.google.common.truth.Truth.assertThat;
++
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++
++@RunWith(RobolectricTestRunner.class)
++public final class LabelSanitizerTest {
++
++    @Test
++    public void sanitizeLabel_plainLabel_isKept() {
++        assertThat(LabelSanitizer.sanitizeLabel("Mail App")).isEqualTo("Mail App");
++    }
++
++    @Test
++    public void sanitizeLabel_bidiOverride_isDropped() {
++        assertThat(LabelSanitizer.sanitizeLabel("Mail‮ppA")).isEqualTo("MailppA");
++    }
++
++    @Test
++    public void sanitizeLabel_lineBreaksAndTabs_becomeSpaces() {
++        assertThat(LabelSanitizer.sanitizeLabel("Mail\nApp\tTwo")).isEqualTo("Mail App Two");
++    }
++
++    @Test
++    public void sanitizeLabel_onlyInvisibleCharacters_isEmpty() {
++        assertThat(LabelSanitizer.sanitizeLabel("​⠀ㅤ‮")).isEmpty();
++    }
++
++    @Test
++    public void sanitizeLabel_combiningMarks_areLimited() {
++        final String marks = "́".repeat(10);
++
++        assertThat(LabelSanitizer.sanitizeLabel("a" + marks)).isEqualTo("a" + "́".repeat(6));
++    }
++
++    @Test
++    public void sanitizeLabel_leadingCombiningMark_isDropped() {
++        assertThat(LabelSanitizer.sanitizeLabel("́Mail")).isEqualTo("Mail");
++    }
++
++    @Test
++    public void sanitizeLabel_onlyEllipsis_isEmpty() {
++        assertThat(LabelSanitizer.sanitizeLabel("…")).isEmpty();
++    }
++}
+diff --git a/src/com/android/keychain/KeyChainActivity.java b/src/com/android/keychain/KeyChainActivity.java
+index 6cd700f138cc1eb19f0069ccf45e89cacb619908..0cc140509011c236a53652dee5ef2df32270d445 100644
+--- a/src/com/android/keychain/KeyChainActivity.java
++++ b/src/com/android/keychain/KeyChainActivity.java
+@@ -29,7 +29,6 @@ import android.app.admin.IDevicePolicyManager;
+ import android.content.Context;
+ import android.content.DialogInterface;
+ import android.content.Intent;
+-import android.content.pm.PackageItemInfo;
+ import android.content.pm.PackageManager;
+ import android.content.pm.UserInfo;
+ import android.content.res.Resources;
+@@ -45,7 +44,6 @@ import android.os.UserManager;
+ import android.security.IKeyChainAliasCallback;
+ import android.security.KeyChain;
+ import android.stats.devicepolicy.DevicePolicyEnums;
+-import android.text.TextUtils;
+ import android.util.Log;
+ import android.view.LayoutInflater;
+ import android.view.View;
+@@ -575,19 +573,8 @@ public class KeyChainActivity extends AppCompatActivity {
+             }
+         });
+ 
+-        String contextMessage = String.format(res.getString(R.string.requesting_application),
+-                getApplicationLabel());
+         Uri uri = getIntent().getParcelableExtra(KeyChain.EXTRA_URI);
+-        if (uri != null) {
+-            String hostMessage = String.format(res.getString(R.string.requesting_server),
+-                    Uri.encode(uri.getAuthority(), "$,;:@&=+"));
+-            if (contextMessage == null) {
+-                contextMessage = hostMessage;
+-            } else {
+-                contextMessage += " " + hostMessage;
+-            }
+-        }
+-        contextView.setText(contextMessage);
++        contextView.setText(LabelSanitizer.buildContextMessage(this, getApplicationLabel(), uri));
+ 
+         if (selectedItem == -1) {
+             dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+@@ -609,24 +596,8 @@ public class KeyChainActivity extends AppCompatActivity {
+     }
+ 
+     private String getApplicationLabel() {
+-        PackageManager pm = getPackageManager();
+-        String label;
+-        try {
+-            label = pm.getApplicationLabel(pm.getApplicationInfo(mSenderPackageName, 0)).toString();
+-        } catch (PackageManager.NameNotFoundException e) {
+-            label = mSenderPackageName;
+-        }
+-        // Sanitize newlines, tabs, and other vertical space characters, replacing them with a
+-        // single space. Also consolidate any multiple spaces into a single space and trim.
+-        if (label != null) {
+-            label = TextUtils.makeSafeForPresentation(
+-                    label,
+-                    PackageItemInfo.MAX_SAFE_LABEL_LENGTH,
+-                    PackageItemInfo.DEFAULT_MAX_LABEL_SIZE_PX,
+-                    TextUtils.SAFE_STRING_FLAG_TRIM | TextUtils.SAFE_STRING_FLAG_FIRST_LINE)
+-                        .toString();
+-        }
+-        return label;
++        return LabelSanitizer.loadSafeApplicationLabel(this, getPackageManager(),
++                mSenderPackageName);
+     }
+ 
+     @VisibleForTesting
+diff --git a/src/com/android/keychain/LabelSanitizer.java b/src/com/android/keychain/LabelSanitizer.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..709a3ea0fc0af7d743c32daf01edec4276f656d6
+--- /dev/null
++++ b/src/com/android/keychain/LabelSanitizer.java
+@@ -0,0 +1,209 @@
++/*
++ * Copyright (C) 2026 The DiamaneOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.keychain;
++
++import android.content.Context;
++import android.content.pm.PackageItemInfo;
++import android.content.pm.PackageManager;
++import android.content.res.Resources;
++import android.icu.lang.UCharacter;
++import android.icu.lang.UProperty;
++import android.net.Uri;
++import android.text.BidiFormatter;
++import android.text.TextUtils;
++import android.view.View;
++
++/**
++ * Makes app labels and server names safe to show in the certificate chooser, so an app cannot
++ * use its label to hide, reorder or fake the text around it.
++ */
++final class LabelSanitizer {
++    private static final int MAX_LABEL_CHARS = 1000;
++    private static final int MAX_COMBINING_MARKS = 6;
++    private static final int MAX_AUTHORITY_CHARS = 256;
++    private static final int SAFE_LABEL_FLAGS =
++            TextUtils.SAFE_STRING_FLAG_TRIM | TextUtils.SAFE_STRING_FLAG_FIRST_LINE;
++    private static final String ELLIPSIS = "…";
++
++    private LabelSanitizer() {
++    }
++
++    /**
++     * Returns the sanitized label of the package, or the sanitized package name when the label
++     * is empty, wrapped for the current layout direction. Returns an empty string if neither has
++     * anything visible.
++     */
++    static String loadSafeApplicationLabel(Context context, PackageManager pm,
++            String packageName) {
++        CharSequence label = null;
++        if (packageName != null) {
++            try {
++                label = pm.getApplicationInfo(packageName, 0).loadSafeLabel(pm, 0f,
++                        SAFE_LABEL_FLAGS);
++            } catch (PackageManager.NameNotFoundException e) {
++                label = null;
++            }
++        }
++        String safeLabel = sanitizeLabel(label);
++        if (safeLabel.isEmpty() && !TextUtils.isEmpty(packageName)) {
++            safeLabel = sanitizeLabel(packageName);
++        }
++        if (safeLabel.isEmpty()) {
++            return "";
++        }
++        return BidiFormatter.getInstance(isRtl(context.getResources())).unicodeWrap(safeLabel);
++    }
++
++    /**
++     * Builds the text shown above the certificate list: the requesting app and, if known, the
++     * requesting server.
++     */
++    static String buildContextMessage(Context context, String appLabel, Uri uri) {
++        final Resources res = context.getResources();
++        final String appMessage = res.getString(R.string.requesting_application, appLabel);
++        if (uri == null) {
++            return appMessage;
++        }
++        final String authority = uri.getAuthority();
++        if (TextUtils.isEmpty(authority)) {
++            return appMessage;
++        }
++        String host = Uri.encode(authority, "$,;:@&=+");
++        if (host.length() > MAX_AUTHORITY_CHARS) {
++            // Do not cut through a percent escape
++            int end = MAX_AUTHORITY_CHARS;
++            if (host.charAt(MAX_AUTHORITY_CHARS - 1) == '%') {
++                end = MAX_AUTHORITY_CHARS - 1;
++            } else if (host.charAt(MAX_AUTHORITY_CHARS - 2) == '%') {
++                end = MAX_AUTHORITY_CHARS - 2;
++            }
++            host = host.substring(0, end).concat(ELLIPSIS);
++        }
++        host = BidiFormatter.getInstance(isRtl(res)).unicodeWrap(host);
++        return appMessage + " " + res.getString(R.string.requesting_server, host);
++    }
++
++    /**
++     * Keeps visible characters only. Spaces and blank fillers become one plain space, controls,
++     * format, private use, unassigned, bidi and default ignorable characters are dropped, and
++     * combining marks and joiners are kept only in small numbers after a visible character.
++     * Returns an empty string if nothing visible is left.
++     */
++    static String sanitizeLabel(CharSequence label) {
++        if (TextUtils.isEmpty(label)) {
++            return "";
++        }
++        int end = Math.min(label.length(), MAX_LABEL_CHARS);
++        if (end < label.length() && Character.isHighSurrogate(label.charAt(end - 1))) {
++            end--;
++        }
++        final StringBuilder sb = new StringBuilder(end);
++        boolean hasVisible = false;
++        boolean canAttach = false;
++        boolean joinerAdded = false;
++        int marks = 0;
++        int i = 0;
++        while (i < end) {
++            final int codePoint = Character.codePointAt(label, i);
++            i += Character.charCount(codePoint);
++            final int type = Character.getType(codePoint);
++            if (isSpaceOrBlankFiller(codePoint, type)) {
++                sb.append(' ');
++                canAttach = false;
++                joinerAdded = false;
++                marks = 0;
++                continue;
++            }
++            if (isJoinControl(codePoint)) {
++                if (canAttach && !joinerAdded) {
++                    sb.appendCodePoint(codePoint);
++                    joinerAdded = true;
++                }
++                continue;
++            }
++            if (isCombiningMark(type) && !isIgnoredOrBidi(codePoint)) {
++                if (canAttach && marks < MAX_COMBINING_MARKS) {
++                    sb.appendCodePoint(codePoint);
++                    marks++;
++                }
++                continue;
++            }
++            if (!isAllowedBaseCodePoint(codePoint, type)) {
++                canAttach = false;
++                joinerAdded = false;
++                marks = 0;
++                continue;
++            }
++            sb.appendCodePoint(codePoint);
++            canAttach = codePoint != 0x2026;
++            joinerAdded = false;
++            marks = 0;
++            hasVisible = true;
++        }
++        if (!hasVisible) {
++            return "";
++        }
++        final String safe = TextUtils.makeSafeForPresentation(
++                TextUtils.htmlEncode(sb.toString()), 0 /* no character limit */,
++                PackageItemInfo.DEFAULT_MAX_LABEL_SIZE_PX, SAFE_LABEL_FLAGS).toString();
++        if (safe.isEmpty() || ELLIPSIS.equals(safe)) {
++            return "";
++        }
++        return safe;
++    }
++
++    private static boolean isRtl(Resources res) {
++        return res.getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
++    }
++
++    private static boolean isSpaceOrBlankFiller(int codePoint, int type) {
++        return Character.isWhitespace(codePoint)
++                || type == Character.SPACE_SEPARATOR
++                || type == Character.LINE_SEPARATOR
++                || type == Character.PARAGRAPH_SEPARATOR
++                || codePoint == 0x2800 // Braille pattern blank
++                || codePoint == 0x3164 // Hangul filler
++                || codePoint == 0xFFA0 // Halfwidth Hangul filler
++                || codePoint == 0x115F // Hangul choseong filler
++                || codePoint == 0x1160; // Hangul jungseong filler
++    }
++
++    private static boolean isJoinControl(int codePoint) {
++        return UCharacter.hasBinaryProperty(codePoint, UProperty.JOIN_CONTROL);
++    }
++
++    private static boolean isCombiningMark(int type) {
++        return type == Character.NON_SPACING_MARK
++                || type == Character.COMBINING_SPACING_MARK
++                || type == Character.ENCLOSING_MARK;
++    }
++
++    private static boolean isIgnoredOrBidi(int codePoint) {
++        return UCharacter.hasBinaryProperty(codePoint, UProperty.BIDI_CONTROL)
++                || UCharacter.hasBinaryProperty(codePoint, UProperty.DEFAULT_IGNORABLE_CODE_POINT);
++    }
++
++    private static boolean isAllowedBaseCodePoint(int codePoint, int type) {
++        return codePoint != 0xFFFC // Object replacement character
++                && type != Character.CONTROL
++                && type != Character.FORMAT
++                && type != Character.SURROGATE
++                && type != Character.UNASSIGNED
++                && type != Character.PRIVATE_USE
++                && !isIgnoredOrBidi(codePoint);
++    }
++}

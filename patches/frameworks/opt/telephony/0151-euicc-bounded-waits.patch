@@ -1,0 +1,265 @@
+diff --git a/src/java/com/android/internal/telephony/euicc/EuiccController.java b/src/java/com/android/internal/telephony/euicc/EuiccController.java
+index 4d494341bc6588336a0886757596be8239b9ddaa..8e654eb6a62b3da2b4fe35df6f571bde7ca831d2 100644
+--- a/src/java/com/android/internal/telephony/euicc/EuiccController.java
++++ b/src/java/com/android/internal/telephony/euicc/EuiccController.java
+@@ -64,6 +64,7 @@ import android.util.EventLog;
+ import android.util.Log;
+ import android.util.Pair;
+ 
++import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.telephony.CarrierPrivilegesTracker;
+ import com.android.internal.telephony.CarrierResolver;
+@@ -121,6 +122,12 @@ public class EuiccController extends IEuiccController.Stub {
+ 
+     private static EuiccController sInstance;
+ 
++    // Bounds for binder threads blocked on EuiccService replies, so callers cannot tie up the
++    // phone process by queueing requests to a slow or stuck EuiccService
++    private static final long BLOCKING_COMMAND_TIMEOUT_MILLIS = 15000L;
++    private static final int MAX_TOTAL_BINDER_WAITERS = 6;
++    private static final int MAX_UNPRIVILEGED_BINDER_WAITERS = 2;
++
+     private final Context mContext;
+     private final EuiccConnector mConnector;
+     private final SubscriptionManager mSubscriptionManager;
+@@ -130,6 +137,12 @@ public class EuiccController extends IEuiccController.Stub {
+     private final FeatureFlags mFeatureFlags;
+     private final int mVendorApiLevel;
+ 
++    private final Object mBinderWaitersLock = new Object();
++    @GuardedBy("mBinderWaitersLock")
++    private int mUnprivilegedBinderWaiters = 0;
++    @GuardedBy("mBinderWaitersLock")
++    private int mTotalBinderWaiters = 0;
++
+     // These values should be set or updated upon 1) system boot, 2) EuiccService/LPA is bound to
+     // the phone process, 3) values are updated remotely by server flags.
+     private List<String> mSupportedCountries;
+@@ -278,6 +291,7 @@ public class EuiccController extends IEuiccController.Stub {
+     public long getAvailableMemoryInBytes(int cardId, String callingPackage) {
+         boolean callerCanReadPhoneStatePrivileged = callerCanReadPhoneStatePrivileged();
+         boolean callerCanReadPhoneState = callerCanReadPhoneState();
++        boolean callerCanWriteEmbeddedSubscriptions = callerCanWriteEmbeddedSubscriptions();
+         mAppOpsManager.checkPackage(Binder.getCallingUid(), callingPackage);
+         long token = Binder.clearCallingIdentity();
+         try {
+@@ -291,7 +305,8 @@ public class EuiccController extends IEuiccController.Stub {
+                             + "cardId="
+                                 + cardId);
+             }
+-            return blockingGetAvailableMemoryInBytesFromEuiccService(cardId);
++            return blockingGetAvailableMemoryInBytesFromEuiccService(cardId,
++                    callerCanReadPhoneStatePrivileged || callerCanWriteEmbeddedSubscriptions);
+         } finally {
+             Binder.restoreCallingIdentity(token);
+         }
+@@ -1074,9 +1089,11 @@ public class EuiccController extends IEuiccController.Stub {
+     @Override
+     public EuiccInfo getEuiccInfo(int cardId) {
+         // No permissions required as EuiccInfo is not sensitive.
++        final boolean callerPrivileged =
++                callerCanWriteEmbeddedSubscriptions() || callerCanReadPhoneStatePrivileged();
+         long token = Binder.clearCallingIdentity();
+         try {
+-            return blockingGetEuiccInfoFromEuiccService(cardId);
++            return blockingGetEuiccInfoFromEuiccService(cardId, callerPrivileged);
+         } finally {
+             Binder.restoreCallingIdentity(token);
+         }
+@@ -1830,6 +1847,10 @@ public class EuiccController extends IEuiccController.Stub {
+         final long token = Binder.clearCallingIdentity();
+         pw.println("===== BEGIN EUICC CLINIC =====");
+         try {
++            synchronized (mBinderWaitersLock) {
++                pw.println("mUnprivilegedBinderWaiters=" + mUnprivilegedBinderWaiters);
++                pw.println("mTotalBinderWaiters=" + mTotalBinderWaiters);
++            }
+             pw.println("===== EUICC CONNECTOR =====");
+             mConnector.dump(fd, pw, args);
+             final CountDownLatch countDownLatch = new CountDownLatch(1);
+@@ -1921,7 +1942,19 @@ public class EuiccController extends IEuiccController.Stub {
+         return awaitResult(latch, eidRef);
+     }
+ 
+-    private long blockingGetAvailableMemoryInBytesFromEuiccService(int cardId)
++    private long blockingGetAvailableMemoryInBytesFromEuiccService(int cardId,
++            boolean callerPrivileged) throws UnsupportedOperationException {
++        if (!tryAcquireBinderWaiterSlot(callerPrivileged, "getAvailableMemoryInBytes", cardId)) {
++            return EuiccManager.EUICC_MEMORY_FIELD_UNAVAILABLE;
++        }
++        try {
++            return blockingGetAvailableMemoryInBytes(cardId);
++        } finally {
++            releaseBinderWaiterSlot(callerPrivileged);
++        }
++    }
++
++    private long blockingGetAvailableMemoryInBytes(int cardId)
+             throws UnsupportedOperationException {
+         CountDownLatch latch = new CountDownLatch(1);
+         AtomicReference<Long> memoryRef =
+@@ -1977,22 +2010,81 @@ public class EuiccController extends IEuiccController.Stub {
+     }
+ 
+     @Nullable
+-    private EuiccInfo blockingGetEuiccInfoFromEuiccService(int cardId) {
+-        CountDownLatch latch = new CountDownLatch(1);
+-        AtomicReference<EuiccInfo> euiccInfoRef = new AtomicReference<>();
+-        mConnector.getEuiccInfo(cardId, new EuiccConnector.GetEuiccInfoCommandCallback() {
+-            @Override
+-            public void onGetEuiccInfoComplete(EuiccInfo euiccInfo) {
+-                euiccInfoRef.set(euiccInfo);
+-                latch.countDown();
++    private EuiccInfo blockingGetEuiccInfoFromEuiccService(int cardId, boolean callerPrivileged) {
++        if (!tryAcquireBinderWaiterSlot(callerPrivileged, "getEuiccInfo", cardId)) {
++            return null;
++        }
++        try {
++            CountDownLatch latch = new CountDownLatch(1);
++            AtomicReference<EuiccInfo> euiccInfoRef = new AtomicReference<>();
++            mConnector.getEuiccInfo(cardId, new EuiccConnector.GetEuiccInfoCommandCallback() {
++                @Override
++                public void onGetEuiccInfoComplete(EuiccInfo euiccInfo) {
++                    euiccInfoRef.set(euiccInfo);
++                    latch.countDown();
++                }
++
++                @Override
++                public void onEuiccServiceUnavailable() {
++                    latch.countDown();
++                }
++            });
++            return awaitResultBounded(latch, euiccInfoRef);
++        } finally {
++            releaseBinderWaiterSlot(callerPrivileged);
++        }
++    }
++
++    /**
++     * Reserves a slot for a binder thread that waits on EuiccService. Returns false when too many
++     * threads already wait, in total or for unprivileged callers.
++     */
++    private boolean tryAcquireBinderWaiterSlot(boolean callerPrivileged, String command,
++            int cardId) {
++        synchronized (mBinderWaitersLock) {
++            if (mTotalBinderWaiters >= MAX_TOTAL_BINDER_WAITERS
++                    || (!callerPrivileged
++                            && mUnprivilegedBinderWaiters >= MAX_UNPRIVILEGED_BINDER_WAITERS)) {
++                Log.w(TAG, "Too many concurrent " + command + " waiters (unprivileged="
++                        + mUnprivilegedBinderWaiters + ", total=" + mTotalBinderWaiters
++                        + ", callerPrivileged=" + callerPrivileged
++                        + "); failing fast for cardId=" + cardId);
++                return false;
+             }
++            mTotalBinderWaiters++;
++            if (!callerPrivileged) {
++                mUnprivilegedBinderWaiters++;
++            }
++            return true;
++        }
++    }
+ 
+-            @Override
+-            public void onEuiccServiceUnavailable() {
+-                latch.countDown();
++    private void releaseBinderWaiterSlot(boolean callerPrivileged) {
++        synchronized (mBinderWaitersLock) {
++            mTotalBinderWaiters--;
++            if (!callerPrivileged) {
++                mUnprivilegedBinderWaiters--;
+             }
+-        });
+-        return awaitResult(latch, euiccInfoRef);
++        }
++    }
++
++    @VisibleForTesting
++    long getBlockingCommandTimeoutMillis() {
++        return BLOCKING_COMMAND_TIMEOUT_MILLIS;
++    }
++
++    /** Waits for the result at most {@link #getBlockingCommandTimeoutMillis()}. */
++    private <T> T awaitResultBounded(CountDownLatch latch, AtomicReference<T> resultRef) {
++        final long timeoutMillis = getBlockingCommandTimeoutMillis();
++        try {
++            if (!latch.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
++                Log.w(TAG, "Timed out waiting for EuiccService callback after " + timeoutMillis
++                        + "ms");
++            }
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
++        }
++        return resultRef.get();
+     }
+ 
+     private static <T> T awaitResult(CountDownLatch latch, AtomicReference<T> resultRef) {
+@@ -2004,22 +2096,18 @@ public class EuiccController extends IEuiccController.Stub {
+         return resultRef.get();
+     }
+ 
+-    private static <T> T awaitResultOrException(
++    private <T> T awaitResultOrException(
+             CountDownLatch latch,
+             AtomicReference<T> resultRef,
+             AtomicReference<Exception> resultException)
+             throws Exception {
+-        try {
+-            latch.await();
+-        } catch (InterruptedException e) {
+-            Thread.currentThread().interrupt();
+-        }
++        final T result = awaitResultBounded(latch, resultRef);
+ 
+         if (resultException.get() != null) {
+             throw resultException.get();
+         }
+ 
+-        return resultRef.get();
++        return result;
+     }
+ 
+     /** Returns whether the caller has carrier privilege on the given subscription. */
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/euicc/EuiccControllerTest.java b/tests/telephonytests/src/com/android/internal/telephony/euicc/EuiccControllerTest.java
+index 25cff7133cd37a7f47cbea83a48cc5594c2a76ac..ce1ba33e963f7c162750567c77094cc58f16e746 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/euicc/EuiccControllerTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/euicc/EuiccControllerTest.java
+@@ -239,6 +239,9 @@ public class EuiccControllerTest extends TelephonyTest {
+         // Number of OTA status changed.
+         private int mNumOtaStatusChanged;
+ 
++        // Timeout for blocking EuiccService calls, 0 keeps the default.
++        private long mBlockingCommandTimeoutMillis;
++
+         TestEuiccController(Context context, EuiccConnector connector, FeatureFlags featureFlags) {
+             super(context, connector, featureFlags);
+             mNumOtaStatusChanged = 0;
+@@ -291,6 +294,12 @@ public class EuiccControllerTest extends TelephonyTest {
+         public void sendOtaStatusChangedBroadcast() {
+             ++mNumOtaStatusChanged;
+         }
++
++        @Override
++        long getBlockingCommandTimeoutMillis() {
++            return mBlockingCommandTimeoutMillis > 0
++                    ? mBlockingCommandTimeoutMillis : super.getBlockingCommandTimeoutMillis();
++        }
+     }
+ 
+     @Before
+@@ -503,6 +512,15 @@ public class EuiccControllerTest extends TelephonyTest {
+         assertNull(callGetEuiccInfo(true /* success */, null /* euiccInfo */));
+     }
+ 
++    @Test
++    public void testGetEuiccInfo_noCallbackTimesOut() {
++        mController.mBlockingCommandTimeoutMillis = 10;
++        // The connector never answers
++        assertNull(mController.getEuiccInfo(CARD_ID));
++        // The waiter slot is released, so a later call still reaches the connector
++        assertEquals(OS_VERSION, callGetEuiccInfo(true /* success */, EUICC_INFO).getOsVersion());
++    }
++
+     @Test
+     public void testGetDownloadableSubscriptionMetadata_serviceUnavailable() throws Exception {
+         setHasWriteEmbeddedPermission(true);

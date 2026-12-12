@@ -1,0 +1,104 @@
+diff --git a/src/com/android/settings/media/MediaOutputIndicatorSlice.java b/src/com/android/settings/media/MediaOutputIndicatorSlice.java
+index de5757407b59692b8d97d57e7356757ebec8e69e..c7406f2103932371404239b7940cbc7a507fe5d3 100644
+--- a/src/com/android/settings/media/MediaOutputIndicatorSlice.java
++++ b/src/com/android/settings/media/MediaOutputIndicatorSlice.java
+@@ -137,7 +137,7 @@ public class MediaOutputIndicatorSlice implements CustomSliceable {
+                     .putExtra(MediaOutputConstants.EXTRA_USER_HANDLE, mContext.getUser());
+         } else {
+             outputDialogIntent
+-                    .setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG)
++                    .setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL)
+                     .putExtra(MediaOutputConstants.KEY_MEDIA_SESSION_TOKEN,
+                             mediaController.getSessionToken())
+                     .putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME,
+diff --git a/src/com/android/settings/media/RemoteMediaSlice.java b/src/com/android/settings/media/RemoteMediaSlice.java
+index ef788c711545440325a620a58aa97950d0d21eb3..8994994102d8ccc69d6ae64ac17e6ca695703d03 100644
+--- a/src/com/android/settings/media/RemoteMediaSlice.java
++++ b/src/com/android/settings/media/RemoteMediaSlice.java
+@@ -83,7 +83,7 @@ public class RemoteMediaSlice implements CustomSliceable {
+             final RoutingSessionInfo info = intent.getParcelableExtra(SESSION_INFO);
+             var outputDialogIntent = new Intent()
+                     .setPackage(MediaOutputConstants.SYSTEMUI_PACKAGE_NAME)
+-                    .setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG)
++                    .setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL)
+                     .putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME, info.getClientPackageName())
+                     .putExtra(MediaOutputConstants.EXTRA_USER_HANDLE, mContext.getUser());
+             mContext.sendBroadcastAsUser(outputDialogIntent, UserHandle.SYSTEM);
+diff --git a/src/com/android/settings/notification/RemoteVolumeGroupController.java b/src/com/android/settings/notification/RemoteVolumeGroupController.java
+index e3dc60c4dba2b896270f3533b54d296621450368..7c2c7e891c94a7d1620c7181219116f96c4cb264 100644
+--- a/src/com/android/settings/notification/RemoteVolumeGroupController.java
++++ b/src/com/android/settings/notification/RemoteVolumeGroupController.java
+@@ -214,7 +214,7 @@ public class RemoteVolumeGroupController extends BasePreferenceController implem
+             if (TextUtils.equals(info.getId(),
+                     preference.getKey().substring(SWITCHER_PREFIX.length()))) {
+                 final Intent intent = new Intent()
+-                        .setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG)
++                        .setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL)
+                         .setPackage(MediaOutputConstants.SYSTEMUI_PACKAGE_NAME)
+                         .putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME,
+                                 info.getClientPackageName())
+diff --git a/src/com/android/settings/sound/MediaOutputPreferenceController.java b/src/com/android/settings/sound/MediaOutputPreferenceController.java
+index d89d63aee21a68b2dda277282ad0362078a6e2de..78b8aa052acab2a9edc2f68f7bba00fcb496db6c 100644
+--- a/src/com/android/settings/sound/MediaOutputPreferenceController.java
++++ b/src/com/android/settings/sound/MediaOutputPreferenceController.java
+@@ -266,7 +266,7 @@ public class MediaOutputPreferenceController extends AudioSwitchPreferenceContro
+                 intent.setAction(MediaOutputConstants.ACTION_LAUNCH_SYSTEM_MEDIA_OUTPUT_DIALOG)
+                         .putExtra(MediaOutputConstants.EXTRA_USER_HANDLE, mContext.getUser());
+             } else {
+-                intent.setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG)
++                intent.setAction(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL)
+                         .putExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME,
+                                 mMediaController.getPackageName())
+                         .putExtra(MediaOutputConstants.KEY_MEDIA_SESSION_TOKEN,
+diff --git a/tests/robotests/src/com/android/settings/media/MediaOutputIndicatorSliceTest.java b/tests/robotests/src/com/android/settings/media/MediaOutputIndicatorSliceTest.java
+index 36f29a162dd493e43fa04bf3e7b9648030034114..483d1618996387d98695813bdd92434b9612027a 100644
+--- a/tests/robotests/src/com/android/settings/media/MediaOutputIndicatorSliceTest.java
++++ b/tests/robotests/src/com/android/settings/media/MediaOutputIndicatorSliceTest.java
+@@ -229,7 +229,7 @@ public class MediaOutputIndicatorSliceTest {
+                 MediaOutputConstants.EXTRA_PACKAGE_NAME))).isTrue();
+         assertThat(intent.getParcelableExtra(MediaOutputConstants.EXTRA_USER_HANDLE,
+                 UserHandle.class)).isEqualTo(UserHandle.getUserHandleForUid(mToken.getUid()));
+-        assertThat(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG).isEqualTo(
++        assertThat(MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL).isEqualTo(
+                 intent.getAction());
+         assertThat(TextUtils.equals(MediaOutputConstants.SYSTEMUI_PACKAGE_NAME,
+                 intent.getPackage())).isTrue();
+diff --git a/tests/robotests/src/com/android/settings/media/RemoteMediaSliceTest.java b/tests/robotests/src/com/android/settings/media/RemoteMediaSliceTest.java
+index d90c0dfead60ffff908a2567a10af02e83e20a6e..a3b5daaec41d085d26e286196d32cc5c9c1c79cd 100644
+--- a/tests/robotests/src/com/android/settings/media/RemoteMediaSliceTest.java
++++ b/tests/robotests/src/com/android/settings/media/RemoteMediaSliceTest.java
+@@ -150,7 +150,7 @@ public class RemoteMediaSliceTest {
+         verify(mContext).sendBroadcastAsUser(intentCaptor.capture(), targetUserCaptor.capture());
+         var outputDialogIntent = intentCaptor.getValue();
+         assertThat(outputDialogIntent.getAction()).isEqualTo(
+-                MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG);
++                MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL);
+         assertThat(outputDialogIntent.getStringExtra(
+                 MediaOutputConstants.EXTRA_PACKAGE_NAME)).isEqualTo(
+                 TEST_PACKAGE_NAME);
+diff --git a/tests/robotests/src/com/android/settings/notification/RemoteVolumeGroupControllerTest.java b/tests/robotests/src/com/android/settings/notification/RemoteVolumeGroupControllerTest.java
+index 71cc4feb6731f19bb30be8857b25b8f6fe714ae1..e076dc95525e39c0e58de4f0344c8075b1f7fa5e 100644
+--- a/tests/robotests/src/com/android/settings/notification/RemoteVolumeGroupControllerTest.java
++++ b/tests/robotests/src/com/android/settings/notification/RemoteVolumeGroupControllerTest.java
+@@ -232,7 +232,7 @@ public class RemoteVolumeGroupControllerTest {
+         verify(mContext).sendBroadcastAsUser(intentCaptor.capture(), targetUserCaptor.capture());
+         var intent = intentCaptor.getValue();
+         assertThat(intent.getAction()).isEqualTo(
+-                MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG);
++                MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL);
+         assertThat(intent.getStringExtra(MediaOutputConstants.EXTRA_PACKAGE_NAME)).isEqualTo(
+                 TEST_PACKAGE_NAME);
+         assertThat(intent.getParcelableExtra(MediaOutputConstants.EXTRA_USER_HANDLE,
+diff --git a/tests/robotests/src/com/android/settings/sound/MediaOutputPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/sound/MediaOutputPreferenceControllerTest.java
+index 8c5fa9a12745ddeb479d8a0a91e0eed12d8d3928..2cbede41f9b92ecf76955712aa4daa9d09426ecc 100644
+--- a/tests/robotests/src/com/android/settings/sound/MediaOutputPreferenceControllerTest.java
++++ b/tests/robotests/src/com/android/settings/sound/MediaOutputPreferenceControllerTest.java
+@@ -419,7 +419,7 @@ public class MediaOutputPreferenceControllerTest {
+         verify(mContext).sendBroadcastAsUser(intentCaptor.capture(), targetUserCaptor.capture());
+         var intent = intentCaptor.getValue();
+         assertThat(intent.getAction()).isEqualTo(
+-                MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG);
++                MediaOutputConstants.ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL);
+         assertThat(intent.getParcelableExtra(MediaOutputConstants.EXTRA_USER_HANDLE,
+                 UserHandle.class)).isEqualTo(UserHandle.getUserHandleForUid(mediaSessionUid));
+         assertThat(intent.getParcelableExtra(MediaOutputConstants.KEY_MEDIA_SESSION_TOKEN,

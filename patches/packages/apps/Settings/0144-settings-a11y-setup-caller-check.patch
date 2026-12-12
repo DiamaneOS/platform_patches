@@ -1,0 +1,59 @@
+diff --git a/src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt b/src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt
+index fa85307bd6b4320b347d94bd97e9a92b71c9ba27..e8efba49452fefabe41cc1ad389d176a7641b403 100644
+--- a/src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt
++++ b/src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt
+@@ -16,9 +16,13 @@
+ 
+ package com.android.settings.accessibility.setupwizard
+ 
++import android.Manifest
+ import android.app.settings.SettingsEnums
++import android.content.pm.PackageManager
+ import android.os.Bundle
++import android.os.UserManager
+ import android.provider.Settings
++import android.util.EventLog
+ import androidx.fragment.app.Fragment
+ import androidx.fragment.app.FragmentActivity
+ import com.android.settings.R
+@@ -33,6 +37,12 @@ import com.google.android.setupdesign.util.ThemeHelper
+ open class AccessibilitySetupWizardActivity : FragmentActivity() {
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
++        if (shouldFinishImmediately()) {
++            super.onCreate(savedInstanceState)
++            EventLog.writeEvent(0x534e4554, "576202616", launchedFromUid, "")
++            finish()
++            return
++        }
+         applySuwTheme()
+         super.onCreate(savedInstanceState)
+         setContentView(R.layout.accessibility_suw_activity)
+@@ -60,6 +70,27 @@ open class AccessibilitySetupWizardActivity : FragmentActivity() {
+         return AccessibilitySetupWizardFragment()
+     }
+ 
++    /**
++     * After setup, or for the shortcut editor at any time, only a caller allowed to manage
++     * accessibility may open this flow.
++     */
++    private fun shouldFinishImmediately(): Boolean {
++        val setupUserId =
++            getSystemService(UserManager::class.java)?.getProfileParent(user)?.identifier ?: userId
++        val setupComplete =
++            Settings.Secure.getIntForUser(
++                contentResolver,
++                Settings.Secure.USER_SETUP_COMPLETE,
++                0,
++                setupUserId,
++            ) != 0
++        if (!setupComplete && intent?.action != Settings.ACTION_ACCESSIBILITY_SHORTCUT_SETTINGS) {
++            return false
++        }
++        return checkPermission(Manifest.permission.MANAGE_ACCESSIBILITY, -1, launchedFromUid) !=
++            PackageManager.PERMISSION_GRANTED
++    }
++
+     private fun applySuwTheme() {
+         val context = applicationContext
+         if (ThemeHelper.shouldApplyGlifExpressiveStyle(context)) {

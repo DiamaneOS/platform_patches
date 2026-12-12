@@ -1,0 +1,63 @@
+diff --git a/cmds/dumpstate/DumpstateService.cpp b/cmds/dumpstate/DumpstateService.cpp
+index 3c631f1a714093650c4b8dfbefef4910597d488c..ac4449c6669f1aa53fcc641edbc079b298fb0458 100644
+--- a/cmds/dumpstate/DumpstateService.cpp
++++ b/cmds/dumpstate/DumpstateService.cpp
+@@ -20,7 +20,10 @@
+ 
+ #include <memory>
+ 
++#include <android-base/file.h>
+ #include <android-base/stringprintf.h>
++#include <log/log.h>
++#include <private/android_filesystem_config.h>
+ #include "android/os/BnDumpstate.h"
+ 
+ #include "DumpstateInternal.h"
+@@ -74,6 +77,21 @@ static binder::Status exception(uint32_t code, const std::string& msg,
+     exit(0);
+ }
+ 
++// Returns true if path names a file directly inside dir.
++static bool isFileInDirectory(const std::string& path, const std::string& dir) {
++    if (path.empty() || path[0] != '/' || path.back() == '/' || dir.empty() || dir[0] != '/') {
++        return false;
++    }
++    const std::string name = android::base::Basename(path);
++    if (name.empty() || name == "." || name == "..") {
++        return false;
++    }
++    std::string real_parent;
++    std::string real_dir;
++    return android::base::Realpath(android::base::Dirname(path), &real_parent) &&
++            android::base::Realpath(dir, &real_dir) && real_parent == real_dir;
++}
++
+ }  // namespace
+ 
+ DumpstateService::DumpstateService() : ds_(nullptr), calling_uid_(-1), calling_package_() {
+@@ -231,6 +249,13 @@ binder::Status DumpstateService::retrieveBugreport(
+     const bool skip_user_consent,
+     const sp<IDumpstateListener>& listener) {
+ 
++    const uid_t uid = IPCThreadState::self()->getCallingUid();
++    if (uid != AID_ROOT && uid != AID_SYSTEM) {
++        android_errorWriteWithInfoLog(0x534e4554, "555691270", uid, nullptr, 0);
++        return exception(binder::Status::EX_SECURITY,
++                         StringPrintf("UID %u is not allowed to retrieve bugreports", uid));
++    }
++
+     ds_ = &(Dumpstate::GetInstance());
+     DumpstateInfo* ds_info = new DumpstateInfo();
+     ds_info->ds = ds_;
+@@ -252,6 +277,11 @@ binder::Status DumpstateService::retrieveBugreport(
+         MYLOGE("Invalid filedescriptor");
+         signalErrorAndExit(listener, IDumpstateListener::BUGREPORT_ERROR_INVALID_INPUT);
+     }
++    if (!isFileInDirectory(bugreport_file, ds_->bugreport_internal_dir_)) {
++        MYLOGE("Invalid input: %s is not in %s", bugreport_file.c_str(),
++               ds_->bugreport_internal_dir_.c_str());
++        signalErrorAndExit(listener, IDumpstateListener::BUGREPORT_ERROR_INVALID_INPUT);
++    }
+     ds_->SetOptions(std::move(options));
+     ds_->path_ = bugreport_file;
+     pthread_t thread;
