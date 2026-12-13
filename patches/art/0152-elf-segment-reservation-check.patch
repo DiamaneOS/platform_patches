@@ -30,3 +30,117 @@ index c878e926cfc54b954e86a424e282ae78ab7ef30b..6c6674a4fa21ef5ed43e9a2a711abffb
      int prot = 0;
      if (executable && ((program_header->p_flags & PF_X) != 0)) {
        prot |= PROT_EXEC;
+diff --git a/runtime/runtime_test.cc b/runtime/runtime_test.cc
+index 171cb7823920fd51fa33d9039931c39e514514db..1f4dea0a5557ebef247c3c114ec7cde58bde993f 100644
+--- a/runtime/runtime_test.cc
++++ b/runtime/runtime_test.cc
+@@ -16,11 +16,19 @@
+ 
+ #include "common_runtime_test.h"
+ 
++#include <atomic>
++#include <cstddef>
+ #include <thread>
+ 
++#include <elf.h>
++#include <unistd.h>
++
++#include "android-base/file.h"
+ #include "android-base/logging.h"
+ #include "base/locks.h"
+ #include "base/mutex.h"
++#include "base/os.h"
++#include "base/time_utils.h"
+ #include "oat/elf_file.h"
+ #include "runtime.h"
+ #include "thread-current-inl.h"
+@@ -108,6 +116,89 @@ TEST_F(RuntimeTest, ElfAlignmentMismatch) {
+   EXPECT_EQ(kElfSegmentAlignment, elf_file->GetElfSegmentAlignmentFromFile());
+ }
+ 
++// Load reads the program headers from a file mapping while it runs, so another writer can change
++// a segment between the pass that sizes the reservation and the loop that maps the segments.
++// Load must refuse such a segment instead of mapping it past the end of the reservation.
++TEST_F(RuntimeTest, ElfLoadRefusesSegmentChangedAfterReservation) {
++  std::string core_oat_location = GetSystemImageFilename(GetCoreOatLocation().c_str(),
++                                                         kRuntimeQuickCodeISA);
++  std::string contents;
++  ASSERT_TRUE(android::base::ReadFileToString(core_oat_location, &contents)) << core_oat_location;
++  ASSERT_GE(contents.size(), sizeof(Elf64_Ehdr));
++  const Elf64_Ehdr* ehdr = reinterpret_cast<const Elf64_Ehdr*>(contents.data());
++  if (ehdr->e_ident[EI_CLASS] != ELFCLASS64) {
++    GTEST_SKIP() << "Needs a 64-bit core oat file";
++  }
++  ScratchFile scratch;
++  ASSERT_TRUE(android::base::WriteStringToFd(contents, scratch.GetFd()));
++
++  // The PT_LOAD header that ends last decides the reservation size. Growing it after the
++  // reservation exists puts the segment past its end.
++  off_t memsz_offset = -1;
++  Elf64_Xword original_memsz = 0;
++  Elf64_Addr max_end = 0;
++  for (size_t i = 0; i < ehdr->e_phnum; ++i) {
++    size_t offset = ehdr->e_phoff + i * ehdr->e_phentsize;
++    ASSERT_LE(offset + sizeof(Elf64_Phdr), contents.size());
++    const Elf64_Phdr* phdr = reinterpret_cast<const Elf64_Phdr*>(contents.data() + offset);
++    if (phdr->p_type == PT_LOAD && phdr->p_vaddr + phdr->p_memsz >= max_end) {
++      max_end = phdr->p_vaddr + phdr->p_memsz;
++      memsz_offset = static_cast<off_t>(offset + offsetof(Elf64_Phdr, p_memsz));
++      original_memsz = phdr->p_memsz;
++    }
++  }
++  ASSERT_NE(memsz_offset, -1);
++  const Elf64_Xword grown_memsz = original_memsz + 16 * kElfSegmentAlignment;
++
++  std::atomic<bool> stop(false);
++  std::thread writer([&]() {
++    const int fd = scratch.GetFd();
++    while (!stop.load(std::memory_order_relaxed)) {
++      for (Elf64_Xword memsz : {grown_memsz, original_memsz}) {
++        CHECK_EQ(TEMP_FAILURE_RETRY(pwrite(fd, &memsz, sizeof(memsz), memsz_offset)),
++                 static_cast<ssize_t>(sizeof(memsz)));
++      }
++    }
++  });
++
++  size_t refused = 0;
++  size_t loaded = 0;
++  size_t unaligned = 0;
++  size_t other_failures = 0;
++  std::string other_error;
++  const uint64_t deadline = NanoTime() + UINT64_C(30) * 1000 * 1000 * 1000;
++  while (refused < 10 && NanoTime() < deadline) {
++    std::unique_ptr<File> file(OS::OpenFileForReading(scratch.GetFilename().c_str()));
++    ASSERT_TRUE(file != nullptr);
++    std::string error_msg;
++    std::unique_ptr<ElfFile> elf_file(ElfFile::Open(file.get(), /*low_4gb=*/false, &error_msg));
++    if (elf_file == nullptr) {
++      ++other_failures;
++      other_error = error_msg;
++      continue;
++    }
++    if (elf_file->Load(/*executable=*/false, /*low_4gb=*/false, /*reservation=*/nullptr,
++                       &error_msg)) {
++      ++loaded;
++    } else if (error_msg.find("exceeds reservation size") != std::string::npos) {
++      ++refused;
++    } else if (error_msg.find("Unsupported unaligned p_filesz < p_memsz") != std::string::npos) {
++      // A grown header seen by both passes, refused before anything is mapped
++      ++unaligned;
++    } else {
++      ++other_failures;
++      other_error = error_msg;
++    }
++  }
++  stop.store(true, std::memory_order_relaxed);
++  writer.join();
++
++  LOG(INFO) << "ElfLoadRefusesSegmentChangedAfterReservation: refused " << refused << ", loaded "
++            << loaded << ", unaligned " << unaligned << ", other " << other_failures;
++  EXPECT_EQ(other_failures, 0u) << other_error;
++  EXPECT_GE(refused, 1u) << "the changed segment was never refused, loaded " << loaded;
++}
++
+ class RuntimeInitMetricsDefaultTest : public CommonRuntimeTest {};
+ 
+ TEST_F(RuntimeInitMetricsDefaultTest, MetricsAreNotInitialized) {

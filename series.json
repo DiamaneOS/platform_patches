@@ -5864,32 +5864,40 @@
       "id": "0138",
       "project": "frameworks/base",
       "file": "patches/frameworks/base/0138-visual-query-open-file-confined.patch",
-      "sha256": "6d1264126feea7cf96f82060d2ec75d3fbd8dcdb8b626798924a550884f36a6d",
+      "sha256": "8fcf42f838a458a54efc4d3498506c8c7d3254d125c48e543ddf5ac064440750",
       "title": "Confine visual query file opens to the internal files directory",
       "kind": "fix",
       "files": {
         "core/java/android/service/voice/VisualQueryDetector.java": [
           "100644 5c313a2aafadae74a1e50fc06392a12896840e04",
           "100644 bf1bccaea83261cdbdce28e950f75d247e4e56c9"
+        ],
+        "core/tests/coretests/src/android/service/voice/VisualQueryDetectorTest.java": [
+          null,
+          "100644 a7f2c89dc194f31f13ed54ba8d8d1750f6585b14"
         ]
       },
-      "test": "A visual query detection service requesting ../shared_prefs/x or a symlink that points outside files/ gets a null descriptor and a 'Rejecting' log line. A plain file in files/ still opens. The path is only reachable with an installed assistant that holds the hotword detection permission",
+      "test": "VisualQueryDetectorTest passes: a plain file in files/ opens, and ../ paths, absolute paths and symlinks that point outside files/ get a null descriptor. The path is only reachable with an installed assistant that holds the hotword detection permission",
       "drop_when": "Upstream VisualQueryDetector checks onOpenFile paths"
     },
     {
       "id": "0139",
       "project": "frameworks/base",
       "file": "patches/frameworks/base/0139-forwarder-inner-intent-creator-token.patch",
-      "sha256": "67709bee40064ce512759d8d68bcd825a9fbe4d49d5a80fe207119416d621c0e",
+      "sha256": "7603dffc8344df8772929ba33a1f45fa5a017111b1d0e7c2dad26ec4e8bf8869",
       "title": "Refresh the creator token of the sanitized chooser target intent",
       "kind": "fix",
       "files": {
         "core/java/com/android/internal/app/IntentForwarderActivity.java": [
           "100644 27cc9c51e4d8587db2d021b4130d9f16dc373bde",
           "100644 119e9fcc04934a4215e1e916369eaf8bea1e429b"
+        ],
+        "core/tests/coretests/src/com/android/internal/app/IntentForwarderActivityTest.java": [
+          "100644 39a115984cb8728f4971e64001383e3daace21e1",
+          "100644 7312ab5a34321ac293a16c18e8093e4ec1cc5fb2"
         ]
       },
-      "test": "Share from a work profile app to the personal tab: the chooser opens and the share completes. No IntentRedirect hardening warning for the inner intent in logcat",
+      "test": "Share from a work profile app to the personal tab: the chooser opens and the share completes. No IntentRedirect hardening warning for the inner intent in logcat. IntentForwarderActivityTest launchInSameProfile_chooserIntent_refreshesInnerIntentCreatorToken covers the token refresh",
       "drop_when": "Upstream IntentForwarderActivity refreshes the inner intent token"
     },
     {
@@ -5924,13 +5932,13 @@
       "id": "0141",
       "project": "frameworks/base",
       "file": "patches/frameworks/base/0141-home-controls-selected-panel-only.patch",
-      "sha256": "9ae81a7ac304b615609151b0f59db2c59ec35f80a715787ea04f9ae1d212ddf3",
+      "sha256": "e559817097f1b7551cac94de6b0108897e3d58a145c6302c58f6e39adbd9085e",
       "title": "Show only the selected home controls panel in the dream",
       "kind": "fix",
       "files": {
         "packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt": [
           "100644 f347668aae77860a83e1eb50d2924956ece86511",
-          "100644 9a46cdcd5b849860811285d01a3a0315ce475014"
+          "100644 fb9487598e6a56df2e055e4c46743bf8b6aadbd4"
         ],
         "packages/SystemUI/src/com/android/systemui/dreams/homecontrols/system/domain/interactor/HomeControlsComponentInteractor.kt": [
           "100644 26aa0211cbcaed2ec8fd31ebad12fe972245b528",
@@ -6128,7 +6136,7 @@
       "id": "0150",
       "project": "packages/apps/DocumentsUI",
       "file": "patches/packages/apps/DocumentsUI/0150-documentsui-restricted-storage.patch",
-      "sha256": "71b7b32d94784e794dce89b32b0886378bdf31aa576df078ce8e7460c044790f",
+      "sha256": "23c37af5d3a42e60db63af5cabf7090ec3a4700117f014457f3b047c66156171",
       "title": "Keep restricted storage folders out of stacks, shares and view grants",
       "kind": "fix",
       "files": {
@@ -6156,9 +6164,17 @@
           "100644 5ef8f775f958b567cea2cb520e032c54687f95a3",
           "100644 1d47e748fad8e72019546391752187aab364765a"
         ],
+        "tests/common/com/android/documentsui/testing/TestEnv.java": [
+          "100644 760d17b8ba89715f93fb0f5e81842c31a8f04385",
+          "100644 728256fa0710c4ccd1fb3d72c8308676ae1fa5bf"
+        ],
+        "tests/common/com/android/documentsui/testing/TestModel.java": [
+          "100644 1d362271f8447d46ef09f5afb60e28e88fb9906e",
+          "100644 92f32baae3d2940bf61703b4092f7fbca78085e9"
+        ],
         "tests/unit/com/android/documentsui/files/ActionHandlerTest.java": [
           "100644 21a1d6b5cf48b9f2e83fc59ea745dfc80f86625b",
-          "100644 28744715256040fd4781860c53ea0320b7287a85"
+          "100644 5df194495e2a1073fcde5e43828140bfdada3793"
         ],
         "tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java": [
           "100644 5adaa4d652b43e3ad04a53f39840690a008af3fd",
@@ -6196,16 +6212,20 @@
       "id": "0152",
       "project": "art",
       "file": "patches/art/0152-elf-segment-reservation-check.patch",
-      "sha256": "91e210b5b8845e28abf00ebcd43198961f41c5ab4877770b0ebbabf16d82c0fc",
+      "sha256": "2ca1681317e9832d166c45dd94e34902d2ab5d2f62bcf3a96fd045c7e3d6e6f3",
       "title": "Check ELF segments against the reservation before mapping them",
       "kind": "fix",
       "files": {
         "runtime/oat/elf_file.cc": [
           "100644 c878e926cfc54b954e86a424e282ae78ab7ef30b",
           "100644 6c6674a4fa21ef5ed43e9a2a711abffb2324d9c6"
+        ],
+        "runtime/runtime_test.cc": [
+          "100644 171cb7823920fd51fa33d9039931c39e514514db",
+          "100644 1f4dea0a5557ebef247c3c114ec7cde58bde993f"
         ]
       },
-      "test": "Device boots and apps start (oat files load). An oat file whose PT_LOAD header points outside the reserved range fails to load with 'ELF segment N range ... exceeds reservation size' instead of being mapped. That case needs the file to change between the two reads, so it is checked by reading",
+      "test": "Device boots and apps start (oat files load). art_runtime_tests ElfLoadRefusesSegmentChangedAfterReservation changes a PT_LOAD header between the two reads and expects 'exceeds reservation size' refusals. Without the check the load maps past the reservation and aborts",
       "drop_when": "AOSP art runtime/oat/elf_file.cc ElfFileImpl::Load copies each program header and checks it against the reservation"
     },
     {
@@ -6221,7 +6241,7 @@
           "100644 ac4449c6669f1aa53fcc641edbc079b298fb0458"
         ]
       },
-      "test": "adb bugreport still produces a zip. retrieveBugreport refuses callers other than system with 'UID ... is not allowed to retrieve bugreports' and paths outside /bugreports with 'is not in /bugreports'. Shell cannot reach the dumpstate service, so the refusals are checked by reading",
+      "test": "adb bugreport still produces a zip. retrieveBugreport refuses callers other than system with 'UID ... is not allowed to retrieve bugreports', and paths outside /bugreports, including ../ paths, with 'is not in /bugreports'. Checked with a binder probe run as app, radio, shell and system uids",
       "drop_when": "AOSP DumpstateService::retrieveBugreport checks the calling uid and that the file is inside bugreport_internal_dir_"
     },
     {

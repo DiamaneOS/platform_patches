@@ -361,8 +361,46 @@ index 5ef8f775f958b567cea2cb520e032c54687f95a3..1d47e748fad8e72019546391752187aa
      @Override
      public final void startActivity(Intent intent) {
          if (throwOnStartActivity) {
+diff --git a/tests/common/com/android/documentsui/testing/TestEnv.java b/tests/common/com/android/documentsui/testing/TestEnv.java
+index 760d17b8ba89715f93fb0f5e81842c31a8f04385..728256fa0710c4ccd1fb3d72c8308676ae1fa5bf 100644
+--- a/tests/common/com/android/documentsui/testing/TestEnv.java
++++ b/tests/common/com/android/documentsui/testing/TestEnv.java
+@@ -213,7 +213,8 @@ public class TestEnv {
+ 
+     public void populateStack() {
+         DocumentInfo rootDoc = model.getDocument(
+-                ModelId.build(model.mUserId, TestProvidersAccess.HOME.authority, "1"));
++                ModelId.build(
++                        model.mUserId, TestProvidersAccess.HOME.authority, FOLDER_0.documentId));
+ 
+         // These are test setup quick checks, not test assertions.
+         assert rootDoc != null;
+diff --git a/tests/common/com/android/documentsui/testing/TestModel.java b/tests/common/com/android/documentsui/testing/TestModel.java
+index 1d362271f8447d46ef09f5afb60e28e88fb9906e..92f32baae3d2940bf61703b4092f7fbca78085e9 100644
+--- a/tests/common/com/android/documentsui/testing/TestModel.java
++++ b/tests/common/com/android/documentsui/testing/TestModel.java
+@@ -28,6 +28,7 @@ import com.android.documentsui.DirectoryResult;
+ import com.android.documentsui.Model;
+ import com.android.documentsui.base.DocumentInfo;
+ import com.android.documentsui.base.Features;
++import com.android.documentsui.base.Providers;
+ import com.android.documentsui.base.UserId;
+ import com.android.documentsui.roots.RootCursorWrapper;
+ 
+@@ -125,7 +126,10 @@ public class TestModel extends Model {
+         DocumentInfo doc = new DocumentInfo();
+         doc.userId = userId;
+         doc.authority = mAuthority;
+-        doc.documentId = Integer.toString(++mLastId);
++        // External storage document ids always carry a root tag, and DocumentsUI treats one
++        // without it as unresolvable
++        final String id = Integer.toString(++mLastId);
++        doc.documentId = Providers.AUTHORITY_STORAGE.equals(mAuthority) ? "primary:" + id : id;
+         doc.derivedUri = DocumentsContract.buildDocumentUri(doc.authority, doc.documentId);
+         doc.displayName = name;
+         doc.mimeType = mimeType;
 diff --git a/tests/unit/com/android/documentsui/files/ActionHandlerTest.java b/tests/unit/com/android/documentsui/files/ActionHandlerTest.java
-index 21a1d6b5cf48b9f2e83fc59ea745dfc80f86625b..28744715256040fd4781860c53ea0320b7287a85 100644
+index 21a1d6b5cf48b9f2e83fc59ea745dfc80f86625b..5df194495e2a1073fcde5e43828140bfdada3793 100644
 --- a/tests/unit/com/android/documentsui/files/ActionHandlerTest.java
 +++ b/tests/unit/com/android/documentsui/files/ActionHandlerTest.java
 @@ -690,6 +690,22 @@ public class ActionHandlerTest {
@@ -414,6 +452,16 @@ index 21a1d6b5cf48b9f2e83fc59ea745dfc80f86625b..28744715256040fd4781860c53ea0320
      @Test
      public void testInitLocation_RestoresIfStackIsLoaded() throws Exception {
          mEnv.state.stack.changeRoot(TestProvidersAccess.DOWNLOADS);
+@@ -1186,7 +1216,8 @@ public class ActionHandlerTest {
+         refreshAnswer = false;
+         mEnv.populateStack();
+         mHandler.refreshDocument(mEnv.model.getDocument(
+-                ModelId.build(mEnv.model.mUserId, TestProvidersAccess.HOME.authority, "1")),
++                ModelId.build(mEnv.model.mUserId, TestProvidersAccess.HOME.authority,
++                        TestEnv.FOLDER_0.documentId)),
+                 (boolean answer) -> {
+                     refreshAnswer = answer;
+                 });
 diff --git a/tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java b/tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java
 index 5adaa4d652b43e3ad04a53f39840690a008af3fd..e66f84e71bcc92f334790ec35cd996e874cfb7a8 100644
 --- a/tests/unit/com/android/documentsui/files/QuickViewIntentBuilderTest.java

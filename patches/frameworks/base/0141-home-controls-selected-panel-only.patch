@@ -1,8 +1,8 @@
 diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt
-index f347668aae77860a83e1eb50d2924956ece86511..9a46cdcd5b849860811285d01a3a0315ce475014 100644
+index f347668aae77860a83e1eb50d2924956ece86511..fb9487598e6a56df2e055e4c46743bf8b6aadbd4 100644
 --- a/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt
 +++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/dreams/homecontrols/HomeControlsComponentInteractorTest.kt
-@@ -94,6 +94,18 @@ class HomeControlsComponentInteractorTest : SysuiTestCase() {
+@@ -94,6 +94,20 @@ class HomeControlsComponentInteractorTest : SysuiTestCase() {
              }
          }
  
@@ -13,6 +13,8 @@ index f347668aae77860a83e1eb50d2924956ece86511..9a46cdcd5b849860811285d01a3a0315
 +                setActiveUser(PRIMARY_USER)
 +                authorizedPanelsRepository.addAuthorizedPanels(setOf(TEST_PACKAGE))
 +                val actualValue by collectLastValue(underTest.panelComponent)
++                // Let the interactor start listening before the services update
++                runCurrent()
 +                runServicesUpdate()
 +                assertThat(actualValue).isNull()
 +            }
