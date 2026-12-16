@@ -4797,26 +4797,6 @@
       "drop_when": "MediaProvider sends FWL_VKEY_A for select all upstream"
     },
     {
-      "id": "0085",
-      "project": "packages/modules/Bluetooth",
-      "file": "patches/packages/modules/Bluetooth/0085-bluetooth-ag-sdp-lifetime.patch",
-      "sha256": "8169a743a05bc4b96ab42be839a13b592b4b9a374127ccdc647a531f1d1033e5",
-      "title": "Cancel audio gateway service discovery when the RFCOMM link closes",
-      "kind": "fix",
-      "files": {
-        "system/bta/ag/bta_ag_act.cc": [
-          "100644 a3f16af1da8b836e268b4c8e7cbe1be1458ac60d",
-          "100644 beb384f5f93b92be145ec613d22202a5377b1c12"
-        ],
-        "system/bta/ag/bta_ag_sdp.cc": [
-          "100644 6f7bd8b866ead34427d438f0eaaefc88af601998",
-          "100644 d3c83cdb25c2d40f33bd73be147cca01d116416e"
-        ]
-      },
-      "test": "A headset connects, disconnects and reconnects during call setup with call audio on it each time, and the log shows no SDP result after a close",
-      "drop_when": "The audio gateway cancels its SDP search on RFCOMM close upstream"
-    },
-    {
       "id": "0086",
       "project": "frameworks/base",
       "file": "patches/frameworks/base/0086-long-counter-parcel-state-count.patch",
