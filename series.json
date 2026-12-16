@@ -5905,7 +5905,7 @@
           "100644 20d360fc973c36dcc186185026d53b83483df8ce"
         ]
       },
-      "test": "adb shell am broadcast -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG -p com.android.systemui --es package_name com.android.settings is refused (permission denial in logcat, no dialog). Settings > Sound media output and the media controls output chip still open the dialog. Needs the Settings commit that sends LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL",
+      "test": "A LAUNCH_MEDIA_OUTPUT_DIALOG broadcast to com.android.systemui from an app without MODIFY_AUDIO_ROUTING is refused (Permission Denial in dumpsys activity broadcasts history, no dialog). The shell holds the permission, so adb shell am broadcast still opens it, and the decode client device tests open it with the shell's permission. Settings > Sound media output and the media controls output chip still open the dialog. Needs the Settings commit that sends LAUNCH_MEDIA_OUTPUT_DIALOG_INTERNAL",
       "drop_when": "Upstream SystemUI protects MediaOutputDialogReceiver with MODIFY_AUDIO_ROUTING"
     },
     {
