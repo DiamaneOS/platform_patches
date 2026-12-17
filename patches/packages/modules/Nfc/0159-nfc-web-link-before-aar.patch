@@ -1,0 +1,133 @@
+diff --git a/NfcNci/src/com/android/nfc/NfcDispatcher.java b/NfcNci/src/com/android/nfc/NfcDispatcher.java
+index 648e17a5c7319bf9bb2f555f085549674fd8b8c8..fa5cf60d4976c81227a47c5d7f656cb6f9d58da3 100644
+--- a/NfcNci/src/com/android/nfc/NfcDispatcher.java
++++ b/NfcNci/src/com/android/nfc/NfcDispatcher.java
+@@ -338,6 +338,8 @@ class NfcDispatcher {
+ 
+         public Intent setNdefIntent() {
+             intent.setAction(NfcAdapter.ACTION_NDEF_DISCOVERED);
++            intent.removeCategory(Intent.CATEGORY_DEFAULT);
++            intent.removeCategory(Intent.CATEGORY_BROWSABLE);
+             if (ndefUri != null) {
+                 intent.setData(ndefUri);
+                 return intent;
+@@ -366,6 +368,8 @@ class NfcDispatcher {
+             intent.setData(null);
+             intent.setType(null);
+             intent.setAction(NfcAdapter.ACTION_TECH_DISCOVERED);
++            intent.removeCategory(Intent.CATEGORY_DEFAULT);
++            intent.removeCategory(Intent.CATEGORY_BROWSABLE);
+             return intent;
+         }
+ 
+@@ -373,6 +377,8 @@ class NfcDispatcher {
+             intent.setData(null);
+             intent.setType(null);
+             intent.setAction(NfcAdapter.ACTION_TAG_DISCOVERED);
++            intent.removeCategory(Intent.CATEGORY_DEFAULT);
++            intent.removeCategory(Intent.CATEGORY_BROWSABLE);
+             return intent;
+         }
+ 
+@@ -1140,23 +1146,6 @@ class NfcDispatcher {
+             Log.d(TAG, "tryNdef: message: " + message.toString());
+         }
+ 
+-        // Try to start AAR activity (OEM proprietary format) with matching filter
+-        List<String> oemPackages = extractOemPackages(message);
+-        if (oemPackages.size() > 0) {
+-            return tryActivityOrLaunchAppStore(dispatch, oemPackages, false, provisioningOnly);
+-        }
+-
+-        // Try to start AAR activity with matching filter
+-        List<String> aarPackages = extractAarPackages(message);
+-        if (aarPackages.size() > 0) {
+-            return tryActivityOrLaunchAppStore(dispatch, aarPackages, true, provisioningOnly);
+-        }
+-
+-        List<UserHandle> luh = dispatch.getCurrentActiveUserHandles();
+-
+-        // regular launch
+-        dispatch.intent.setPackage(null);
+-
+         if (dispatch.isWebIntent()) {
+             dispatch.setViewIntent();
+             // Require confirmation for each scanned web link, including App Links.
+@@ -1174,8 +1163,26 @@ class NfcDispatcher {
+                 }
+                 return false;
+             }
++            dispatch.setNdefIntent();
+         }
+ 
++        // Try to start AAR activity (OEM proprietary format) with matching filter
++        List<String> oemPackages = extractOemPackages(message);
++        if (oemPackages.size() > 0) {
++            return tryActivityOrLaunchAppStore(dispatch, oemPackages, false, provisioningOnly);
++        }
++
++        // Try to start AAR activity with matching filter
++        List<String> aarPackages = extractAarPackages(message);
++        if (aarPackages.size() > 0) {
++            return tryActivityOrLaunchAppStore(dispatch, aarPackages, true, provisioningOnly);
++        }
++
++        List<UserHandle> luh = dispatch.getCurrentActiveUserHandles();
++
++        // regular launch
++        dispatch.intent.setPackage(null);
++
+         for (UserHandle uh : luh) {
+             try {
+                 PackageManager pm =
+diff --git a/NfcNci/tests/unit/src/com/android/nfc/NfcDispatcherTest.java b/NfcNci/tests/unit/src/com/android/nfc/NfcDispatcherTest.java
+index 686dee4babf8eabbd728d91b8daf38650f5bacc2..a7cca83bee6f2e22b0a41a1022be97990765474d 100644
+--- a/NfcNci/tests/unit/src/com/android/nfc/NfcDispatcherTest.java
++++ b/NfcNci/tests/unit/src/com/android/nfc/NfcDispatcherTest.java
+@@ -637,6 +637,46 @@ public final class NfcDispatcherTest {
+         verify(mMockContext, never()).startActivityAsUser(any(Intent.class), any());
+     }
+ 
++    @Test
++    public void testTryNdef_webLinkWithAar_requiresConfirmation() throws Exception {
++        String url = "https://www.example.com/path";
++        NdefMessage message =
++                new NdefMessage(
++                        NdefRecord.createUri(url),
++                        NdefRecord.createApplicationRecord("com.example.app"));
++        Tag tag = mock(Tag.class);
++        ResolveInfo handler = createResolveInfo("com.example.app", "LinkActivity", 10001);
++        when(mUserManager.getEnabledProfiles()).thenReturn(List.of(UserHandle.SYSTEM));
++        when(mPackageManager.queryIntentActivitiesAsUser(any(Intent.class), any(), any()))
++                .thenReturn(List.of(handler));
++
++        NfcDispatcher.DispatchInfo dispatch =
++                new NfcDispatcher.DispatchInfo(mMockContext, mNfcInjector, tag, message);
++        PendingIntent openLink = mock(PendingIntent.class);
++        when(PendingIntent.getActivity(eq(mMockContext), eq(0), eq(dispatch.rootIntent), anyInt()))
++                .thenReturn(openLink);
++
++        assertThat(mNfcDispatcher.tryNdef(dispatch, message)).isTrue();
++        verify(mNfcInjector).createNfcWeblinkNotification(mMockContext, url, openLink);
++        verify(mNfcWeblinkNotification).startNotification();
++        verify(mMockContext, never()).startActivityAsUser(any(Intent.class), any());
++    }
++
++    @Test
++    public void testDispatchIntents_dropViewCategories() {
++        Tag tag = mock(Tag.class);
++        NdefMessage message = new NdefMessage(NdefRecord.createUri("https://www.example.com"));
++        NfcDispatcher.DispatchInfo dispatch =
++                new NfcDispatcher.DispatchInfo(mMockContext, mNfcInjector, tag, message);
++
++        dispatch.setViewIntent();
++        assertThat(dispatch.setNdefIntent().getCategories()).isNull();
++        dispatch.setViewIntent();
++        assertThat(dispatch.setTechIntent().getCategories()).isNull();
++        dispatch.setViewIntent();
++        assertThat(dispatch.setTagIntent().getCategories()).isNull();
++    }
++
+     @Test
+     public void testTryStartActivity() {
+         when(mResources.getBoolean(eq(R.bool.tag_intent_app_pref_supported))).thenReturn(true);

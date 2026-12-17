@@ -1,0 +1,113 @@
+diff --git a/src/java/com/android/internal/telephony/VisualVoicemailSmsFilter.java b/src/java/com/android/internal/telephony/VisualVoicemailSmsFilter.java
+index 1b277b724d37b0e9667697e1dabd7d336355956c..8dac3af19ddd69d4f1ea627cac1ea9f9162af88f 100644
+--- a/src/java/com/android/internal/telephony/VisualVoicemailSmsFilter.java
++++ b/src/java/com/android/internal/telephony/VisualVoicemailSmsFilter.java
+@@ -30,6 +30,7 @@ import android.telephony.SubscriptionManager;
+ import android.telephony.TelephonyManager;
+ import android.telephony.VisualVoicemailSms;
+ import android.telephony.VisualVoicemailSmsFilterSettings;
++import android.text.TextUtils;
+ import android.util.ArrayMap;
+ import android.util.Log;
+ 
+@@ -355,8 +356,39 @@ public class VisualVoicemailSmsFilter {
+             return false;
+         }
+ 
++        final String originatingAddress = message.getOriginatingAddress();
++        if (TextUtils.isEmpty(originatingAddress)) {
++            Log.w(TAG, "Rejecting empty originating address");
++            return false;
++        }
++        final SmsMessageBase wrappedMessage = message.mWrappedSmsMessage;
++        if (wrappedMessage != null && wrappedMessage.mOriginatingAddress != null
++                && wrappedMessage.mOriginatingAddress.isAlphanumeric()) {
++            Log.w(TAG, "Rejecting alphanumeric originating address");
++            return false;
++        }
++        // Only accept a plain number with an optional leading '+'.
++        final int start = originatingAddress.charAt(0) == '+' ? 1 : 0;
++        if (start == originatingAddress.length()) {
++            Log.w(TAG, "Rejecting invalid originating address");
++            return false;
++        }
++        for (int i = start; i < originatingAddress.length(); i++) {
++            if (!PhoneNumberUtils.isISODigit(originatingAddress.charAt(i))) {
++                Log.w(TAG, "Rejecting invalid originating address");
++                return false;
++            }
++        }
++
++        if (numbers == null) {
++            return false;
++        }
+         for (String number : numbers) {
+-            if (PhoneNumberUtils.compare(number, message.getOriginatingAddress())) {
++            // Skip numbers with the wild character, which would match any digit.
++            if (TextUtils.isEmpty(number) || number.indexOf(PhoneNumberUtils.WILD) >= 0) {
++                continue;
++            }
++            if (PhoneNumberUtils.compare(number, originatingAddress)) {
+                 return true;
+             }
+         }
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/VisualVoicemailSmsFilterTest.java b/tests/telephonytests/src/com/android/internal/telephony/VisualVoicemailSmsFilterTest.java
+index df094ce6136828a1f67c4880f78787eb93c548ed..86a6237baa59bcd78a7abb02ca1ece53ffcc7615 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/VisualVoicemailSmsFilterTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/VisualVoicemailSmsFilterTest.java
+@@ -34,6 +34,7 @@ import org.junit.After;
+ import org.junit.Before;
+ import org.mockito.Mockito;
+ 
++import java.io.ByteArrayOutputStream;
+ import java.util.Arrays;
+ 
+ /**
+@@ -160,6 +161,24 @@ public class VisualVoicemailSmsFilterTest extends TestCase {
+                 .filter(mContext, SYNC_PDU, SmsConstants.FORMAT_3GPP, 0, 0));
+     }
+ 
++    public void testOriginatingNumber_alphanumericMatch_notFiltered() {
++        setSettings(
++                new VisualVoicemailSmsFilterSettings.Builder().setOriginatingNumbers(
++                        Arrays.asList("129")
++                ).build());
++        assertFalse(VisualVoicemailSmsFilter
++                .filter(mContext, alphanumericSyncPdu(), SmsConstants.FORMAT_3GPP, 0, 0));
++    }
++
++    public void testOriginatingNumber_wildcardNumber_notFiltered() {
++        setSettings(
++                new VisualVoicemailSmsFilterSettings.Builder().setOriginatingNumbers(
++                        Arrays.asList("1N9")
++                ).build());
++        assertFalse(VisualVoicemailSmsFilter
++                .filter(mContext, SYNC_PDU, SmsConstants.FORMAT_3GPP, 0, 0));
++    }
++
+     public void testOriginatingNumber_mismatch_notFiltered() {
+         setSettings(
+                 new VisualVoicemailSmsFilterSettings.Builder().setOriginatingNumbers(
+@@ -200,6 +219,22 @@ public class VisualVoicemailSmsFilterTest extends TestCase {
+                 .filter(mContext, SYNC_PDU, SmsConstants.FORMAT_3GPP, 456, 0));
+     }
+ 
++    /**
++     * Returns {@link #SYNC_PDU} with the originating address "129" sent as alphanumeric text
++     * instead of as a number.
++     */
++    private static byte[][] alphanumericSyncPdu() {
++        final byte[] pdu = SYNC_PDU[0];
++        // Length in semi-octets, alphanumeric type of address, "129" in packed GSM 7-bit.
++        final byte[] address = {(byte) 0x06, (byte) 0xD0, (byte) 0x31, (byte) 0x59, (byte) 0x0E};
++        final ByteArrayOutputStream out = new ByteArrayOutputStream();
++        // Keep the service center address and the first octet, replace the numeric address.
++        out.write(pdu, 0, 9);
++        out.write(address, 0, address.length);
++        out.write(pdu, 13, pdu.length - 13);
++        return new byte[][] {out.toByteArray()};
++    }
++
+     private void setSettings(VisualVoicemailSmsFilterSettings settings) {
+         when(mTelephonyManager.getActiveVisualVoicemailSmsFilterSettings(anyInt()))
+                 .thenReturn(settings);

@@ -1,0 +1,80 @@
+diff --git a/services/core/java/com/android/server/pm/SharedLibrariesImpl.java b/services/core/java/com/android/server/pm/SharedLibrariesImpl.java
+index b3c70e8d51ca9c8599b67581b06eaec82d876fca..61e22769e178cdc9564fbdac8ed17dff1fa0b4bc 100644
+--- a/services/core/java/com/android/server/pm/SharedLibrariesImpl.java
++++ b/services/core/java/com/android/server/pm/SharedLibrariesImpl.java
+@@ -462,20 +462,22 @@ public final class SharedLibrariesImpl implements SharedLibrariesRead, Watchable
+             if (pkg.getSdkLibraryName() != null) {
+                 SharedLibraryInfo definedLibrary = getSharedLibraryInfo(
+                         pkg.getSdkLibraryName(), pkg.getSdkLibVersionMajor());
+-                if (definedLibrary != null) {
++                if (isLibraryOwnedByPackage(
++                        definedLibrary, pkg, SharedLibraryInfo.TYPE_SDK_PACKAGE)) {
+                     action.accept(definedLibrary, libInfo);
+                 }
+             } else if (pkg.getStaticSharedLibraryName() != null) {
+                 SharedLibraryInfo definedLibrary = getSharedLibraryInfo(
+                         pkg.getStaticSharedLibraryName(), pkg.getStaticSharedLibraryVersion());
+-                if (definedLibrary != null) {
++                if (isLibraryOwnedByPackage(definedLibrary, pkg, SharedLibraryInfo.TYPE_STATIC)) {
+                     action.accept(definedLibrary, libInfo);
+                 }
+             } else {
+                 for (String libraryName : pkg.getLibraryNames()) {
+                     SharedLibraryInfo definedLibrary = getSharedLibraryInfo(
+                             libraryName, SharedLibraryInfo.VERSION_UNDEFINED);
+-                    if (definedLibrary != null) {
++                    if (isLibraryOwnedByPackage(
++                            definedLibrary, pkg, SharedLibraryInfo.TYPE_DYNAMIC)) {
+                         action.accept(definedLibrary, libInfo);
+                     }
+                 }
+@@ -483,6 +485,18 @@ public final class SharedLibrariesImpl implements SharedLibrariesRead, Watchable
+         }
+     }
+ 
++    /**
++     * Returns whether {@code libInfo} is a library of the given type defined by {@code pkg}, so
++     * that a package declaring the name of a library it does not own cannot change it.
++     */
++    private static boolean isLibraryOwnedByPackage(@Nullable SharedLibraryInfo libInfo,
++            @NonNull AndroidPackage pkg, int type) {
++        return libInfo != null
++                && libInfo.getType() == type
++                && libInfo.getPackageName() != null
++                && libInfo.getPackageName().equals(pkg.getPackageName());
++    }
++
+     /**
+      * Adds shared library {@code libInfo}'s self code paths and using library files to the list
+      * {@code usesLibraryFiles}. Also, adds the dependencies to the shared libraries that are
+diff --git a/services/tests/mockingservicestests/src/com/android/server/pm/SharedLibrariesImplTest.kt b/services/tests/mockingservicestests/src/com/android/server/pm/SharedLibrariesImplTest.kt
+index 36d4afda2dd99a0013c118f347f76345df6d1cb3..83a398241793ed19bd014fd8e81ccc97caa330cf 100644
+--- a/services/tests/mockingservicestests/src/com/android/server/pm/SharedLibrariesImplTest.kt
++++ b/services/tests/mockingservicestests/src/com/android/server/pm/SharedLibrariesImplTest.kt
+@@ -334,6 +334,26 @@ class SharedLibrariesImplTest {
+             .contains(apkPath(STATIC_LIB_DECLARING_PACKAGE_NAME))
+     }
+ 
++    @Test
++    fun updateSharedLibraries_withPackageNotOwningLibrary_keepsLibraryDependencies() {
++        val dynamicLib =
++            mSharedLibrariesImpl.getSharedLibraryInfo(DYNAMIC_LIB_NAME, VERSION_UNDEFINED)!!
++        val builtinLib = libOfBuiltin(BUILTIN_LIB_NAME)
++        dynamicLib.addDependency(builtinLib)
++        // A package that declares the name of a library defined by another package.
++        val pair = createBasicAndroidPackage(
++            TEST_LIB_PACKAGE_NAME, 1L, libraries = arrayOf(DYNAMIC_LIB_NAME))
++        val pkg = (pair.second.apply { isSystem = true } as ParsedPackage).hideAsFinal()
++        val packageSetting = mMockSystem.system()
++            .createBasicSettingBuilder(pair.first.parentFile, pkg)
++            .setPkgFlags(ApplicationInfo.FLAG_SYSTEM).build()
++
++        mSharedLibrariesImpl.updateSharedLibraries(pkg, packageSetting,
++                null /* changingLib */, null /* changingLibSetting */, mExistingPackages)
++
++        assertThat(dynamicLib.dependencies).containsExactly(builtinLib)
++    }
++
+     @Test
+     fun updateAllSharedLibraries() {
+         mExistingPackages.forEach {

@@ -1,0 +1,95 @@
+diff --git a/libnfc-nci/src/nfc/tags/rw_i93.cc b/libnfc-nci/src/nfc/tags/rw_i93.cc
+index 04bfb208cbb9feaace85fdb2c58c54fc907674a4..317898bf323e0c926254ad29d19c7d31662849a8 100644
+--- a/libnfc-nci/src/nfc/tags/rw_i93.cc
++++ b/libnfc-nci/src/nfc/tags/rw_i93.cc
+@@ -2389,7 +2389,7 @@ void rw_i93_sm_update_ndef(NFC_HDR* p_resp) {
+       /* get offset of length field */
+       length_offset = (p_i93->ndef_tlv_start_offset + 1) % p_i93->block_size;
+ 
+-      if (length < length_offset) {
++      if (length <= length_offset) {
+         android_errorWriteLog(0x534e4554, "122320256");
+         rw_i93_handle_error(NFC_STATUS_FAILED);
+         return;
+@@ -2408,7 +2408,7 @@ void rw_i93_sm_update_ndef(NFC_HDR* p_resp) {
+ 
+         /* write the first part of NDEF in the same block */
+         for (; xx < p_i93->block_size; xx++) {
+-          if (xx > length || p_i93->rw_length > p_i93->ndef_length) {
++          if (xx >= length || p_i93->rw_length > p_i93->ndef_length) {
+             android_errorWriteLog(0x534e4554, "122320256");
+             rw_i93_handle_error(NFC_STATUS_FAILED);
+             return;
+@@ -2562,7 +2562,7 @@ void rw_i93_sm_update_ndef(NFC_HDR* p_resp) {
+ 
+           /* update length field within the read block */
+           for (xx = length_offset; xx < p_i93->block_size; xx++) {
+-            if (xx > length) {
++            if (xx >= length) {
+               android_errorWriteLog(0x534e4554, "122320256");
+               rw_i93_handle_error(NFC_STATUS_FAILED);
+               return;
+diff --git a/libnfc-nci/src/nfc/tags/rw_t5t.cc b/libnfc-nci/src/nfc/tags/rw_t5t.cc
+index 0d24d5b043c0c799e63cf59ed82d5219493c3184..8c571c3e0a6adfdc484289fc1e10b5f7aecb68f0 100644
+--- a/libnfc-nci/src/nfc/tags/rw_t5t.cc
++++ b/libnfc-nci/src/nfc/tags/rw_t5t.cc
+@@ -553,7 +553,7 @@ void rw_t5t_sm_update_ndef(NFC_HDR* p_resp) {
+       /* get offset of length field */
+       length_offset = (p_i93->ndef_tlv_start_offset + 1) % p_i93->block_size;
+ 
+-      if (length < length_offset) {
++      if (length <= length_offset) {
+         android_errorWriteLog(0x534e4554, "122320256");
+         rw_i93_handle_error(NFC_STATUS_FAILED);
+         return;
+@@ -578,7 +578,7 @@ void rw_t5t_sm_update_ndef(NFC_HDR* p_resp) {
+ 
+         /* write the first part of NDEF in the same block */
+         for (; xx < p_i93->block_size; xx++) {
+-          if (xx > length || p_i93->rw_length > p_i93->ndef_length) {
++          if (xx >= length || p_i93->rw_length > p_i93->ndef_length) {
+             android_errorWriteLog(0x534e4554, "122320256");
+             rw_i93_handle_error(NFC_STATUS_FAILED);
+             return;
+@@ -756,7 +756,7 @@ void rw_t5t_sm_update_ndef(NFC_HDR* p_resp) {
+ 
+           /* update length field within the read block */
+           for (xx = length_offset; xx < p_i93->block_size; xx++) {
+-            if (xx > length) {
++            if (xx >= length) {
+               android_errorWriteLog(0x534e4554, "122320256");
+               rw_i93_handle_error(NFC_STATUS_FAILED);
+               return;
+diff --git a/libnfc-nci/tests/src/rw_t5t_test.cc b/libnfc-nci/tests/src/rw_t5t_test.cc
+index 67ade876574aff67070e8af118557c4d84a86109..df715fcd04f65adc731c24f556496ce6ebb085bd 100644
+--- a/libnfc-nci/tests/src/rw_t5t_test.cc
++++ b/libnfc-nci/tests/src/rw_t5t_test.cc
+@@ -147,3 +147,28 @@ TEST_F(RwT5tTest, DetectNDef_WaitCcExt_LengthUnderflow) {
+   rw_t5t_sm_detect_ndef(p_resp);
+   GKI_freebuf(p_resp);
+ }
++
++TEST_F(RwT5tTest, UpdateNDef_ResetLen_LengthFieldPastData) {
++  tRW_I93_CB* p_i93 = &rw_cb.tcb.i93;
++  p_i93->state = RW_I93_STATE_UPDATE_NDEF;
++  p_i93->sub_state = RW_I93_SUBSTATE_RESET_LEN;
++  p_i93->block_size = 4;
++  p_i93->ndef_tlv_start_offset = 0;  // length field at offset 1
++
++  uint16_t buf_size = sizeof(NFC_HDR) + 10;
++  NFC_HDR* p_resp = (NFC_HDR*)GKI_getbuf(buf_size);
++  ASSERT_NE(p_resp, nullptr);
++
++  // Response: flags and a single data byte, so offset 1 is past the data
++  p_resp->len = 2;
++  p_resp->offset = 0;
++  uint8_t* p = (uint8_t*)(p_resp + 1);
++  uint8_t test_data[] = {0x00, 0x03, 0xAA};
++  memcpy(p, test_data, sizeof(test_data));
++
++  EXPECT_CALL(mock_cb_, handler(RW_I93_NDEF_UPDATE_FAIL_EVT, ::testing::_));
++
++  rw_t5t_sm_update_ndef(p_resp);
++  EXPECT_EQ(p[2], 0xAA);
++  GKI_freebuf(p_resp);
++}

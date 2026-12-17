@@ -1,0 +1,26 @@
+diff --git a/source/dng_read_image.cpp b/source/dng_read_image.cpp
+index 265452003bfaf038a6078e4ca2e52ef60e322c18..0ab035dd474cbee909ccf478c796fd512eb0770c 100644
+--- a/source/dng_read_image.cpp
++++ b/source/dng_read_image.cpp
+@@ -2647,6 +2647,21 @@ void dng_read_image::ReadTile (dng_host &host,
+ 							decodedFullTile = true;
+ 							}
+ 
++						else
++							{
++
++							// A failed retry must not go on to the checks
++							// below.
++
++							if (err == Z_MEM_ERROR)
++								{
++								ThrowMemoryFull ();
++								}
++
++							ThrowBadFormat ();
++
++							}
++
+ 						}
+ 
+ 					}

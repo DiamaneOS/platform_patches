@@ -6291,6 +6291,254 @@
       },
       "test": "An app in picture-in-picture whose notification opens a trampoline activity in its own task: the trampoline starts the next activity and it shows inside the pinned window, with no abort line. The same app starting its own activity from the pinned task with no start by another app first is still aborted. BackgroundActivityStartControllerTests, BackgroundLaunchProcessControllerTests, WindowProcessControllerTests and ActivityStarterTests pass",
       "drop_when": "Upstream BackgroundActivityStartController grants a pinned task process a short start window after a start into the task allowed by another eligible caller"
+    },
+    {
+      "id": "0156",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0156-finish-pending-admin-removals.patch",
+      "sha256": "5fd199ec0efbff6003a09c5e620c4ef9f70b55ac17518db3694d3cc2bc8658ff",
+      "title": "Finish device administrator removals that did not complete",
+      "kind": "fix",
+      "files": {
+        "services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyData.java": [
+          "100644 48ab92ff982f4cc3fb48f28ccb17117524130876",
+          "100644 48d90f9600f5d449aaf1a01811577460fe6fd0d7"
+        ],
+        "services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java": [
+          "100644 9acaf815846d9fe692c5feca4a5ec30033b00b99",
+          "100644 17381479a4f1319faf5b6b691562c39cf4b1f657"
+        ],
+        "services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyDataTest.kt": [
+          "100644 ee9a20ce7a44ecb897e4073817f8e9ba6c04a896",
+          "100644 00573859ab119f7131f5bcb4526062e913975ca6"
+        ],
+        "services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java": [
+          "100644 d3d642a9523a23e212722273378c293fe81eb234",
+          "100644 e73cf8ebde7462ba4a56865a69c048b65a719ea0"
+        ]
+      },
+      "test": "FrameworksServicesTests DevicePolicyManagerTest#testRemoveActiveAdmin_adminWithoutReceiver, #testCompletePendingAdminRemovals, #testCompletePendingAdminRemovals_keepsDeviceOwner and DevicePolicyDataTest pass. On the phone: an admin app that disables its own DeviceAdminReceiver is still removed when deactivated in Settings, and an admin whose removal or disable warning was interrupted by a restart is gone after the next boot (dumpsys device_policy shows no pending entries)",
+      "drop_when": "upstream persists pending admin removals and completes them in DevicePolicyManagerService.systemReady"
+    },
+    {
+      "id": "0157",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0157-shared-library-owner-check.patch",
+      "sha256": "45d3f1e55b9104bd0463a1fba8c157a0a15aa276dba2df6d89d2fab0108a6766",
+      "title": "Only update shared libraries that the defining package owns",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/pm/SharedLibrariesImpl.java": [
+          "100644 b3c70e8d51ca9c8599b67581b06eaec82d876fca",
+          "100644 61e22769e178cdc9564fbdac8ed17dff1fa0b4bc"
+        ],
+        "services/tests/mockingservicestests/src/com/android/server/pm/SharedLibrariesImplTest.kt": [
+          "100644 36d4afda2dd99a0013c118f347f76345df6d1cb3",
+          "100644 83a398241793ed19bd014fd8e81ccc97caa330cf"
+        ]
+      },
+      "test": "FrameworksMockingServicesTests SharedLibrariesImplTest passes, including updateSharedLibraries_withPackageNotOwningLibrary_keepsLibraryDependencies. On the phone: apps using static and dynamic shared libraries still start after install and update",
+      "drop_when": "upstream SharedLibrariesImpl.applyDefiningSharedLibraryUpdateLPr checks library type and owning package"
+    },
+    {
+      "id": "0158",
+      "project": "frameworks/opt/telephony",
+      "file": "patches/frameworks/opt/telephony/0158-vvm-sms-numeric-sender.patch",
+      "sha256": "bd010a58f76fabdb3dc6151523e299502b3b8b2d9bf718fccbb146740641a5f8",
+      "title": "Accept visual voicemail SMS only from plain numeric senders",
+      "kind": "fix",
+      "files": {
+        "src/java/com/android/internal/telephony/VisualVoicemailSmsFilter.java": [
+          "100644 1b277b724d37b0e9667697e1dabd7d336355956c",
+          "100644 8dac3af19ddd69d4f1ea627cac1ea9f9162af88f"
+        ],
+        "tests/telephonytests/src/com/android/internal/telephony/VisualVoicemailSmsFilterTest.java": [
+          "100644 df094ce6136828a1f67c4880f78787eb93c548ed",
+          "100644 86a6237baa59bcd78a7abb02ca1ece53ffcc7615"
+        ]
+      },
+      "test": "FrameworksTelephonyTests VisualVoicemailSmsFilterTest passes, including testOriginatingNumber_alphanumericMatch_notFiltered and testOriginatingNumber_wildcardNumber_notFiltered. On the phone: visual voicemail still syncs with the carrier",
+      "drop_when": "upstream VisualVoicemailSmsFilter.isSmsFromNumbers rejects empty, alphanumeric and non-numeric originating addresses"
+    },
+    {
+      "id": "0159",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0159-nfc-web-link-before-aar.patch",
+      "sha256": "c90ed6cf877aec9894f101a563d27c9ec8d0a7f945f3fb84ce60ff630f33ee64",
+      "title": "Ask before opening NFC web links that carry an app record",
+      "kind": "fix",
+      "files": {
+        "NfcNci/src/com/android/nfc/NfcDispatcher.java": [
+          "100644 648e17a5c7319bf9bb2f555f085549674fd8b8c8",
+          "100644 fa5cf60d4976c81227a47c5d7f656cb6f9d58da3"
+        ],
+        "NfcNci/tests/unit/src/com/android/nfc/NfcDispatcherTest.java": [
+          "100644 686dee4babf8eabbd728d91b8daf38650f5bacc2",
+          "100644 a7cca83bee6f2e22b0a41a1022be97990765474d"
+        ]
+      },
+      "test": "Scan a tag with an https URI record plus an Android Application Record for a browser: the web link notification appears and no app opens. NfcDispatcherTest testTryNdef_webLinkWithAar_requiresConfirmation and testDispatchIntents_dropViewCategories pass",
+      "drop_when": "Upstream NfcDispatcher.tryNdef checks web links before OEM and AAR dispatch and the set*Intent methods drop the DEFAULT and BROWSABLE categories"
+    },
+    {
+      "id": "0160",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0160-nfc-t4t-ddo-response-length.patch",
+      "sha256": "779ea4bcdcd393eb3a7d109bf9887e973065f765b67fd3750484394ec58780d3",
+      "title": "Check the DDO response length before reading the T4T length field",
+      "kind": "fix",
+      "files": {
+        "libnfc-nci/src/nfc/tags/rw_t4t.cc": [
+          "100644 a0eeec799978f5661b2deaa4dd82b3a9ddaf35d1",
+          "100644 b251252808e63bbb82c7305cffa47cc63be47ad5"
+        ]
+      },
+      "test": "The existing rw_t4t_test ReadNdef_* cases pass. Reading NDEF from a Type 4 tag still works (phone). By reading for the short replies, which already ended in an error before",
+      "drop_when": "Upstream rw_t4t_sm_read_ndef checks p_r_apdu->len before the 0x53 tag and the 0x81 and 0x82 length forms, and max_read_size before the 0x82 form"
+    },
+    {
+      "id": "0161",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0161-nfc-t4t-nfcee-pending-read-underflow.patch",
+      "sha256": "c8f01f62009b0d9f1f2e3ae6ebf459f192f45d5a6cc81efb6607e07eafdcd951",
+      "title": "Fail a T4T NFCEE pending read shorter than the read size",
+      "kind": "fix",
+      "files": {
+        "libnfc-nci/src/nfc/tags/rw_t4t.cc": [
+          "100644 b251252808e63bbb82c7305cffa47cc63be47ad5",
+          "100644 81ae0d951fa4a9b6f201e3cebd563d838a9ab93e"
+        ],
+        "libnfc-nci/tests/src/rw_t4t_test.cc": [
+          "100644 1d5779a5d47bbe7a660662845fa1efb53a5da48f",
+          "100644 8a1d50453dd0708c301f308cde76dc817a75bbd1"
+        ]
+      },
+      "test": "rw_t4t_test PublicApi_NfceeReadPendingData_ShortRemainder and PublicApi_NfceeFunctions pass",
+      "drop_when": "Upstream RW_T4tNfceeReadPendingData checks rw_length against max_read_size"
+    },
+    {
+      "id": "0162",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0162-nfc-mem-tlv-sum-index.patch",
+      "sha256": "8b973bdbfd596f828c05c789a8f540b04dba6a8505f4cd7cf0ee71eb927b319d",
+      "title": "Index each memory TLV when summing T1T and T2T reserved bytes",
+      "kind": "fix",
+      "files": {
+        "libnfc-nci/src/nfc/tags/rw_t1t_ndef.cc": [
+          "100644 9f95b48e69ecb8e7cb8a58d0897a67e6a4cd9a25",
+          "100644 e824c4cbfe7b70fda8ca2146d4ccbcf05f7d5a5b"
+        ],
+        "libnfc-nci/src/nfc/tags/rw_t2t_ndef.cc": [
+          "100644 ce9a95b19e0414421e63070d6be1ec8ffdcfd8d2",
+          "100644 150ef1757a76b3b029a665c093d1b73da25f94d6"
+        ]
+      },
+      "test": "By reading. Host libnfc-nci-tests still pass (no T1T/T2T test file)",
+      "drop_when": "Upstream rw_t1t_handle_read_rsp and rw_t2t_ntf_tlv_detect_complete index mem_tlv with the loop counter"
+    },
+    {
+      "id": "0163",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0163-nfc-i93-locked-ndef-size.patch",
+      "sha256": "2def7d8ba22025aace1efd1256a82e669fed7326a2ecbf9fa271a0796c49d818",
+      "title": "Compute the I93 NDEF size up to the first locked block in bytes",
+      "kind": "fix",
+      "files": {
+        "libnfc-nci/src/nfc/tags/rw_i93.cc": [
+          "100644 c8870c5fd65c5b110dd81ef1f8da5466a62fd3f9",
+          "100644 920d2af81f76d1bd4deb8673695953b4105346c3"
+        ]
+      },
+      "test": "Scan a locked NXP ICODE SLI or TI Tag-it HF-I tag that holds an NDEF message: NFC keeps running and the tag reads as read-only (phone, if such a tag is at hand). Otherwise by reading",
+      "drop_when": "Upstream rw_i93_sm_detect_ndef computes max_ndef_length as block * block_size - ndef_tlv_start_offset with a clamp"
+    },
+    {
+      "id": "0164",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0164-nfc-i93-read-event-data.patch",
+      "sha256": "484c9fd3f4d95d71ca1732f1aaca1d513b5bd0c715388e20df303918d99ed71b",
+      "title": "Set the I93 read event data when a block holds no NDEF bytes",
+      "kind": "fix",
+      "files": {
+        "libnfc-nci/src/nfc/tags/rw_i93.cc": [
+          "100644 920d2af81f76d1bd4deb8673695953b4105346c3",
+          "100644 04bfb208cbb9feaace85fdb2c58c54fc907674a4"
+        ]
+      },
+      "test": "Reading NDEF from a Type 5 tag still works (phone, if a tag is at hand). Otherwise by reading",
+      "drop_when": "Upstream rw_i93_sm_read_ndef fills rw_data in the no-data branch"
+    },
+    {
+      "id": "0165",
+      "project": "packages/modules/Nfc",
+      "file": "patches/packages/modules/Nfc/0165-nfc-t5t-update-bounds.patch",
+      "sha256": "a8b84f677b0d7bea5dd9199978b1756175951f7d9aacb9664ea2f27bf0baa885",
+      "title": "Keep T5T NDEF length updates inside the received block data",
+      "kind": "fix",
+      "files": {
+        "libnfc-nci/src/nfc/tags/rw_i93.cc": [
+          "100644 04bfb208cbb9feaace85fdb2c58c54fc907674a4",
+          "100644 317898bf323e0c926254ad29d19c7d31662849a8"
+        ],
+        "libnfc-nci/src/nfc/tags/rw_t5t.cc": [
+          "100644 0d24d5b043c0c799e63cf59ed82d5219493c3184",
+          "100644 8c571c3e0a6adfdc484289fc1e10b5f7aecb68f0"
+        ],
+        "libnfc-nci/tests/src/rw_t5t_test.cc": [
+          "100644 67ade876574aff67070e8af118557c4d84a86109",
+          "100644 df715fcd04f65adc731c24f556496ce6ebb085bd"
+        ]
+      },
+      "test": "rw_t5t_test UpdateNDef_ResetLen_LengthFieldPastData passes (fails without the fix). Writing NDEF to a Type 5 tag still works (phone, if a tag is at hand)",
+      "drop_when": "Upstream rw_i93_sm_update_ndef and rw_t5t_sm_update_ndef use <= and >= for the length_offset and xx checks"
+    },
+    {
+      "id": "0166",
+      "project": "external/dng_sdk",
+      "file": "patches/external/dng_sdk/0166-dng-fp-predictor-partial-groups.patch",
+      "sha256": "ca760520231b2ce9a240878283dfe0748bc854325d1b62e816e1803c38c5f98c",
+      "title": "Reject floating point predictor tiles with partial sample groups",
+      "kind": "fix",
+      "files": {
+        "source/dng_read_image.cpp": [
+          "100644 50231813c05ea276b5480376115e740ab79b8b7f",
+          "100644 265452003bfaf038a6078e4ca2e52ef60e322c18"
+        ]
+      },
+      "test": "A deflate DNG with predictor 34894 or 34895 and a tile width that is not a whole multiple of the predictor factor (2 or 4) fails to decode (bad format) instead of showing undecoded or stale heap bytes. Strip files with such a width, which used to decode with a wrong last column, now fail too. Normal floating point DNGs still decode the same",
+      "drop_when": "upstream DNG SDK checks the tile width against the floating point predictor factor and clears the decode buffer in dng_read_image::ReadTile"
+    },
+    {
+      "id": "0167",
+      "project": "external/dng_sdk",
+      "file": "patches/external/dng_sdk/0167-dng-ifd-tag-size-overflow.patch",
+      "sha256": "3e66882ddafe249ac1197c19ec8a9906629fc439c3ab99ef883060ac524fe8e4",
+      "title": "Check IFD tag size overflow before multiplying",
+      "kind": "fix",
+      "files": {
+        "source/dng_info.cpp": [
+          "100644 ed33b48058ba299bd3288863a23aad1e5c3c8e4a",
+          "100644 39a7361bee57d83fca9d3069d800cb96357ec9ea"
+        ]
+      },
+      "test": "A BigTIFF whose chained IFD holds a tag count where count times type size overflows 64 bits still decodes its first image (the junk IFD is skipped) and the whole parse no longer fails. A chained or interoperability IFD that holds a tag with count 0 is now parsed and no longer skipped. Normal DNGs parse the same",
+      "drop_when": "upstream dng_info::ValidateIFD and ParseIFD check tagCount * TagTypeSize for overflow before multiplying"
+    },
+    {
+      "id": "0168",
+      "project": "external/dng_sdk",
+      "file": "patches/external/dng_sdk/0168-dng-deflate-retry-failure.patch",
+      "sha256": "e73c9223bde4098b5d493f0f84fa3ec901e8a05199bf8b5bb0390afb7d710474",
+      "title": "Stop decoding a clipped deflate strip when the full size retry fails",
+      "kind": "fix",
+      "files": {
+        "source/dng_read_image.cpp": [
+          "100644 265452003bfaf038a6078e4ca2e52ef60e322c18",
+          "100644 0ab035dd474cbee909ccf478c796fd512eb0770c"
+        ]
+      },
+      "test": "A deflate DNG with one strip whose rows per strip exceed the image length, and whose stream inflates to more than the visible rows but less than the full strip, fails to decode (bad format). Normal deflate DNGs and full height edge strips still decode",
+      "drop_when": "upstream dng_read_image::ReadTile stops when the full size retry for a clipped deflate strip does not return the full size"
     }
   ]
 }

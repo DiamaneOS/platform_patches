@@ -1,0 +1,34 @@
+diff --git a/source/dng_read_image.cpp b/source/dng_read_image.cpp
+index 50231813c05ea276b5480376115e740ab79b8b7f..265452003bfaf038a6078e4ca2e52ef60e322c18 100644
+--- a/source/dng_read_image.cpp
++++ b/source/dng_read_image.cpp
+@@ -2519,6 +2519,11 @@ void dng_read_image::ReadTile (dng_host &host,
+ 			if (floatingPointPredictor)
+ 				{
+ 				
++				// Clear the buffer so bytes the decoder does not write cannot
++				// expose stale heap contents.
++				
++				DoZeroBytes (buffer.fData, bufferSize.Get ());
++				
+ 				buffer.fData = (uint8 *) buffer.fData +
+ 							   buffer.fRowStep * buffer.fPixelSize;
+ 							   
+@@ -2693,6 +2698,17 @@ void dng_read_image::ReadTile (dng_host &host,
+ 					xFactor = 4;
+ 					}
+ 				
++				// Each row must hold whole groups of xFactor samples, or the
++				// delta decoder leaves the rest of the row undecoded.
++				
++				const uint32 tileWidth = tileArea.W ();
++				
++				if (tileWidth < (uint32) xFactor ||
++					(tileWidth % (uint32) xFactor) != 0)
++					{
++					ThrowBadFormat ();
++					}
++				
+ 				for (int32 row = tileArea.t; row < tileArea.b; row++)
+ 					{
+ 					

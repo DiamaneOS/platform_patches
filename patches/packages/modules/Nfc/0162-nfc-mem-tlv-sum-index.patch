@@ -1,0 +1,27 @@
+diff --git a/libnfc-nci/src/nfc/tags/rw_t1t_ndef.cc b/libnfc-nci/src/nfc/tags/rw_t1t_ndef.cc
+index 9f95b48e69ecb8e7cb8a58d0897a67e6a4cd9a25..e824c4cbfe7b70fda8ca2146d4ccbcf05f7d5a5b 100644
+--- a/libnfc-nci/src/nfc/tags/rw_t1t_ndef.cc
++++ b/libnfc-nci/src/nfc/tags/rw_t1t_ndef.cc
+@@ -647,8 +647,7 @@ tNFC_STATUS rw_t1t_handle_read_rsp(bool* p_notify, uint8_t* p_data) {
+             tlv_data.num_bytes = 0;
+             count = 0;
+             while (count < p_t1t->num_mem_tlvs) {
+-              tlv_data.num_bytes +=
+-                  p_t1t->mem_tlv[p_t1t->num_mem_tlvs].num_bytes;
++              tlv_data.num_bytes += p_t1t->mem_tlv[count].num_bytes;
+               count++;
+             }
+             rw_t1t_handle_op_complete();
+diff --git a/libnfc-nci/src/nfc/tags/rw_t2t_ndef.cc b/libnfc-nci/src/nfc/tags/rw_t2t_ndef.cc
+index ce9a95b19e0414421e63070d6be1ec8ffdcfd8d2..150ef1757a76b3b029a665c093d1b73da25f94d6 100644
+--- a/libnfc-nci/src/nfc/tags/rw_t2t_ndef.cc
++++ b/libnfc-nci/src/nfc/tags/rw_t2t_ndef.cc
+@@ -287,7 +287,7 @@ static void rw_t2t_ntf_tlv_detect_complete(tNFC_STATUS status) {
+     } else {
+       tlv_data.num_bytes = 0;
+       for (xx = 0; xx < p_t2t->num_mem_tlvs; xx++) {
+-        tlv_data.num_bytes += p_t2t->mem_tlv[p_t2t->num_mem_tlvs].num_bytes;
++        tlv_data.num_bytes += p_t2t->mem_tlv[xx].num_bytes;
+       }
+     }
+     tlv_data.status = status;

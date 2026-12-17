@@ -1,0 +1,38 @@
+diff --git a/libnfc-nci/src/nfc/tags/rw_t4t.cc b/libnfc-nci/src/nfc/tags/rw_t4t.cc
+index b251252808e63bbb82c7305cffa47cc63be47ad5..81ae0d951fa4a9b6f201e3cebd563d838a9ab93e 100644
+--- a/libnfc-nci/src/nfc/tags/rw_t4t.cc
++++ b/libnfc-nci/src/nfc/tags/rw_t4t.cc
+@@ -2693,6 +2693,10 @@ tNFC_STATUS RW_T4tNfceeReadFile(uint16_t offset, uint16_t Readlen) {
+ *******************************************************************************/
+ tNFC_STATUS RW_T4tNfceeReadPendingData() {
+   tRW_T4T_CB* p_t4t = &rw_cb.tcb.t4t;
++  if (p_t4t->rw_length < p_t4t->max_read_size) {
++    rw_t4t_handle_error(NFC_STATUS_FAILED, 0, 0);
++    return NFC_STATUS_FAILED;
++  }
+   p_t4t->rw_length -= p_t4t->max_read_size;
+   p_t4t->rw_offset += p_t4t->max_read_size;
+   if (!rw_t4t_read_file(p_t4t->rw_offset, p_t4t->rw_length, true)) {
+diff --git a/libnfc-nci/tests/src/rw_t4t_test.cc b/libnfc-nci/tests/src/rw_t4t_test.cc
+index 1d5779a5d47bbe7a660662845fa1efb53a5da48f..8a1d50453dd0708c301f308cde76dc817a75bbd1 100644
+--- a/libnfc-nci/tests/src/rw_t4t_test.cc
++++ b/libnfc-nci/tests/src/rw_t4t_test.cc
+@@ -2375,6 +2375,18 @@ TEST_F(RwT4tTest, PublicApi_NfceeFunctions) {
+   EXPECT_EQ(RW_T4tNfceeStartUpdateFile(20, update_buf), NFC_STATUS_OK);
+ }
+ 
++TEST_F(RwT4tTest, PublicApi_NfceeReadPendingData_ShortRemainder) {
++  tRW_T4T_CB* p_t4t = &rw_cb.tcb.t4t;
++
++  EXPECT_EQ(RW_T4tNfceeInitCb(), NFC_STATUS_OK);
++  p_t4t->max_read_size = 10;
++  p_t4t->rw_offset = 0;
++  p_t4t->rw_length = 5;
++  EXPECT_EQ(RW_T4tNfceeReadPendingData(), NFC_STATUS_FAILED);
++  EXPECT_EQ(p_t4t->rw_offset, 0u);
++  EXPECT_EQ(p_t4t->rw_length, 5u);
++}
++
+ TEST_F(RwT4tTest, PublicApi_StateQueriesAndSelect) {
+   tRW_T4T_CB* p_t4t = &rw_cb.tcb.t4t;
+ 

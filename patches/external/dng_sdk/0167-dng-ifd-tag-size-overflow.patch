@@ -1,0 +1,42 @@
+diff --git a/source/dng_info.cpp b/source/dng_info.cpp
+index ed33b48058ba299bd3288863a23aad1e5c3c8e4a..39a7361bee57d83fca9d3069d800cb96357ec9ea 100644
+--- a/source/dng_info.cpp
++++ b/source/dng_info.cpp
+@@ -500,13 +500,14 @@ bool dng_info::ValidateIFD (dng_stream &stream,
+ 			return false;
+ 			}
+ 
+-		uint64 tag_data_size = tagCount * tag_type_size;
+-
+-		// Check overflow.
++		// Check overflow before multiplying.
+ 		
+-		if (tag_data_size < tagCount ||
+-			tag_data_size < tag_type_size)
++		if (tagCount > kMaxUint64 / tag_type_size)
++			{
+ 			return false;
++			}
++
++		uint64 tag_data_size = tagCount * tag_type_size;
+ 		
+ 		if (tag_data_size > (isBigTIFF ? 8 : 4))
+ 			{
+@@ -719,14 +720,14 @@ void dng_info::ParseIFD (dng_host &host,
+ 		uint64 tagOffset = isBigTIFF ? ifdOffset + 8 + tag_index * 20 + 12
+ 									 : ifdOffset + 2 + tag_index * 12 +	 8;
+ 
+-		const uint64 tag_data_size = tagCount * (uint64) tag_type_size;
+-
+ 		// tag_type_size is at least 1.
+ 		
+-		if (tag_data_size < tagCount)
++		if (tagCount > kMaxUint64 / tag_type_size)
+ 			{
+ 			ThrowBadFormat ("overflow in tag_data_size");
+ 			}
++
++		const uint64 tag_data_size = tagCount * (uint64) tag_type_size;
+ 		
+ 		if (tag_data_size > (isBigTIFF ? 8 : 4))
+ 			{

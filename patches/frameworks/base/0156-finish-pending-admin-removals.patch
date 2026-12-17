@@ -1,0 +1,461 @@
+diff --git a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyData.java b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyData.java
+index 48ab92ff982f4cc3fb48f28ccb17117524130876..48d90f9600f5d449aaf1a01811577460fe6fd0d7 100644
+--- a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyData.java
++++ b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyData.java
+@@ -76,6 +76,9 @@ class DevicePolicyData {
+     private static final String TAG_PROTECTED_PACKAGES = "protected-packages";
+     private static final String TAG_BYPASS_ROLE_QUALIFICATIONS = "bypass-role-qualifications";
+     private static final String TAG_KEEP_PROFILES_RUNNING = "keep-profiles-running";
++    private static final String TAG_REMOVING_ADMIN = "removing-admin";
++    private static final String TAG_ADMIN_PENDING_DISABLE_WARNING =
++            "admin-pending-disable-warning";
+     private static final String ATTR_VALUE = "value";
+     private static final String ATTR_ALIAS = "alias";
+     private static final String ATTR_ID = "id";
+@@ -132,6 +135,8 @@ class DevicePolicyData {
+     final ArrayMap<ComponentName, ActiveAdmin> mAdminMap = new ArrayMap<>();
+     final ArrayList<ActiveAdmin> mAdminList = new ArrayList<>();
+     final ArrayList<ComponentName> mRemovingAdmins = new ArrayList<>();
++    // Admins whose disable warning broadcast has been sent but has not returned yet.
++    final ArraySet<ComponentName> mAdminsPendingDisableWarning = new ArraySet<>();
+ 
+     // Map from package name to the admin record.
+     final ArrayMap<String, AdminRecord> mAdminRecordMap = new ArrayMap<>();
+@@ -282,6 +287,18 @@ class DevicePolicyData {
+                 }
+             }
+ 
++            for (ComponentName admin : policyData.mRemovingAdmins) {
++                out.startTag(null, TAG_REMOVING_ADMIN);
++                out.attribute(null, ATTR_NAME, admin.flattenToString());
++                out.endTag(null, TAG_REMOVING_ADMIN);
++            }
++
++            for (ComponentName admin : policyData.mAdminsPendingDisableWarning) {
++                out.startTag(null, TAG_ADMIN_PENDING_DISABLE_WARNING);
++                out.attribute(null, ATTR_NAME, admin.flattenToString());
++                out.endTag(null, TAG_ADMIN_PENDING_DISABLE_WARNING);
++            }
++
+             for (AdminRecord adminRecord : policyData.mAdminRecordMap.values()) {
+                 out.startTag(null, "admin-record");
+                 out.attribute(null, ATTR_PACKAGE_NAME, adminRecord.mPackageName);
+@@ -515,6 +532,8 @@ class DevicePolicyData {
+             policy.mLockTaskPackages.clear();
+             policy.mAdminList.clear();
+             policy.mAdminMap.clear();
++            policy.mRemovingAdmins.clear();
++            policy.mAdminsPendingDisableWarning.clear();
+             policy.mAffiliationIds.clear();
+             policy.mOwnerInstalledCaCerts.clear();
+             policy.mUserControlDisabledPackages = null;
+@@ -542,6 +561,24 @@ class DevicePolicyData {
+                     } catch (RuntimeException e) {
+                         Slogf.w(TAG, e, "Failed loading admin %s", name);
+                     }
++                } else if (TAG_REMOVING_ADMIN.equals(tag)) {
++                    final String name = parser.getAttributeValue(null, ATTR_NAME);
++                    final ComponentName admin =
++                            name != null ? ComponentName.unflattenFromString(name) : null;
++                    if (admin == null) {
++                        Slogf.w(TAG, "Invalid removing admin: %s", name);
++                    } else if (!policy.mRemovingAdmins.contains(admin)) {
++                        policy.mRemovingAdmins.add(admin);
++                    }
++                } else if (TAG_ADMIN_PENDING_DISABLE_WARNING.equals(tag)) {
++                    final String name = parser.getAttributeValue(null, ATTR_NAME);
++                    final ComponentName admin =
++                            name != null ? ComponentName.unflattenFromString(name) : null;
++                    if (admin == null) {
++                        Slogf.w(TAG, "Invalid admin pending disable warning: %s", name);
++                    } else {
++                        policy.mAdminsPendingDisableWarning.add(admin);
++                    }
+                 } else if ("admin-record".equals(tag)) {
+                     String pkgName = parser.getAttributeValue(null, ATTR_PACKAGE_NAME);
+                     AdminRecord ar = new AdminRecord(policy.mUserId, pkgName);
+@@ -753,6 +790,12 @@ class DevicePolicyData {
+             pw.println("Removing Device Admins (User " + mUserId + "): " + mRemovingAdmins);
+             pw.decreaseIndent();
+         }
++        if (!mAdminsPendingDisableWarning.isEmpty()) {
++            pw.increaseIndent();
++            pw.println("Admins Pending Disable Warning (User " + mUserId + "): "
++                    + mAdminsPendingDisableWarning);
++            pw.decreaseIndent();
++        }
+         pw.println();
+         pw.increaseIndent();
+         pw.print("mPasswordOwner=");
+diff --git a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+index 9acaf815846d9fe692c5feca4a5ec30033b00b99..17381479a4f1319faf5b6b691562c39cf4b1f657 100644
+--- a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
++++ b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+@@ -2718,7 +2718,8 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+         if (adminExtras != null) {
+             intent.putExtras(adminExtras);
+         }
+-        if (mInjector.getPackageManager().queryBroadcastReceiversAsUser(
++        // A result receiver must always run, even when the admin has no matching receiver.
++        if (result == null && mInjector.getPackageManager().queryBroadcastReceiversAsUser(
+                 intent,
+                 PackageManager.MATCH_DEBUG_TRIAGED_MISSING,
+                 admin.getUserHandle()).isEmpty()) {
+@@ -2788,6 +2789,7 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+             logStackTrace("removeActiveAdminLocked");
+ 
+             policy.mRemovingAdmins.add(adminReceiver);
++            saveSettingsLocked(userHandle);
+             sendAdminCommandLocked(admin,
+                     DeviceAdminReceiver.ACTION_DEVICE_ADMIN_DISABLED,
+                     new BroadcastReceiver() {
+@@ -2989,11 +2991,18 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+                 }
+                 break;
+             case SystemService.PHASE_ACTIVITY_MANAGER_READY:
++                final List<EnforcingAdmin> removedAdmins;
+                 synchronized (getLockObject()) {
+-                    var policyMigrator = getPolicyMigrator();
+-
+                     migrateToProfileOnOrganizationOwnedDeviceIfCompLocked();
+                     applyProfileRestrictionsIfDeviceOwnerLocked();
++                    removedAdmins = completePendingAdminRemovalsLocked();
++                }
++                for (EnforcingAdmin removedAdmin : removedAdmins) {
++                    mDevicePolicyEngine.removePoliciesForAdmin(removedAdmin);
++                }
++                synchronized (getLockObject()) {
++                    var policyMigrator = getPolicyMigrator();
++
+                     // Re-applying policies can trigger broadcasts, so we must wait until
+                     // PHASE_ACTIVITY_MANAGER_READY. We also do this before migrating policies
+                     // to avoid re-applying them twice.
+@@ -3828,25 +3837,87 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+         checkCanExecuteOrThrowUnsafe(DevicePolicyManager.OPERATION_REMOVE_ACTIVE_ADMIN);
+         enforceUserUnlocked(userHandle);
+ 
+-        ActiveAdmin admin;
++        final boolean removed;
+         synchronized (getLockObject()) {
+-            admin = mDeviceAdmins.getActiveAdminUnchecked(adminReceiver, userHandle);
+-            if (admin == null) {
+-                return;
++            removed = removeActiveAdminInternalLocked(adminReceiver, userHandle,
++                    /* notifyAdmin= */ true);
++        }
++        if (removed) {
++            mDevicePolicyEngine.removePoliciesForAdmin(
++                    EnforcingAdmin.createEnterpriseEnforcingAdmin(
++                            adminReceiver, userHandle));
++        }
++    }
++
++    /**
++     * Removes an admin that is not a device or profile owner. With {@code notifyAdmin} the admin
++     * gets the disabled broadcast first, otherwise it is removed at once.
++     *
++     * @return false if the admin is a device or profile owner, or is not active when
++     *         {@code notifyAdmin} is set
++     */
++    @GuardedBy("getLockObject()")
++    boolean removeActiveAdminInternalLocked(ComponentName adminReceiver, int userHandle,
++            boolean notifyAdmin) {
++        // Active device/profile owners must remain active admins.
++        if (mDeviceAdmins.isDeviceOwner(adminReceiver, userHandle)
++                || mDeviceAdmins.isProfileOwner(adminReceiver, userHandle)) {
++            Slogf.e(LOG_TAG, "Device/profile owner cannot be removed: component="
++                    + adminReceiver);
++            return false;
++        }
++        if (notifyAdmin
++                && mDeviceAdmins.getActiveAdminUnchecked(adminReceiver, userHandle) == null) {
++            return false;
++        }
++        final long ident = mInjector.binderClearCallingIdentity();
++        try {
++            if (notifyAdmin) {
++                removeActiveAdminLocked(adminReceiver, userHandle);
++            } else {
++                removeAdminArtifactsLocked(adminReceiver, userHandle);
+             }
+-            // Active device/profile owners must remain active admins.
+-            if (mDeviceAdmins.isDeviceOwner(adminReceiver, userHandle)
+-                    || mDeviceAdmins.isProfileOwner(adminReceiver, userHandle)) {
+-                Slogf.e(LOG_TAG, "Device/profile owner cannot be removed: component="
+-                        + adminReceiver);
+-                return;
++        } finally {
++            mInjector.binderRestoreCallingIdentity(ident);
++        }
++        return true;
++    }
++
++    /**
++     * Finishes admin removals that were still pending when the system last stopped, for all
++     * users.
++     *
++     * @return the removed admins, whose policies still need to be removed from the policy engine
++     */
++    @GuardedBy("getLockObject()")
++    List<EnforcingAdmin> completePendingAdminRemovalsLocked() {
++        final List<EnforcingAdmin> removedAdmins = new ArrayList<>();
++        for (UserInfo user : mUserManagerInternal.getUsers(
++                UserManagerInternal.USER_FILTER_WITH_DYING_USERS)) {
++            completePendingAdminRemovalsForUserLocked(user.id, removedAdmins);
++        }
++        return removedAdmins;
++    }
++
++    @GuardedBy("getLockObject()")
++    void completePendingAdminRemovalsForUserLocked(@UserIdInt int userId,
++            List<EnforcingAdmin> removedAdmins) {
++        final DevicePolicyData policy = mDeviceAdmins.getUserData(userId);
++        if (policy.mRemovingAdmins.isEmpty() && policy.mAdminsPendingDisableWarning.isEmpty()) {
++            return;
++        }
++        final Set<ComponentName> pendingAdmins = new ArraySet<>(policy.mRemovingAdmins);
++        pendingAdmins.addAll(policy.mAdminsPendingDisableWarning);
++        for (ComponentName admin : pendingAdmins) {
++            if (removeActiveAdminInternalLocked(admin, userId, /* notifyAdmin= */ false)) {
++                removedAdmins.add(EnforcingAdmin.createDeviceAdminEnforcingAdmin(admin, userId));
+             }
+-            mInjector.binderWithCleanCallingIdentity(() ->
+-                    removeActiveAdminLocked(adminReceiver, userHandle));
+         }
+-        mDevicePolicyEngine.removePoliciesForAdmin(
+-                EnforcingAdmin.createEnterpriseEnforcingAdmin(
+-                        adminReceiver, userHandle));
++        if (!policy.mRemovingAdmins.isEmpty() || !policy.mAdminsPendingDisableWarning.isEmpty()) {
++            policy.mRemovingAdmins.clear();
++            policy.mAdminsPendingDisableWarning.clear();
++            saveSettingsLocked(userId);
++        }
+     }
+ 
+     private boolean canSetPasswordQualityOnParent(String packageName, final CallerIdentity caller) {
+@@ -8187,13 +8258,23 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+                 result.sendResult(null);
+                 return;
+             }
++            final ComponentName adminReceiver = admin.info.getComponent();
++            // Finish the removal on the next boot if the warning never returns.
++            mDeviceAdmins.getUserData(userHandle).mAdminsPendingDisableWarning.add(adminReceiver);
++            saveSettingsLocked(userHandle);
+             Intent intent = new Intent(DeviceAdminReceiver.ACTION_DEVICE_ADMIN_DISABLE_REQUESTED);
+             intent.setFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+-            intent.setComponent(admin.info.getComponent());
++            intent.setComponent(adminReceiver);
+             mContext.sendOrderedBroadcastAsUser(intent, new UserHandle(userHandle),
+                     null, new BroadcastReceiver() {
+                 @Override
+                 public void onReceive(Context context, Intent intent) {
++                    synchronized (getLockObject()) {
++                        if (mDeviceAdmins.getUserData(userHandle)
++                                .mAdminsPendingDisableWarning.remove(adminReceiver)) {
++                            saveSettingsLocked(userHandle);
++                        }
++                    }
+                     result.sendResult(getResultExtras(false));
+                 }
+             }, null, Activity.RESULT_OK, null, null);
+@@ -19225,35 +19306,41 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+      */
+     private void removeAdminArtifacts(final ComponentName adminReceiver, final int userHandle) {
+         synchronized (getLockObject()) {
+-            final ActiveAdmin admin =
+-                        mDeviceAdmins.getActiveAdminUnchecked(adminReceiver, userHandle);
+-            if (admin == null) {
+-                return;
+-            }
+-            final DevicePolicyData policy = mDeviceAdmins.getUserData(userHandle);
+-            final boolean doProxyCleanup = admin.info.usesPolicy(
+-                    DeviceAdminInfo.USES_POLICY_SETS_GLOBAL_PROXY);
+-            policy.mAdminList.remove(admin);
+-            policy.mAdminMap.remove(adminReceiver);
+-            policy.validatePasswordOwner();
+-            if (doProxyCleanup) {
+-                resetGlobalProxyLocked(policy);
+-            }
+-            pushActiveAdminPackagesLocked(userHandle);
+-            saveSettingsLocked(userHandle);
+-            updateMaximumTimeToLockLocked(userHandle);
++            removeAdminArtifactsLocked(adminReceiver, userHandle);
++        }
++        pushMeteredDisabledPackages(userHandle);
++    }
+ 
+-            Slogf.d(LOG_TAG,
+-                    "Removing device admin " + adminReceiver + " from user " + userHandle);
+-            logStackTrace("removeAdminArtifacts");
++    @GuardedBy("getLockObject()")
++    private void removeAdminArtifactsLocked(final ComponentName adminReceiver,
++            final int userHandle) {
++        final ActiveAdmin admin = mDeviceAdmins.getActiveAdminUnchecked(adminReceiver, userHandle);
++        if (admin == null) {
++            return;
++        }
++        final DevicePolicyData policy = mDeviceAdmins.getUserData(userHandle);
++        final boolean doProxyCleanup = admin.info.usesPolicy(
++                DeviceAdminInfo.USES_POLICY_SETS_GLOBAL_PROXY);
++        policy.mAdminList.remove(admin);
++        policy.mAdminMap.remove(adminReceiver);
++        policy.validatePasswordOwner();
++        if (doProxyCleanup) {
++            mInjector.binderWithCleanCallingIdentity(() -> resetGlobalProxyLocked(policy));
++        }
++        pushActiveAdminPackagesLocked(userHandle);
++        policy.mRemovingAdmins.remove(adminReceiver);
++        policy.mAdminsPendingDisableWarning.remove(adminReceiver);
++        saveSettingsLocked(userHandle);
++        updateMaximumTimeToLockLocked(userHandle);
+ 
+-            policy.mRemovingAdmins.remove(adminReceiver);
+-            Slogf.d(LOG_TAG, "Current state of DevicePolicyData#mRemovingAdmins for user "
+-                    + userHandle + ": " + policy.mRemovingAdmins);
++        Slogf.d(LOG_TAG,
++                "Removing device admin " + adminReceiver + " from user " + userHandle);
++        logStackTrace("removeAdminArtifacts");
+ 
+-            Slogf.i(LOG_TAG, "Device admin " + adminReceiver + " removed from user " + userHandle);
+-        }
+-        pushMeteredDisabledPackages(userHandle);
++        Slogf.d(LOG_TAG, "Current state of DevicePolicyData#mRemovingAdmins for user "
++                + userHandle + ": " + policy.mRemovingAdmins);
++
++        Slogf.i(LOG_TAG, "Device admin " + adminReceiver + " removed from user " + userHandle);
+     }
+ 
+     @Override
+diff --git a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyDataTest.kt b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyDataTest.kt
+index ee9a20ce7a44ecb897e4073817f8e9ba6c04a896..00573859ab119f7131f5bcb4526062e913975ca6 100644
+--- a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyDataTest.kt
++++ b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyDataTest.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.server.devicepolicy
+ 
++import android.content.ComponentName
+ import android.util.IndentingPrintWriter
+ import androidx.test.filters.SmallTest
+ import androidx.test.runner.AndroidJUnit4
+@@ -71,6 +72,30 @@ class DevicePolicyDataTest {
+         }
+     }
+ 
++    @Test
++    fun testStoresAndLoadsPendingAdminRemovals() {
++        val realFile = File.createTempFile("device-policy-data", "xml")
++        val tempFile = File.createTempFile("device-policy-data", "xml.tmp")
++        val journaledFile = JournaledFile(realFile, tempFile)
++        try {
++            val removingAdmin = ComponentName("com.android.test1", "com.android.test1.Admin")
++            val warnedAdmin = ComponentName("com.android.test2", "com.android.test2.Admin")
++            val originalData = DevicePolicyData(0)
++            originalData.mRemovingAdmins.add(removingAdmin)
++            originalData.mAdminsPendingDisableWarning.add(warnedAdmin)
++
++            DevicePolicyData.store(originalData, journaledFile)
++            val loadedData = DevicePolicyData(0)
++            DevicePolicyData.load(loadedData, journaledFile, { null }, null)
++
++            assertThat(loadedData.mRemovingAdmins).containsExactly(removingAdmin)
++            assertThat(loadedData.mAdminsPendingDisableWarning).containsExactly(warnedAdmin)
++        } finally {
++            realFile.delete()
++            tempFile.delete()
++        }
++    }
++
+     @Test
+     fun testDump_dumpsAdminRecords() {
+         val data = DevicePolicyData(10)
+diff --git a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
+index d3d642a9523a23e212722273378c293fe81eb234..e73cf8ebde7462ba4a56865a69c048b65a719ea0 100644
+--- a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
++++ b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
+@@ -1209,7 +1209,7 @@ public class DevicePolicyManagerTest extends DpmTestBase {
+                 .setActiveAdminApps(null, CALLER_USER_HANDLE);
+ 
+         // Again broadcast from saveSettingsLocked().
+-        verify(mContext.spiedContext, times(2))
++        verify(mContext.spiedContext, times(3))
+                 .sendBroadcastAsUser(
+                         MockUtils.checkIntentAction(
+                                 DevicePolicyManager.ACTION_DEVICE_POLICY_MANAGER_STATE_CHANGED),
+@@ -1270,7 +1270,7 @@ public class DevicePolicyManagerTest extends DpmTestBase {
+                         MockUtils.checkApps(admin2.getPackageName()), eq(CALLER_USER_HANDLE));
+ 
+         // Again broadcast from saveSettingsLocked().
+-        verify(mContext.spiedContext, times(3))
++        verify(mContext.spiedContext, times(4))
+                 .sendBroadcastAsUser(
+                         MockUtils.checkIntentAction(
+                                 DevicePolicyManager.ACTION_DEVICE_POLICY_MANAGER_STATE_CHANGED),
+@@ -1279,6 +1279,67 @@ public class DevicePolicyManagerTest extends DpmTestBase {
+                         any(Bundle.class));
+     }
+ 
++    /** Test for: {@link DevicePolicyManager#removeActiveAdmin} */
++    @Test
++    public void testRemoveActiveAdmin_adminWithoutReceiver() {
++        mContext.callerPermissions.add(android.Manifest.permission.MANAGE_DEVICE_ADMINS);
++        dpm.setActiveAdmin(admin1, /* replace= */ false);
++        assertThat(dpm.isAdminActive(admin1)).isTrue();
++
++        // The admin disabled its own receiver, so no receiver matches the broadcast.
++        doReturn(emptyList())
++                .when(getServices().packageManager)
++                .queryBroadcastReceiversAsUser(any(Intent.class), anyInt(), any(UserHandle.class));
++
++        dpm.removeActiveAdmin(admin1);
++
++        assertThat(dpm.isAdminActiveAsUser(admin1, CALLER_USER_HANDLE)).isFalse();
++        assertThat(dpm.isRemovingAdmin(admin1, CALLER_USER_HANDLE)).isFalse();
++    }
++
++    @Test
++    public void testCompletePendingAdminRemovals() {
++        mContext.callerPermissions.add(android.Manifest.permission.MANAGE_DEVICE_ADMINS);
++        dpm.setActiveAdmin(admin1, /* replace= */ false);
++        dpm.setActiveAdmin(admin2, /* replace= */ false);
++        final DevicePolicyData policy = dpms.mDeviceAdmins.getUserData(CALLER_USER_HANDLE);
++
++        final List<com.android.server.devicepolicy.EnforcingAdmin> removedAdmins =
++                new ArrayList<>();
++        synchronized (dpms.getLockObject()) {
++            // The disabled broadcast or the disable warning never returned before a restart.
++            policy.mRemovingAdmins.add(admin1);
++            policy.mAdminsPendingDisableWarning.add(admin2);
++            dpms.completePendingAdminRemovalsForUserLocked(CALLER_USER_HANDLE, removedAdmins);
++        }
++
++        assertThat(dpm.isAdminActiveAsUser(admin1, CALLER_USER_HANDLE)).isFalse();
++        assertThat(dpm.isAdminActiveAsUser(admin2, CALLER_USER_HANDLE)).isFalse();
++        assertThat(removedAdmins).hasSize(2);
++        assertThat(policy.mRemovingAdmins).isEmpty();
++        assertThat(policy.mAdminsPendingDisableWarning).isEmpty();
++    }
++
++    @Test
++    public void testCompletePendingAdminRemovals_keepsDeviceOwner() throws Exception {
++        setDeviceOwner();
++        final DevicePolicyData policy = dpms.mDeviceAdmins.getUserData(UserHandle.USER_SYSTEM);
++
++        final List<com.android.server.devicepolicy.EnforcingAdmin> removedAdmins =
++                new ArrayList<>();
++        synchronized (dpms.getLockObject()) {
++            policy.mRemovingAdmins.add(admin1);
++            policy.mAdminsPendingDisableWarning.add(admin1);
++            dpms.completePendingAdminRemovalsForUserLocked(UserHandle.USER_SYSTEM, removedAdmins);
++        }
++
++        assertThat(dpm.isAdminActiveAsUser(admin1, UserHandle.USER_SYSTEM)).isTrue();
++        assertThat(dpm.getDeviceOwnerComponentOnAnyUser()).isEqualTo(admin1);
++        assertThat(removedAdmins).isEmpty();
++        assertThat(policy.mRemovingAdmins).isEmpty();
++        assertThat(policy.mAdminsPendingDisableWarning).isEmpty();
++    }
++
+     /** Test for: {@link DevicePolicyManager#forceRemoveActiveAdmin(ComponentName, int)} */
+     @RequiresFlagsEnabled(Flags.FLAG_FORCE_REMOVE_ADMIN_SKIP_FEATURE_CHECK_FOR_RETAIL_DEMO)
+     @Test

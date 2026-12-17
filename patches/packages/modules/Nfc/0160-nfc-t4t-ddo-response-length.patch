@@ -1,0 +1,42 @@
+diff --git a/libnfc-nci/src/nfc/tags/rw_t4t.cc b/libnfc-nci/src/nfc/tags/rw_t4t.cc
+index a0eeec799978f5661b2deaa4dd82b3a9ddaf35d1..b251252808e63bbb82c7305cffa47cc63be47ad5 100644
+--- a/libnfc-nci/src/nfc/tags/rw_t4t.cc
++++ b/libnfc-nci/src/nfc/tags/rw_t4t.cc
+@@ -2006,7 +2006,7 @@ static void rw_t4t_sm_read_ndef(NFC_HDR* p_r_apdu) {
+ 
+       p = (uint8_t*)(p_r_apdu + 1) + p_r_apdu->offset;
+       if (p_t4t->intl_flags & RW_T4T_DDO_LC_FIELD_CODING) {
+-        if (*p == 0x53) {
++        if ((p_r_apdu->len >= 2) && (*p == 0x53)) {
+           /* ReadBinary command with ODO */
+           if (*(p + 1) <= 0x7F) {
+             p_r_apdu->len -= 2;
+@@ -2035,6 +2035,13 @@ static void rw_t4t_sm_read_ndef(NFC_HDR* p_r_apdu) {
+               break;
+             }
+           } else if (*(p + 1) == 0x81) {
++            if (p_r_apdu->len < 3) {
++              LOG(ERROR) << StringPrintf(
++                  "%s: invalid DDO response length (%d) for 0x81", __func__,
++                  p_r_apdu->len);
++              rw_t4t_handle_error(NFC_STATUS_BAD_RESP, 0, 0);
++              break;
++            }
+             if (*(p + 2) <= 0xFD) {
+               p_r_apdu->len -= 3;
+               p_r_apdu->offset += 3;
+@@ -2071,6 +2078,14 @@ static void rw_t4t_sm_read_ndef(NFC_HDR* p_r_apdu) {
+               break;
+             }
+           } else if (*(p + 1) == 0x82) {
++            if ((p_r_apdu->len < 4) || (p_t4t->max_read_size < 4)) {
++              LOG(ERROR) << StringPrintf(
++                  "%s: invalid DDO response length (%d) or max_read_size (%d) "
++                  "for 0x82",
++                  __func__, p_r_apdu->len, p_t4t->max_read_size);
++              rw_t4t_handle_error(NFC_STATUS_BAD_RESP, 0, 0);
++              break;
++            }
+             /* Content read length coded over 2 bytes in 2nd and 3rd bytes
+              * of BER-TLV length field*/
+             r_apdu_len = (uint16_t)(*(p + 2) << 8);
