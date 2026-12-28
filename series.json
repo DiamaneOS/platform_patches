@@ -5050,8 +5050,8 @@
       "kind": "fix",
       "files": {
         "packages/SystemUI/src/com/android/systemui/keyguard/KeyguardViewMediator.java": [
-          "100644 c4da3919a64664942f055957758e05535b9f08b1",
-          "100644 2c1053b2433c0e3d88cce902448a49cf143e06f0"
+          "100644 f8fc5daebe5adf6d6b93cb9bb7faf0323b0542c5",
+          "100644 7f1757b9584cdcc9c046e0d59742fd1b5c91496d"
         ]
       },
       "test": "Switching to a user with a PIN shows that user's lock screen. The delayed retry runs under the keyguard lock",
@@ -5624,8 +5624,8 @@
       "kind": "fix",
       "files": {
         "src/com/android/providers/media/MediaProvider.java": [
-          "100644 165b555da3d4d2f0cee99ab8316c5b2af664bece",
-          "100644 dbac0356a83350b736de9d30e6d90d4a45d4add3"
+          "100644 e23f4128df2fe2c28fd99abecb589e70062cca33",
+          "100644 940f593c06fc957356562f860cb9565997d27c57"
         ]
       },
       "test": "An app in the foreground still gets the delete, trash, favorite and write dialogs. A background sender gets no dialog",
@@ -5752,8 +5752,8 @@
           "100644 f7fd70454c3081647f7dba079389db2ed9ec6f1d"
         ],
         "system/stack/test/stack_l2cap_test.cc": [
-          "100644 bc9704fecb0f351645696a1fa6644cd9ee8b0760",
-          "100644 8d61c7653280940460cd42cebc6b4873c61f6a46"
+          "100644 9e593f72d1b5f7b29b65d8928e3494d5ee58b2c5",
+          "100644 9875bb6108cdad743984de490ce90588d38cff3f"
         ]
       },
       "test": "A classic headset and a BLE device pair, connect and work. Fixed channel data on the wrong link type is dropped with a log line",
@@ -6105,8 +6105,8 @@
           "100644 9ac92df0914b5358f58a029988fb1777c8b526ca"
         ],
         "NfcNci/src/com/android/nfc/NfcService.java": [
-          "100644 6fbd1f0286016716e3cc332d120383a77a1f5ee9",
-          "100644 3206678f92ec5813b111b172818eac5b0ab824dd"
+          "100644 7f77bcef57fe14b1e1264a542f443016e945edd3",
+          "100644 bd96c7a87c5ac6fd428e0db62fc1ceb60778b550"
         ]
       },
       "test": "Turning secure NFC off and on in Settings works, after a reset of NFC data secure NFC defaults to on again",
