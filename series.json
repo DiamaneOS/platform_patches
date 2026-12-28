@@ -6361,26 +6361,6 @@
       "drop_when": "upstream VisualVoicemailSmsFilter.isSmsFromNumbers rejects empty, alphanumeric and non-numeric originating addresses"
     },
     {
-      "id": "0159",
-      "project": "packages/modules/Nfc",
-      "file": "patches/packages/modules/Nfc/0159-nfc-web-link-before-aar.patch",
-      "sha256": "c90ed6cf877aec9894f101a563d27c9ec8d0a7f945f3fb84ce60ff630f33ee64",
-      "title": "Ask before opening NFC web links that carry an app record",
-      "kind": "fix",
-      "files": {
-        "NfcNci/src/com/android/nfc/NfcDispatcher.java": [
-          "100644 648e17a5c7319bf9bb2f555f085549674fd8b8c8",
-          "100644 fa5cf60d4976c81227a47c5d7f656cb6f9d58da3"
-        ],
-        "NfcNci/tests/unit/src/com/android/nfc/NfcDispatcherTest.java": [
-          "100644 686dee4babf8eabbd728d91b8daf38650f5bacc2",
-          "100644 a7cca83bee6f2e22b0a41a1022be97990765474d"
-        ]
-      },
-      "test": "Scan a tag with an https URI record plus an Android Application Record for a browser: the web link notification appears and no app opens. NfcDispatcherTest testTryNdef_webLinkWithAar_requiresConfirmation and testDispatchIntents_dropViewCategories pass",
-      "drop_when": "Upstream NfcDispatcher.tryNdef checks web links before OEM and AAR dispatch and the set*Intent methods drop the DEFAULT and BROWSABLE categories"
-    },
-    {
       "id": "0160",
       "project": "packages/modules/Nfc",
       "file": "patches/packages/modules/Nfc/0160-nfc-t4t-ddo-response-length.patch",
