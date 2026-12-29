@@ -1,0 +1,1223 @@
+diff --git a/core/java/android/app/StatusBarManager.java b/core/java/android/app/StatusBarManager.java
+index 2dcdbadc9538132188908058b66c27a269e2a68c..70d9c95a84b355449d57bead96e3a790c319d1ed 100644
+--- a/core/java/android/app/StatusBarManager.java
++++ b/core/java/android/app/StatusBarManager.java
+@@ -314,6 +314,17 @@ public class StatusBarManager {
+     @Hide
+     public static final int CAMERA_LAUNCH_SOURCE_QS_TILE = 4;
+ 
++    /** Bits of the camera launch source that hold one of the CAMERA_LAUNCH_SOURCE values. */
++    @Hide
++    public static final int CAMERA_LAUNCH_SOURCE_MASK = 0xffff;
++
++    /**
++     * Set together with {@link #CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP} when the device was not
++     * interactive at the first tap of the gesture.
++     */
++    @Hide
++    public static final int CAMERA_LAUNCH_FLAG_NOT_INTERACTIVE_AT_FIRST_TAP = 0x10000;
++
+     /**
+      * Broadcast action: sent to apps that hold the status bar permission when
+      * KeyguardManager#setPrivateNotificationsAllowed() is changed.
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractorTest.kt
+index feaad0693c99dce495c202887cf626ec88d4a0e7..97d43335ac9647ec2ef6b92ddd1200b79837c533 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractorTest.kt
+@@ -916,6 +916,71 @@ class DeviceUnlockedInteractorTest : SysuiTestCase() {
+         assertThat(isUnlocked).isFalse()
+     }
+ 
++    @Test
++    fun unlockNow_unlocksRightAway() = testScope.runTest {
++        lockUnlockedDevice()
++
++        assertThat(underTest.unlockNowForPowerButtonGesture("test")).isTrue()
++
++        assertThat(underTest.isUnlocked).isTrue()
++    }
++
++    @Test
++    fun unlockNow_rejectedInLockdown() = testScope.runTest {
++        lockUnlockedDevice()
++        kosmos.fakeBiometricSettingsRepository.setAuthenticationFlags(
++            AuthenticationFlags(
++                userId = 1,
++                flag = LockPatternUtils.StrongAuthTracker.STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN,
++            )
++        )
++        runCurrent()
++
++        assertUnlockNowRejected()
++    }
++
++    @Test
++    fun unlockNow_rejectedIfSimLocked() = testScope.runTest {
++        lockUnlockedDevice()
++        authenticationRepository.setAuthenticationMethod(AuthenticationMethodModel.Sim)
++        runCurrent()
++
++        assertUnlockNowRejected()
++    }
++
++    @Test
++    fun unlockNow_rejectedIfLockTimeoutElapsed() = testScope.runTest {
++        lockUnlockedDevice()
++        kosmos.fakeKeyguardRepository.lockAfterDelayState.value = LockAfterDelayTimerState.ELAPSED
++        runCurrent()
++
++        assertUnlockNowRejected()
++    }
++
++    @Test
++    @EnableFlags(FLAG_SECURE_LOCK_DEVICE)
++    fun unlockNow_rejectedInSecureLockDevice() = testScope.runTest {
++        lockUnlockedDevice()
++        kosmos.fakeSecureLockDeviceRepository.onSecureLockDeviceEnabled()
++        runCurrent()
++
++        assertUnlockNowRejected()
++    }
++
++    private fun TestScope.lockUnlockedDevice() {
++        setLockAfterScreenTimeout(5000)
++        unlockDeviceAndEnter()
++        underTest.tryLockNow("test")
++        runCurrent()
++        assertThat(underTest.isUnlocked).isFalse()
++    }
++
++    private fun TestScope.assertUnlockNowRejected() {
++        assertThat(underTest.unlockNowForPowerButtonGesture("test")).isFalse()
++        runCurrent()
++        assertThat(underTest.isUnlocked).isFalse()
++    }
++
+     // Regression test for b/457867010
+     @Test
+     fun deviceUnlockStatus_doesLock_whenTryLockNowIsCalled_beforeAuthenticationMethodChanges() =
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/FromAodTransitionInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/FromAodTransitionInteractorTest.kt
+index e7f44f66ec664ceda3c780a57b02833cc35d7eb4..06f7ed607c17c19c698bc1f7269745385a12f46e 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/FromAodTransitionInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/FromAodTransitionInteractorTest.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.systemui.keyguard.domain.interactor
+ 
++import android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
+ import android.os.PowerManager
+ import android.platform.test.annotations.DisableFlags
+ import android.platform.test.annotations.EnableFlags
+@@ -223,7 +224,10 @@ class FromAodTransitionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+             // Detect a power gesture and then wake up.
+             kosmos.fakeKeyguardRepository.setKeyguardDismissible(true)
+             reset(transitionRepository)
+-            powerInteractor.onCameraLaunchGestureDetected()
++            powerInteractor.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = true,
++            )
+             powerInteractor.setAwakeForTest()
+             advanceTimeBy(100) // account for debouncing
+ 
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardOcclusionInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardOcclusionInteractorTest.kt
+index 3c6ed1f50a0ca79d9f780ce540c7953a53266066..32271505f333a5269a74fcc41509ac3327a52d83 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardOcclusionInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardOcclusionInteractorTest.kt
+@@ -17,6 +17,7 @@
+ package com.android.systemui.keyguard.domain.interactor
+ 
+ import android.app.ActivityManager.RunningTaskInfo
++import android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
+ import android.app.WindowConfiguration.ACTIVITY_TYPE_DREAM
+ import android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD
+ import android.platform.test.annotations.DisableFlags
+@@ -127,7 +128,10 @@ class KeyguardOcclusionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+             throughTransitionState = TransitionState.RUNNING,
+         )
+ 
+-        powerInteractor.onCameraLaunchGestureDetected()
++        powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+ 
+         assertThat(underTest.shouldTransitionFromPowerButtonGesture()).isTrue()
+     }
+@@ -141,7 +145,10 @@ class KeyguardOcclusionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+             testScope = testScope,
+         )
+ 
+-        powerInteractor.onCameraLaunchGestureDetected()
++        powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+ 
+         assertThat(underTest.shouldTransitionFromPowerButtonGesture()).isTrue()
+     }
+@@ -161,7 +168,10 @@ class KeyguardOcclusionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+             throughTransitionState = TransitionState.RUNNING,
+         )
+ 
+-        powerInteractor.onCameraLaunchGestureDetected()
++        powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+ 
+         assertThat(underTest.shouldTransitionFromPowerButtonGesture()).isFalse()
+     }
+@@ -180,7 +190,10 @@ class KeyguardOcclusionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+             testScope = testScope,
+         )
+ 
+-        powerInteractor.onCameraLaunchGestureDetected()
++        powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+ 
+         assertThat(underTest.shouldTransitionFromPowerButtonGesture()).isFalse()
+     }
+@@ -195,7 +208,10 @@ class KeyguardOcclusionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+             testScope = testScope,
+         )
+ 
+-        powerInteractor.onCameraLaunchGestureDetected()
++        powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+         powerInteractor.setAwakeForTest()
+ 
+         keyguardOcclusionRepository.setOccludedFromWm(true)
+@@ -234,7 +250,10 @@ class KeyguardOcclusionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+             throughTransitionState = TransitionState.RUNNING,
+         )
+ 
+-        powerInteractor.onCameraLaunchGestureDetected()
++        powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+         keyguardOcclusionRepository.setOccludedFromWm(true)
+         powerInteractor.setAwakeForTest()
+ 
+@@ -265,7 +284,10 @@ class KeyguardOcclusionInteractorTest(flags: FlagsParameterization) : SysuiTestC
+                 throughTransitionState = TransitionState.RUNNING,
+             )
+ 
+-            powerInteractor.onCameraLaunchGestureDetected()
++            powerInteractor.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = true,
++            )
+             keyguardOcclusionRepository.setOccludedFromWm(true)
+             powerInteractor.setAwakeForTest()
+ 
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorTest.kt
+index 2e4143a1e2435486ff2daff51b8710cb364d31b6..cc6b8acc0ddc84283a70c0f33a44e15bd09c15c3 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorTest.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.systemui.keyguard.domain.interactor
+ 
++import android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
+ import android.os.PowerManager
+ import android.platform.test.annotations.EnableFlags
+ import androidx.test.ext.junit.runners.AndroidJUnit4
+@@ -27,8 +28,11 @@ import com.android.systemui.Flags.FLAG_SUPERVISION_LOCKSCREEN_SCENE
+ import com.android.systemui.SysuiTestCase
+ import com.android.systemui.authentication.data.repository.FakeAuthenticationRepository
+ import com.android.systemui.authentication.domain.interactor.authenticationInteractor
++import com.android.systemui.deviceentry.data.repository.deviceEntryRepository
+ import com.android.systemui.deviceentry.domain.interactor.deviceEntryInteractor
+ import com.android.systemui.deviceentry.domain.interactor.deviceUnlockedInteractor
++import com.android.systemui.deviceentry.shared.model.DeviceUnlockSource
++import com.android.systemui.deviceentry.shared.model.DeviceUnlockStatus
+ import com.android.systemui.flags.DisableSceneContainer
+ import com.android.systemui.flags.EnableSceneContainer
+ import com.android.systemui.keyguard.data.repository.fakeKeyguardRepository
+@@ -1718,17 +1722,27 @@ class WindowManagerLockscreenVisibilityInteractorTest : SysuiTestCase() {
+         runCurrent()
+ 
+         setSceneTransition(Idle(Scenes.Gone), unlockDevice = true)
++        deviceEntryRepository.deviceUnlockStatus.value =
++            DeviceUnlockStatus(true, DeviceUnlockSource.BouncerInput)
++        val isDeviceEntered by collectLastValue(deviceEntryInteractor.isDeviceEntered)
++        assertThat(isDeviceEntered).isTrue()
+ 
+         val lockscreenVisibility by collectLastValue(lockscreenVisibilityBoolean)
+         assertThat(lockscreenVisibility).isFalse()
+ 
+         // Lockscreen vis remains false during Gone -> LS so the unlocked app content is visible
+         // during the screen off animation.
+-        powerInteractor.setAsleepForTest()
++        powerInteractor.setAsleepForTest(
++            sleepReason = PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON
++        )
+         setSceneTransition(Transition(from = Scenes.Gone, to = Scenes.Lockscreen))
+         assertThat(lockscreenVisibility).isFalse()
++        deviceEntryRepository.deviceUnlockStatus.value = DeviceUnlockStatus(false, null)
+ 
+-        powerInteractor.onCameraLaunchGestureDetected()
++        powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+         powerInteractor.setAwakeForTest()
+         runCurrent()
+         assertThat(lockscreenVisibility).isFalse()
+@@ -1741,6 +1755,39 @@ class WindowManagerLockscreenVisibilityInteractorTest : SysuiTestCase() {
+         assertThat(lockscreenVisibility).isFalse()
+     }
+ 
++    @Test
++    @EnableSceneContainer
++    fun lockscreenVisibility_becomesVisible_ifCameraLaunchFromNotEntered_andLocked() =
++        kosmos.runTest {
++            enableSingleShade()
++            runCurrent()
++
++            setSceneTransition(Idle(Scenes.Gone), unlockDevice = true)
++            deviceEntryRepository.deviceUnlockStatus.value =
++                DeviceUnlockStatus(true, DeviceUnlockSource.BouncerInput)
++            val isDeviceEntered by collectLastValue(deviceEntryInteractor.isDeviceEntered)
++            assertThat(isDeviceEntered).isTrue()
++            val lockscreenVisibility by collectLastValue(lockscreenVisibilityBoolean)
++            assertThat(lockscreenVisibility).isFalse()
++
++            powerInteractor.setAsleepForTest(
++                sleepReason = PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON
++            )
++            setSceneTransition(Transition(from = Scenes.Gone, to = Scenes.Lockscreen))
++            deviceEntryRepository.deviceUnlockStatus.value = DeviceUnlockStatus(false, null)
++
++            powerInteractor.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = false,
++            )
++            powerInteractor.setAwakeForTest()
++            runCurrent()
++
++            assertThat(powerInteractor.detailedWakefulness.value.powerButtonLaunchGestureTriggered)
++                .isTrue()
++            assertThat(lockscreenVisibility).isTrue()
++        }
++
+     @Test
+     @EnableSceneContainer
+     fun lockscreenVisibility_dreamingAndUnlocked_isNotVisible() = kosmos.runTest {
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/power/domain/interactor/PowerInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/power/domain/interactor/PowerInteractorTest.kt
+index c697c06c9d15133f84079f9d33d8f5dcca3a11d7..bb5196dbd44ce7f239d872d431161f89c7126c1c 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/power/domain/interactor/PowerInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/power/domain/interactor/PowerInteractorTest.kt
+@@ -17,6 +17,8 @@
+ 
+ package com.android.systemui.power.domain.interactor
+ 
++import android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_LIFT_TRIGGER
++import android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
+ import android.os.PowerManager
+ import android.view.Display
+ import androidx.test.ext.junit.runners.AndroidJUnit4
+@@ -278,7 +280,10 @@ class PowerInteractorTest : SysuiTestCase() {
+             /*powerButtonLaunchGestureTriggeredDuringSleep= */ false,
+         )
+         underTest.onFinishedWakingUp()
+-        underTest.onCameraLaunchGestureDetected()
++        underTest.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+ 
+         assertThat(repository.wakefulness.value.internalWakefulnessState)
+             .isEqualTo(WakefulnessState.AWAKE)
+@@ -294,7 +299,10 @@ class PowerInteractorTest : SysuiTestCase() {
+             /*powerButtonLaunchGestureTriggeredDuringSleep= */ false,
+         )
+         underTest.onFinishedWakingUp()
+-        underTest.onCameraLaunchGestureDetected()
++        underTest.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+ 
+         assertThat(repository.wakefulness.value.internalWakefulnessState)
+             .isEqualTo(WakefulnessState.AWAKE)
+@@ -305,7 +313,10 @@ class PowerInteractorTest : SysuiTestCase() {
+ 
+     @Test
+     fun onCameraLaunchGestureDetected_stillTrue_ifGestureNotDetectedOnWakingUp() {
+-        underTest.onCameraLaunchGestureDetected()
++        underTest.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+         // Ensure that the 'false' here does not clear the direct launch detection call earlier.
+         // This state should only be reset onStartedGoingToSleep.
+         underTest.onFinishedGoingToSleep(/* powerButtonLaunchGestureTriggeredDuringSleep= */ false)
+@@ -350,7 +361,7 @@ class PowerInteractorTest : SysuiTestCase() {
+             flowOf(ObservableTransitionState.Idle(Scenes.Shade))
+         )
+ 
+-        underTest.onStartedGoingToSleep(PowerManager.WAKE_REASON_POWER_BUTTON)
++        underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
+         assertTrue(repository.wakefulness.value.asleepFromPreviouslyEnteredDevice() == true)
+         underTest.onFinishedGoingToSleep(false)
+ 
+@@ -377,12 +388,15 @@ class PowerInteractorTest : SysuiTestCase() {
+                 flowOf(ObservableTransitionState.Idle(Scenes.Gone))
+             )
+ 
+-            underTest.onStartedGoingToSleep(PowerManager.WAKE_REASON_POWER_BUTTON)
++            underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
+             underTest.onFinishedGoingToSleep(false)
+             whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(false))
+ 
+             assertEquals(0, powerLaunchEvents.size)
+-            underTest.onCameraLaunchGestureDetected()
++            underTest.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = true,
++            )
+             assertTrue(powerLaunchEvents.getOrNull(0) == PowerButtonLaunchEvent.LAUNCH_FROM_ENTERED)
+ 
+             underTest.onStartedWakingUp(
+@@ -405,7 +419,7 @@ class PowerInteractorTest : SysuiTestCase() {
+                 flowOf(ObservableTransitionState.Idle(Scenes.Gone))
+             )
+ 
+-            underTest.onStartedGoingToSleep(PowerManager.WAKE_REASON_POWER_BUTTON)
++            underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
+             underTest.onFinishedGoingToSleep(false)
+             whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(false))
+ 
+@@ -415,7 +429,10 @@ class PowerInteractorTest : SysuiTestCase() {
+             )
+ 
+             assertEquals(0, powerLaunchEvents.size)
+-            underTest.onCameraLaunchGestureDetected()
++            underTest.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = true,
++            )
+ 
+             assertTrue(
+                 powerLaunchEvents.getOrNull(0) == PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED
+@@ -437,7 +454,7 @@ class PowerInteractorTest : SysuiTestCase() {
+                 flowOf(ObservableTransitionState.Idle(Scenes.Gone))
+             )
+ 
+-            underTest.onStartedGoingToSleep(PowerManager.WAKE_REASON_POWER_BUTTON)
++            underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
+             underTest.onFinishedGoingToSleep(false)
+             whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(false))
+ 
+@@ -449,13 +466,86 @@ class PowerInteractorTest : SysuiTestCase() {
+             assertEquals(0, powerLaunchEvents.size)
+ 
+             underTest.onFinishedWakingUp()
+-            underTest.onCameraLaunchGestureDetected()
++            underTest.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = true,
++            )
+             assertTrue(
+                 powerLaunchEvents.getOrNull(0) == PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED
+             )
+             assertEquals(1, powerLaunchEvents.size)
+         }
+ 
++    @Test
++    @EnableSceneContainer
++    fun deviceEnteredOnGoingToSleep_gestureStartedWhileAsleep_isLaunchFromNotEntered() =
++        testScope.runTest {
++            val powerLaunchEvents by collectValues(repository.powerButtonLaunchEvents)
++            whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(true))
++            underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
++            underTest.onFinishedGoingToSleep(false)
++            whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(false))
++            assertTrue(repository.isPowerButtonGestureFromEntered.value)
++
++            // The second tap arrives before onStartedWakingUp.
++            underTest.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = false,
++            )
++
++            assertThat(powerLaunchEvents)
++                .containsExactly(PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED)
++            assertFalse(repository.isPowerButtonGestureFromEntered.value)
++        }
++
++    @Test
++    @EnableSceneContainer
++    fun deviceEnteredOnGoingToSleep_notFromPowerButton_isLaunchFromNotEntered() =
++        testScope.runTest {
++            val powerLaunchEvents by collectValues(repository.powerButtonLaunchEvents)
++            whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(true))
++            underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_TIMEOUT)
++            whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(false))
++
++            underTest.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = true,
++            )
++
++            assertThat(powerLaunchEvents)
++                .containsExactly(PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED)
++        }
++
++    @Test
++    @EnableSceneContainer
++    fun deviceEnteredOnGoingToSleep_launchFromOtherSource_isLaunchFromNotEntered() =
++        testScope.runTest {
++            val powerLaunchEvents by collectValues(repository.powerButtonLaunchEvents)
++            whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(true))
++            underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
++
++            underTest.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_LIFT_TRIGGER,
++                interactiveAtFirstTap = false,
++            )
++
++            assertThat(powerLaunchEvents)
++                .containsExactly(PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED)
++        }
++
++    @Test
++    @EnableSceneContainer
++    fun gestureFromEntered_keptWhenWakingForCameraLaunch_clearedOtherwise() {
++        whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(true))
++        underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
++        underTest.onStartedWakingUp(PowerManager.WAKE_REASON_CAMERA_LAUNCH, false)
++        assertTrue(repository.isPowerButtonGestureFromEntered.value)
++
++        underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
++        underTest.onStartedWakingUp(PowerManager.WAKE_REASON_POWER_BUTTON, false)
++        assertFalse(repository.isPowerButtonGestureFromEntered.value)
++    }
++
+     @Test
+     @EnableSceneContainer
+     fun deviceEnteredOnGoingToSleep_fromGone_thenClearedOnNextFinishedWakingUp() {
+@@ -465,7 +555,7 @@ class PowerInteractorTest : SysuiTestCase() {
+             flowOf(ObservableTransitionState.Idle(Scenes.Gone))
+         )
+ 
+-        underTest.onStartedGoingToSleep(PowerManager.WAKE_REASON_POWER_BUTTON)
++        underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
+         assertTrue(repository.wakefulness.value.asleepFromPreviouslyEnteredDevice() == true)
+         underTest.onFinishedGoingToSleep(false)
+ 
+@@ -487,7 +577,7 @@ class PowerInteractorTest : SysuiTestCase() {
+             flowOf(ObservableTransitionState.Idle(Scenes.Shade))
+         )
+ 
+-        underTest.onStartedGoingToSleep(PowerManager.WAKE_REASON_POWER_BUTTON)
++        underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
+         assertTrue(repository.wakefulness.value.asleepFromPreviouslyEnteredDevice() == false)
+         underTest.onFinishedGoingToSleep(false)
+ 
+@@ -504,7 +594,7 @@ class PowerInteractorTest : SysuiTestCase() {
+         )
+ 
+         whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(MutableStateFlow(false))
+-        underTest.onStartedGoingToSleep(PowerManager.WAKE_REASON_POWER_BUTTON)
++        underTest.onStartedGoingToSleep(PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON)
+         assertTrue(repository.wakefulness.value.asleepFromPreviouslyEnteredDevice() == false)
+     }
+ 
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractorTest.kt
+index bf6559b9561d10224f42b6974f49868639b4fbc6..c026c908928a27cd45bb724b4e80b847c369e77f 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractorTest.kt
+@@ -413,6 +413,35 @@ class SharedSceneContainerStartableInteractorTest(flags: FlagsParameterization)
+             assertThat(currentScene).isEqualTo(Scenes.Lockscreen)
+         }
+ 
++    @Test
++    fun handlePowerState_doubleTapPower_notEntered_hidesBouncer() = kosmos.runTest {
++        val currentOverlays by collectLastValue(sceneInteractor.currentOverlays)
++        prepareState(isDeviceUnlocked = false, initialSceneKey = Scenes.Lockscreen)
++        underTest.handlePowerState(backgroundScope)
++        sceneInteractor.showOverlay(Overlays.Bouncer, "test")
++        runCurrent()
++        assertThat(currentOverlays).contains(Overlays.Bouncer)
++
++        fakePowerRepository.onPowerButtonLaunchEvent(PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED)
++        runCurrent()
++
++        assertThat(currentOverlays).doesNotContain(Overlays.Bouncer)
++    }
++
++    @Test
++    fun handlePowerState_doubleTapPower_fromEntered_lockedWhileGone_unlocks() = kosmos.runTest {
++        prepareState(isDeviceUnlocked = true, initialSceneKey = Scenes.Gone)
++        underTest.handlePowerState(backgroundScope)
++        deviceEntryRepository.deviceUnlockStatus.value = DeviceUnlockStatus(false, null)
++        fakePowerRepository.setPowerButtonGestureFromEntered(true)
++
++        fakePowerRepository.onPowerButtonLaunchEvent(PowerButtonLaunchEvent.LAUNCH_FROM_ENTERED)
++        runCurrent()
++
++        assertThat(deviceEntryRepository.deviceUnlockStatus.value.isUnlocked).isTrue()
++        assertThat(powerInteractor.isPowerButtonGestureFromEntered.value).isFalse()
++    }
++
+     @Test
+     fun handlePowerState_deviceGoesToSleep_transitionsToLockscreenAndNotifiesDismissCancelled() =
+         kosmos.runTest {
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/startable/SceneContainerStartableTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/startable/SceneContainerStartableTest.kt
+index 208b2f7870834368a6613297801abd9dbb0d0360..9ba7848efb00555679ab95b5f7963381be9f162b 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/startable/SceneContainerStartableTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/startable/SceneContainerStartableTest.kt
+@@ -20,6 +20,7 @@ package com.android.systemui.scene.domain.startable
+ 
+ import android.app.ActivityManager.RunningTaskInfo
+ import android.app.StatusBarManager
++import android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
+ import android.app.WindowConfiguration
+ import android.content.pm.UserInfo
+ import android.hardware.face.FaceManager
+@@ -786,11 +787,15 @@ class SceneContainerStartableTest(flags: FlagsParameterization) : SysuiTestCase(
+             powerButtonLaunchGestureTriggered = true,
+             asleepOrWakingFromPreviouslyEnteredDevice = true,
+         )
++        fakePowerRepository.setPowerButtonGestureFromEntered(true)
+ 
+         setSceneTransition(Transition(from = Scenes.Gone, to = Scenes.Lockscreen))
+         assertThat(currentSceneKey).isEqualTo(Scenes.Lockscreen)
+ 
+-        kosmos.powerInteractor.onCameraLaunchGestureDetected()
++        kosmos.powerInteractor.onCameraLaunchGestureDetected(
++            CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++            interactiveAtFirstTap = true,
++        )
+ 
+         assertThat(currentSceneKey).isEqualTo(Scenes.Gone)
+         assertThat(isUnlocked).isTrue()
+@@ -835,7 +840,10 @@ class SceneContainerStartableTest(flags: FlagsParameterization) : SysuiTestCase(
+                 reason = PowerManager.WAKE_REASON_POWER_BUTTON,
+                 powerButtonGestureTriggered = true,
+             )
+-            powerInteractor.onCameraLaunchGestureDetected()
++            powerInteractor.onCameraLaunchGestureDetected(
++                CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP,
++                interactiveAtFirstTap = true,
++            )
+             runCurrent()
+ 
+             assertThat(currentSceneKey).isEqualTo(Scenes.Gone)
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/CommandQueueTest.java b/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/CommandQueueTest.java
+index 170751c8d1fbe56756cbbf045ceefb5e43752baf..cceb54b2f173da6aa90b3398d926cf96d34981e8 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/CommandQueueTest.java
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/CommandQueueTest.java
+@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.verifyNoMoreInteractions;
+ 
+ import android.agenticon.AgentTaskUpdate;
++import android.app.StatusBarManager;
+ import android.content.ComponentName;
+ import android.graphics.Rect;
+ import android.hardware.fingerprint.IUdfpsRefreshRateRequestCallback;
+@@ -400,6 +401,16 @@ public class CommandQueueTest extends SysuiTestCase {
+         verify(mCallbacks).onCameraLaunchGestureDetected(eq(1));
+     }
+ 
++    @Test
++    public void testCameraLaunchGesture_flagsAreNotPartOfTheSource() {
++        mCommandQueue.onCameraLaunchGestureDetected(
++                StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
++                        | StatusBarManager.CAMERA_LAUNCH_FLAG_NOT_INTERACTIVE_AT_FIRST_TAP);
++        waitForIdleSync();
++        verify(mCallbacks).onCameraLaunchGestureDetected(
++                eq(StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP));
++    }
++
+     @Test
+     @EnableFlags({FLAG_LAUNCH_WALLET_OPTION_ON_POWER_DOUBLE_TAP,
+             FLAG_LAUNCH_WALLET_VIA_SYSUI_CALLBACKS})
+diff --git a/packages/SystemUI/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractor.kt b/packages/SystemUI/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractor.kt
+index d60cc9f15e5cfa3e2a01d68c8e05b861adb291f2..4927288942b1a9dc7bfd7de7d21891963a86184e 100644
+--- a/packages/SystemUI/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractor.kt
+@@ -90,7 +90,7 @@ constructor(
+     private val fingerprintAuthInteractor: DeviceEntryFingerprintAuthInteractor,
+     private val powerInteractor: PowerInteractor,
+     private val biometricSettingsInteractor: DeviceEntryBiometricSettingsInteractor,
+-    secureLockDeviceInteractor: Lazy<SecureLockDeviceInteractor>,
++    private val secureLockDeviceInteractor: Lazy<SecureLockDeviceInteractor>,
+     private val systemPropertiesHelper: SystemPropertiesHelper,
+     private val secureSettingsRepository: SecureSettingsRepository,
+     private val keyguardInteractor: KeyguardInteractor,
+@@ -324,6 +324,9 @@ constructor(
+                     }
+             }
+ 
++            // Keep the state that unlockNowForPowerButtonGesture reads up to date.
++            launch { isSecureLockDeviceEnabled.collect() }
++
+             launch {
+                 deviceUnlockStatus.collect {
+                     biometricSecondFactorInteractor.onDeviceUnlockStatusChanged(it)
+@@ -365,14 +368,37 @@ constructor(
+      * Unlocks the device instantly.
+      *
+      * Dangerous, obviously. The only current reason to do this is for the unlocked power button
+-     * launch gesture, which has the unilateral authority to cancel a lock and go back to being
+-     * unlocked.
++     * launch gesture, which can cancel a lock and go back to being unlocked, unless the device was
++     * locked for a reason other than the power button press that started the gesture.
++     *
++     * @return whether the device is unlocked
+      */
+     fun unlockNowForPowerButtonGesture(debuggingReason: String): Boolean {
+-        if (selectedUserInteractor.isUserSwitching.value) {
+-            Log.w(TAG, "Power gesture detected with user switch in progress. Ignoring unlock")
++        val authFlags = biometricSettingsInteractor.authenticationFlags.value
++        val rejectionReason =
++            when {
++                selectedUserInteractor.isUserSwitching.value -> "with user switch in progress"
++                secureLockDevice() &&
++                    secureLockDeviceInteractor.get().isSecureLockDeviceEnabled.value ->
++                    "with secure lock device enabled"
++                authFlags.isInUserLockdown || authFlags.isPrimaryAuthRequiredAfterDpmLockdown ->
++                    "while device is in lockdown"
++                authenticationInteractor.authenticationMethod.value ==
++                    AuthenticationMethodModel.Sim -> "while SIM is locked"
++                lockAfterDelayInteractor.lockAfterDelayState.value ==
++                    LockAfterDelayTimerState.ELAPSED -> "after lock timeout has elapsed"
++                else -> null
++            }
++        if (rejectionReason != null) {
++            Log.w(TAG, "Power gesture detected $rejectionReason. Ignoring unlock")
+             return false
+         }
++
++        // Unlock right away so that the device is never entered while it still counts as locked.
++        if (!isUnlocked) {
++            repository.deviceUnlockStatus.value =
++                DeviceUnlockStatus(true, DeviceUnlockSource.UnlockedPowerButtonGesture)
++        }
+         unlockForPowerButtonGestureRequests.trySend(debuggingReason)
+         return true
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractor.kt b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractor.kt
+index 66639e0bc72662ed970524182f89c7f32a8cb11c..d054f88bde577a9b7475e719b9f2afe768f3cdae 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractor.kt
+@@ -25,6 +25,7 @@ import com.android.systemui.Flags.supervisionLockscreenScene
+ import com.android.systemui.dagger.SysUISingleton
+ import com.android.systemui.dagger.qualifiers.Application
+ import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
++import com.android.systemui.deviceentry.domain.interactor.DeviceUnlockedInteractor
+ import com.android.systemui.keyguard.data.repository.KeyguardTransitionRepository
+ import com.android.systemui.keyguard.shared.model.Edge
+ import com.android.systemui.keyguard.shared.model.KeyguardState
+@@ -75,6 +76,7 @@ constructor(
+     sceneInteractor: Lazy<LegacySceneInteractor>,
+     private val sceneBackInteractor: Lazy<SceneBackInteractor>,
+     private val deviceEntryInteractor: Lazy<DeviceEntryInteractor>,
++    deviceUnlockedInteractor: Lazy<DeviceUnlockedInteractor>,
+     wakeToGoneInteractor: KeyguardWakeDirectlyToGoneInteractor,
+     deviceProvisioningInteractor: Lazy<DeviceProvisioningInteractor>,
+     powerInteractor: PowerInteractor,
+@@ -256,23 +258,32 @@ constructor(
+      *
+      * We also need Lockscreen to remain non-visible at all times if the unlocked power button
+      * gesture is triggered, since we'll be returning to Gone as if we never tried to lock in the
+-     * first place.
++     * first place. This only applies if the device is unlocked or was entered when the gesture
++     * started.
+      */
+     private val goneToLockscreenLsVisibility =
+-        powerInteractor.detailedWakefulness
+-            .map {
+-                if (it.powerButtonLaunchGestureTriggered) {
++        combine(
++                powerInteractor.detailedWakefulness,
++                deviceUnlockedInteractor.get().deviceUnlockStatus,
++                powerInteractor.isPowerButtonGestureFromEntered,
++            ) { wakefulness, unlockStatus, isGestureFromEntered ->
++                if (
++                    wakefulness.powerButtonLaunchGestureTriggered &&
++                        (unlockStatus.isUnlocked || isGestureFromEntered)
++                ) {
+                     false to "Gone -> Lockscreen, power button launch"
+-                } else if (!it.isAwake() && !keyguardInteractor.isAodAvailable.value) {
++                } else if (!wakefulness.isAwake() && !keyguardInteractor.isAodAvailable.value) {
+                     // If AOD is disabled, we don't need to keep the app content visible for the
+                     // screen off animation since we're doing the screenshot fade. However, to
+                     // ensure there's no flicker when doing the double-tap power gesture, we need
+                     // to wait until we're fully asleep (rather than GOING_TO_SLEEP) since the
+                     // display remains on briefly before starting the screenshot fade.
+-                    (it.internalWakefulnessState == WakefulnessState.ASLEEP) to
+-                        "Gone -> Lockscreen, no AOD, wakefulness=${it.internalWakefulnessState}"
++                    (wakefulness.internalWakefulnessState == WakefulnessState.ASLEEP) to
++                        "Gone -> Lockscreen, no AOD, " +
++                            "wakefulness=${wakefulness.internalWakefulnessState}"
+                 } else {
+-                    it.isAwake() to "Gone -> Lockscreen, awake: ${it.isAwake()}"
++                    wakefulness.isAwake() to
++                        "Gone -> Lockscreen, awake: ${wakefulness.isAwake()}"
+                 }
+             }
+             .distinctUntilChanged()
+diff --git a/packages/SystemUI/src/com/android/systemui/power/data/repository/PowerRepository.kt b/packages/SystemUI/src/com/android/systemui/power/data/repository/PowerRepository.kt
+index 0f2552422b50d888dab7034e81815aa2eb280549..8e70de4a588371ae84f1450580ea30d7ffa4103b 100644
+--- a/packages/SystemUI/src/com/android/systemui/power/data/repository/PowerRepository.kt
++++ b/packages/SystemUI/src/com/android/systemui/power/data/repository/PowerRepository.kt
+@@ -95,6 +95,11 @@ interface PowerRepository {
+      */
+     val powerButtonLaunchEvents: Flow<PowerButtonLaunchEvent>
+ 
++    /**
++     * Whether the device was entered and interactive when the current power button gesture started.
++     */
++    val isPowerButtonGestureFromEntered: StateFlow<Boolean>
++
+     /**
+      * The physical on/off state of the display. [ScreenPowerState.SCREEN_OFF] means the display is
+      * unpowered and nothing is visible. [ScreenPowerState.SCREEN_ON] means the display is either
+@@ -177,6 +182,9 @@ interface PowerRepository {
+ 
+     /** Notifies the repository that a double tap power button launch gesture has been detected. */
+     fun onPowerButtonLaunchEvent(event: PowerButtonLaunchEvent)
++
++    /** Updates [isPowerButtonGestureFromEntered]. */
++    fun setPowerButtonGestureFromEntered(fromEntered: Boolean)
+ }
+ 
+ @SuppressLint("SharedFlowCreation")
+@@ -253,6 +261,9 @@ constructor(
+             onBufferOverflow = BufferOverflow.DROP_OLDEST,
+         )
+ 
++    private val _isPowerButtonGestureFromEntered = MutableStateFlow(false)
++    override val isPowerButtonGestureFromEntered = _isPowerButtonGestureFromEntered.asStateFlow()
++
+     override fun updateWakefulness(
+         rawState: WakefulnessState,
+         lastWakeReason: WakeSleepReason,
+@@ -294,6 +305,10 @@ constructor(
+         powerButtonLaunchEvents.tryEmit(event)
+     }
+ 
++    override fun setPowerButtonGestureFromEntered(fromEntered: Boolean) {
++        _isPowerButtonGestureFromEntered.value = fromEntered
++    }
++
+     override fun wakeUp(why: String, wakeReason: Int) {
+         manager.wakeUp(
+             systemClock.uptimeMillis(),
+diff --git a/packages/SystemUI/src/com/android/systemui/power/domain/interactor/PowerInteractor.kt b/packages/SystemUI/src/com/android/systemui/power/domain/interactor/PowerInteractor.kt
+index 21c0c3ed61c246e8ea9f459aed76a5b854ed1ef3..fd85e09486f0e5367f0462387ee2e503bd85bc34 100644
+--- a/packages/SystemUI/src/com/android/systemui/power/domain/interactor/PowerInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/power/domain/interactor/PowerInteractor.kt
+@@ -17,6 +17,7 @@
+ 
+ package com.android.systemui.power.domain.interactor
+ 
++import android.app.StatusBarManager
+ import android.os.PowerManager
+ import androidx.compose.runtime.derivedStateOf
+ import androidx.compose.runtime.getValue
+@@ -173,6 +174,14 @@ constructor(
+             SceneContainerFlag.isUnexpectedlyInLegacyMode()
+         }
+ 
++    /**
++     * Whether the device was entered and interactive when the current power button gesture started.
++     *
++     * Only valid with Flexiglass enabled.
++     */
++    val isPowerButtonGestureFromEntered: StateFlow<Boolean> =
++        repository.isPowerButtonGestureFromEntered
++
+     override fun start() {
+         applicationScope.launch { activate() }
+     }
+@@ -250,8 +259,13 @@ constructor(
+         val powerButtonLaunchGestureTriggered =
+             !isPowerButtonGestureSuppressed() &&
+                 (powerButtonLaunchGestureTriggeredOnWakeUp ||
++                    reason == PowerManager.WAKE_REASON_CAMERA_LAUNCH ||
+                     repository.wakefulness.value.powerButtonLaunchGestureTriggered)
+ 
++        if (!powerButtonLaunchGestureTriggered) {
++            repository.setPowerButtonGestureFromEntered(false)
++        }
++
+         repository.updateWakefulness(
+             rawState = WakefulnessState.STARTING_TO_WAKE,
+             lastWakeReason = WakeSleepReason.fromPowerManagerWakeReason(reason),
+@@ -287,19 +301,23 @@ constructor(
+      * directly.
+      */
+     fun onStartedGoingToSleep(@PowerManager.GoToSleepReason reason: Int) {
++        val isEntered = isDeviceEntered()
++        repository.setPowerButtonGestureFromEntered(
++            isEntered && reason == PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON
++        )
+         repository.updateWakefulness(
+             rawState = WakefulnessState.STARTING_TO_SLEEP,
+             lastSleepReason = WakeSleepReason.fromPowerManagerSleepReason(reason),
+             powerButtonLaunchGestureTriggered = false,
+-            asleepFromPreviouslyEnteredDevice =
+-                if (SceneContainerFlag.isEnabled) {
+-                    deviceEntryInteractor.get()?.isDeviceEntered?.value ?: false
+-                } else {
+-                    false
+-                },
++            asleepFromPreviouslyEnteredDevice = isEntered,
+         )
+     }
+ 
++    private fun isDeviceEntered(): Boolean {
++        return SceneContainerFlag.isEnabled &&
++            deviceEntryInteractor.get()?.isDeviceEntered?.value == true
++    }
++
+     /**
+      * Called from [KeyguardService] to inform us that the device has gone to sleep. This is the
+      * canonical source of wakefulness information for System UI. This method should not be called
+@@ -329,71 +347,92 @@ constructor(
+      * If we're asleep, the sequence is as follows:
+      * - First power button tap triggers onStartedWakingUp(gestureTriggered=false). The first tap of
+      *   a double-tap definitionally cannot trigger the double tap gesture because 1 < 2. We clear
+-     *   asleepFromPreviouslyEnteredDevice, since we are no longer asleep.
++     *   asleepFromPreviouslyEnteredDevice and isPowerButtonGestureFromEntered, since we are no
++     *   longer asleep.
+      * - onFinishedWakingUp() is called. This method does not have a gestureTriggered param.
+      * - The second tap triggers onCameraLaunchGestureDetected() and we emit a
+      *   PowerButtonLaunchEvent.
+      *
+-     * Launches started while asleep will always be LAUNCH_FROM_NOT_ENTERED (since we're on the
+-     * Lockscreen scene), and the value of asleepFromPreviouslyEnteredDevice is not read (only
+-     * cleared) in this sequence. LAUNCH_FROM_NOT_ENTERED does not guarantee we will launch secure
+-     * camera; if we can wakeDirectlyToGone, we'll end up launching insecure camera.
++     * Launches started while asleep will always be LAUNCH_FROM_NOT_ENTERED, since the device was
++     * not interactive at the first tap. This doesn't depend on the order in which the second tap
++     * and onStartedWakingUp arrive. LAUNCH_FROM_NOT_ENTERED does not guarantee we will launch
++     * secure camera; if we can wakeDirectlyToGone, we'll end up launching insecure camera.
+      *
+      * If we're awake, the sequence is as follows:
+-     * - First power button tap triggers onStartedGoingToSleep().
++     * - First power button tap triggers onStartedGoingToSleep(), which stores in
++     *   isPowerButtonGestureFromEntered whether the device was entered.
+      * - onCameraLaunchGestureDetected() is immediately triggered upon the second tap. Here, we use
+-     *   asleepFromPreviouslyEnteredDevice to determine whether the device was entered when the
+-     *   gesture started, and emit the appropriate PowerButtonLaunchEvent.
++     *   isPowerButtonGestureFromEntered to determine whether the device was entered when the
++     *   gesture started, and emit the appropriate PowerButtonLaunchEvent. If the device is still
++     *   awake, the current entry state is used.
+      * - Depending on the timing of the second tap, one of the following is called:
+      *     - onFinishedGoingToSleep(gestureTriggered=true). This happens with a very fast tap.
+      *     - onStartedWakingUp(gestureTriggered=true). This happens with slower taps. Here, we clear
+-     *       asleepFromPreviouslyEnteredDevice. Currently, the gestureTriggered params are not
+-     *       actually used, since onCameraLaunchGestureDetected() arrives first.
++     *       asleepFromPreviouslyEnteredDevice. isPowerButtonGestureFromEntered is kept if the
++     *       wake up belongs to the gesture and cleared otherwise.
+      *
+-     * For launches while awake, the second tap will always arrive prior to or alongside
+-     * onStartedWakingUp since the second tap is *why* we woke up in the first place. This is why
+-     * it's safe to clear asleepFromPreviouslyEnteredDevice in onStartedWakingUp.
+-     *
+-     * The tricky part here is that if we go to sleep from an entered device without triggering the
+-     * power gesture, asleepFromPreviouslyEnteredDevice will remain true the entire time we are
+-     * asleep (until cleared in onStartedWakingUp). This obviates the need to set a timeout for the
+-     * double-tap duration and clear the value when that elapses (which would introduce all kinds of
+-     * race conditions). It may seem like this would result in us going back to Gone if the power
+-     * gesture is triggered we're asleep and this value remains true. However, a gesture started
+-     * while asleep will always follow the "if we're asleep" path above, which does not use (and
+-     * then clears) asleepFromPreviouslyEnteredDevice.
++     * If we go to sleep from an entered device without triggering the power gesture,
++     * isPowerButtonGestureFromEntered will remain true the entire time we are asleep (until cleared
++     * in onStartedWakingUp). A gesture started while asleep does not use it, since the device was
++     * not interactive at the first tap.
+      */
+-    private fun emitPowerButtonLaunchEvent() {
+-        if (repository.wakefulness.value.asleepFromPreviouslyEnteredDevice()) {
+-            repository.onPowerButtonLaunchEvent(PowerButtonLaunchEvent.LAUNCH_FROM_ENTERED)
+-        } else {
+-            repository.onPowerButtonLaunchEvent(PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED)
+-        }
++    private fun emitPowerButtonLaunchEvent(source: Int, interactiveAtFirstTap: Boolean) {
++        val enteredAtFirstTap =
++            repository.isPowerButtonGestureFromEntered.value ||
++                (repository.wakefulness.value.isAwake() && isDeviceEntered())
++        val fromEntered =
++            source == StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP &&
++                interactiveAtFirstTap &&
++                enteredAtFirstTap
++
++        repository.setPowerButtonGestureFromEntered(fromEntered)
++        repository.onPowerButtonLaunchEvent(
++            if (fromEntered) {
++                PowerButtonLaunchEvent.LAUNCH_FROM_ENTERED
++            } else {
++                PowerButtonLaunchEvent.LAUNCH_FROM_NOT_ENTERED
++            }
++        )
++    }
++
++    /** Called when the launch triggered by the power button gesture has been handled. */
++    fun onPowerButtonLaunchEventHandled() {
++        repository.setPowerButtonGestureFromEntered(false)
+     }
+ 
+     fun onScreenPowerStateUpdated(state: ScreenPowerState) {
+         repository.setScreenPowerState(state)
+     }
+ 
+-    fun onCameraLaunchGestureDetected() {
++    /**
++     * @param source one of the CAMERA_LAUNCH_SOURCE values of [StatusBarManager].
++     * @param interactiveAtFirstTap whether the device was interactive at the first tap of a power
++     *   button gesture.
++     */
++    fun onCameraLaunchGestureDetected(source: Int, interactiveAtFirstTap: Boolean) {
+         if (!isPowerButtonGestureSuppressed()) {
+-            repository.updateWakefulness(
+-                powerButtonLaunchGestureTriggered = true,
+-                lastSleepReason = WakeSleepReason.POWER_BUTTON,
+-            )
+-
+             if (SceneContainerFlag.isEnabled) {
+                 // onCameraLaunchGestureDetected is called first for all gesture timings. Depending
+                 // on the timing, this may be followed by
+                 // onFinishedGoingToSleep(gestureTriggered=true) or
+                 // onStartedWakingUp(gestureTriggered=true), but that's not always true. In any
+                 // case, this is reliably the earliest signal, so emit the launch event here.
+-                emitPowerButtonLaunchEvent()
++                emitPowerButtonLaunchEvent(source, interactiveAtFirstTap)
++            }
++
++            if (source == StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP) {
++                repository.updateWakefulness(
++                    powerButtonLaunchGestureTriggered = true,
++                    lastSleepReason = WakeSleepReason.POWER_BUTTON,
++                )
++            } else {
++                repository.updateWakefulness(powerButtonLaunchGestureTriggered = true)
+             }
+         }
+     }
+ 
+     fun onWalletLaunchGestureDetected() {
++        repository.setPowerButtonGestureFromEntered(false)
+         repository.updateWakefulness(powerButtonLaunchGestureTriggered = true)
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractor.kt b/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractor.kt
+index 3b03101f0feb046235003014065bc1d122144abe..ccebc6b70a4bfedd7db90dfd5ca78aa7e905210d 100644
+--- a/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractor.kt
+@@ -190,35 +190,10 @@ constructor(
+     fun handlePowerState(scope: CoroutineScope) {
+         scope.launch {
+             powerInteractor.powerButtonLaunchEvents.collect {
+-                if (
+-                    sceneInteractor.transitionState.currentScene == Scenes.Gone ||
+-                        sceneInteractor.transitionState.isTransitioning(to = Scenes.Gone)
+-                ) {
+-                    // Some other flows have already decided to move to Gone, so never go back to
+-                    // Occluded
+-                    Log.i(TAG, "Ignoring powerButtonLaunchEvent. Already switching to or in Gone")
+-                    return@collect
+-                }
+-
+-                // If we were entered when the gesture started, we can unlock and return to Gone. We
+-                // also should do this if we launched while not entered, but can wake directly to
+-                // Gone (we should never end up Occluded in this case).
+-                if (
+-                    it == PowerButtonLaunchEvent.LAUNCH_FROM_ENTERED ||
+-                        wakeDirectlyToGoneInteractor.canWakeDirectlyToGone.value
+-                ) {
+-                    if (
+-                        deviceUnlockedInteractor.unlockNowForPowerButtonGesture(
+-                            "double-tap power gesture while asleep/waking from entered"
+-                        )
+-                    ) {
+-                        switchToScene(
+-                            targetSceneKey = Scenes.Gone,
+-                            loggingReason = "double-tap power gesture",
+-                            instantlySnapScenes = true,
+-                            forDoubleTapPowerGesture = true,
+-                        )
+-                    }
++                try {
++                    handlePowerButtonLaunchEvent(it)
++                } finally {
++                    powerInteractor.onPowerButtonLaunchEventHandled()
+                 }
+             }
+         }
+@@ -287,6 +262,42 @@ constructor(
+         }
+     }
+ 
++    private fun handlePowerButtonLaunchEvent(event: PowerButtonLaunchEvent) {
++        val isGoneOrSwitchingToGone =
++            sceneInteractor.transitionState.currentScene == Scenes.Gone ||
++                sceneInteractor.transitionState.isTransitioning(to = Scenes.Gone)
++
++        // If we were entered when the gesture started, we can unlock and return to Gone. We also
++        // should do this if we launched while not entered, but can wake directly to Gone (we should
++        // never end up Occluded in this case).
++        if (
++            event == PowerButtonLaunchEvent.LAUNCH_FROM_ENTERED ||
++                wakeDirectlyToGoneInteractor.canWakeDirectlyToGone.value
++        ) {
++            // The device may already be locked while the scene is still Gone, so unlock in any case.
++            if (
++                deviceUnlockedInteractor.unlockNowForPowerButtonGesture(
++                    "double-tap power gesture while asleep/waking from entered"
++                ) && !isGoneOrSwitchingToGone
++            ) {
++                switchToScene(
++                    targetSceneKey = Scenes.Gone,
++                    loggingReason = "double-tap power gesture",
++                    instantlySnapScenes = true,
++                    forDoubleTapPowerGesture = true,
++                )
++            }
++        } else if (isGoneOrSwitchingToGone) {
++            // Some other flows have already decided to move to Gone, so never go back to Occluded
++            Log.i(TAG, "Ignoring powerButtonLaunchEvent. Already switching to or in Gone")
++        } else {
++            sceneInteractor.hideOverlay(
++                overlay = Overlays.Bouncer,
++                loggingReason = "double-tap power gesture while not entered",
++            )
++        }
++    }
++
+     fun handleOcclusionAndDreaming(scope: CoroutineScope) {
+         if (DriveDreamStateFromOcclusion.isUnexpectedlyInLegacyMode()) {
+             return
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/CommandQueue.java b/packages/SystemUI/src/com/android/systemui/statusbar/CommandQueue.java
+index 030963928e0c79919fa3ffedb1a52c8c98971730..9711e47bf0008838c87658227415edada17c507c 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/CommandQueue.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/CommandQueue.java
+@@ -1017,10 +1017,16 @@ public class CommandQueue extends IStatusBar.Stub implements
+     }
+ 
+     @Override
+-    public void onCameraLaunchGestureDetected(int source) {
++    public void onCameraLaunchGestureDetected(int sourceAndFlags) {
++        final int source = sourceAndFlags & StatusBarManager.CAMERA_LAUNCH_SOURCE_MASK;
++        final boolean interactiveAtFirstTap =
++                source == StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
++                        && (sourceAndFlags & StatusBarManager
++                                .CAMERA_LAUNCH_FLAG_NOT_INTERACTIVE_AT_FIRST_TAP) == 0;
+         synchronized (mLock) {
+             if (mPowerInteractor != null) {
+-                mPowerInteractor.get().onCameraLaunchGestureDetected();
++                mPowerInteractor.get().onCameraLaunchGestureDetected(source,
++                        interactiveAtFirstTap);
+             }
+ 
+             mHandler.removeMessages(MSG_CAMERA_LAUNCH_GESTURE);
+diff --git a/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorKosmos.kt b/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorKosmos.kt
+index d65a7ae3dc9f683dd250ddea9ff9f33c6983e8da..f1aabe39c342af31fda8f5ca255827ec4b26f481 100644
+--- a/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorKosmos.kt
++++ b/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorKosmos.kt
+@@ -17,6 +17,7 @@
+ package com.android.systemui.keyguard.domain.interactor
+ 
+ import com.android.systemui.deviceentry.domain.interactor.deviceEntryInteractor
++import com.android.systemui.deviceentry.domain.interactor.deviceUnlockedInteractor
+ import com.android.systemui.keyguard.data.repository.keyguardTransitionRepository
+ import com.android.systemui.kosmos.Kosmos
+ import com.android.systemui.kosmos.testScope
+@@ -39,6 +40,7 @@ val Kosmos.windowManagerLockscreenVisibilityInteractor by Kosmos.Fixture {
+         notificationLaunchAnimationInteractor = notificationLaunchAnimationInteractor,
+         sceneInteractor = { sceneInteractor },
+         deviceEntryInteractor = { deviceEntryInteractor },
++        deviceUnlockedInteractor = { deviceUnlockedInteractor },
+         wakeToGoneInteractor = keyguardWakeDirectlyToGoneInteractor,
+         deviceProvisioningInteractor = { deviceProvisioningInteractor },
+         powerInteractor = powerInteractor,
+diff --git a/packages/SystemUI/tests/utils/src/com/android/systemui/power/data/repository/FakePowerRepository.kt b/packages/SystemUI/tests/utils/src/com/android/systemui/power/data/repository/FakePowerRepository.kt
+index 025c8a4587372c39d5059958ce1a735ce8f7268d..c2556dd50927f597ee315a232f9a244ec3dc2b70 100644
+--- a/packages/SystemUI/tests/utils/src/com/android/systemui/power/data/repository/FakePowerRepository.kt
++++ b/packages/SystemUI/tests/utils/src/com/android/systemui/power/data/repository/FakePowerRepository.kt
+@@ -66,6 +66,9 @@ class FakePowerRepository @Inject constructor(private val systemClock: SystemClo
+             onBufferOverflow = BufferOverflow.DROP_OLDEST,
+         )
+ 
++    private val _isPowerButtonGestureFromEntered = MutableStateFlow(false)
++    override val isPowerButtonGestureFromEntered = _isPowerButtonGestureFromEntered.asStateFlow()
++
+     private val _lastUserTouchTime = MutableStateFlow(0L)
+     override val lastUserTouchTime = _lastUserTouchTime.asStateFlow()
+ 
+@@ -121,6 +124,10 @@ class FakePowerRepository @Inject constructor(private val systemClock: SystemClo
+     override fun onPowerButtonLaunchEvent(event: PowerButtonLaunchEvent) {
+         powerButtonLaunchEvents.tryEmit(event)
+     }
++
++    override fun setPowerButtonGestureFromEntered(fromEntered: Boolean) {
++        _isPowerButtonGestureFromEntered.value = fromEntered
++    }
+ }
+ 
+ @Module
+diff --git a/services/core/java/com/android/server/GestureLauncherService.java b/services/core/java/com/android/server/GestureLauncherService.java
+index 16f69b097ac229e24737585fec682ace8dce42dc..cff6e57617e4329b263fbab6b2fcb5fe36859a19 100644
+--- a/services/core/java/com/android/server/GestureLauncherService.java
++++ b/services/core/java/com/android/server/GestureLauncherService.java
+@@ -209,6 +209,10 @@ public class GestureLauncherService extends SystemService {
+ 
+     private long mLastPowerDown;
+     private long mFirstPowerDown;
++
++    /** Whether the device was interactive at the first of the consecutive power button taps. */
++    private boolean mFirstPowerDownInteractive;
++
+     private long mLastEmergencyGestureTriggered;
+     private int mPowerButtonConsecutiveTaps;
+     private int mPowerButtonSlowConsecutiveTaps;
+@@ -725,6 +729,9 @@ public class GestureLauncherService extends SystemService {
+                     }
+                 }
+             }
++            if (mPowerButtonConsecutiveTaps == 1) {
++                mFirstPowerDownInteractive = interactive;
++            }
+             if (mCameraDoubleTapPowerEnabled
+                     && powerTapInterval < POWER_DOUBLE_TAP_MAX_TIME_MS
+                     && mPowerButtonConsecutiveTaps == DOUBLE_POWER_TAP_COUNT_THRESHOLD) {
+@@ -747,8 +754,11 @@ public class GestureLauncherService extends SystemService {
+         if (launchCamera) {
+             Slog.i(TAG, "Power button double tap gesture detected, launching camera. Interval="
+                     + powerTapInterval + "ms");
+-            launchCamera = handleCameraGesture(false /* useWakelock */,
+-                    StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP);
++            int source = StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP;
++            if (!mFirstPowerDownInteractive) {
++                source |= StatusBarManager.CAMERA_LAUNCH_FLAG_NOT_INTERACTIVE_AT_FIRST_TAP;
++            }
++            launchCamera = handleCameraGesture(false /* useWakelock */, source);
+             if (launchCamera) {
+                 mMetricsLogger.action(MetricsEvent.ACTION_DOUBLE_TAP_POWER_CAMERA_GESTURE,
+                         (int) powerTapInterval);
+diff --git a/services/tests/servicestests/src/com/android/server/GestureLauncherServiceTest.java b/services/tests/servicestests/src/com/android/server/GestureLauncherServiceTest.java
+index 509b19f09018bfb6cf8afc36966ec18c3f3d6fd7..2452f3b9d7d9b015add2eaae8287e37b111dc2fa 100644
+--- a/services/tests/servicestests/src/com/android/server/GestureLauncherServiceTest.java
++++ b/services/tests/servicestests/src/com/android/server/GestureLauncherServiceTest.java
+@@ -1635,7 +1635,8 @@ public class GestureLauncherServiceTest {
+         assertTrue(outLaunched.value);
+ 
+         verify(mStatusBarManagerInternal).onCameraLaunchGestureDetected(
+-                StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP);
++                StatusBarManager.CAMERA_LAUNCH_SOURCE_POWER_DOUBLE_TAP
++                        | StatusBarManager.CAMERA_LAUNCH_FLAG_NOT_INTERACTIVE_AT_FIRST_TAP);
+         verify(mMetricsLogger)
+                 .action(MetricsEvent.ACTION_DOUBLE_TAP_POWER_CAMERA_GESTURE, (int) interval);
+         verify(mUiEventLogger, times(1))

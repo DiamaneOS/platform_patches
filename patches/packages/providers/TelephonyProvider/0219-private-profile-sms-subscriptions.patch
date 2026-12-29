@@ -1,0 +1,170 @@
+diff --git a/src/com/android/providers/telephony/ProviderUtil.java b/src/com/android/providers/telephony/ProviderUtil.java
+index c25c46a98af4262a7f4dd4e0017c32b9b6539b60..2b6cccc6e6247bb211a4067fdf9c5e4a0707474f 100644
+--- a/src/com/android/providers/telephony/ProviderUtil.java
++++ b/src/com/android/providers/telephony/ProviderUtil.java
+@@ -26,6 +26,7 @@ import android.content.ComponentName;
+ import android.content.ContentValues;
+ import android.content.Context;
+ import android.content.Intent;
++import android.content.pm.UserInfo;
+ import android.content.pm.verify.domain.DomainVerificationInfo;
+ import android.content.pm.verify.domain.DomainVerificationManager;
+ import android.net.Uri;
+@@ -246,16 +247,16 @@ public class ProviderUtil {
+                         .getSubscriptionInfoListAssociatedWithUser(userHandle);
+ 
+                 if ((userManager != null)
+-                        && userManager.isManagedProfile(userHandle.getIdentifier())) {
+-                    // Work profile caller can only see subscriptions explicitly associated with it.
+-                    associatedSubscriptionsList = associatedSubscriptionsList.stream()
+-                            .filter(info -> userHandle.equals(subManager
+-                                            .getSubscriptionUserHandle(info.getSubscriptionId())))
+-                            .collect(Collectors.toList());
+-                } else if (userHandle.isSystem()) {
++                        && (userManager.isManagedProfile(userHandle.getIdentifier())
++                        || isPrivateOrUnknownProfile(userManager, userHandle))) {
++                    // Work or private profile caller can only see subscriptions explicitly
++                    // associated with it.
++                    associatedSubscriptionsList = filterSubscriptionsOfUser(
++                            associatedSubscriptionsList, subManager, userHandle);
++                } else if (userHandle.equals(context.getUser())) {
+                     // SMS/MMS restored from another device have sub_id=-1.
+                     // To query/update/delete those messages, sub_id=-1 should be in the selection
+-                    // string for the system user.
++                    // string for the user of the provider.
+                     SubscriptionInfo invalidSubInfo = new SubscriptionInfo.Builder()
+                             .setId(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                             .build();
+@@ -267,12 +268,19 @@ public class ProviderUtil {
+                 // Get list of subscriptions associated with this user.
+                 associatedSubscriptionsList = subManager
+                         .getSubscriptionInfoListAssociatedWithUser(userHandle);
++
++                if (userManager != null && isPrivateOrUnknownProfile(userManager, userHandle)) {
++                    // Private profile caller can only see subscriptions explicitly associated
++                    // with it.
++                    associatedSubscriptionsList = filterSubscriptionsOfUser(
++                            associatedSubscriptionsList, subManager, userHandle);
++                }
+             }
+ 
+-            if (userHandle.isSystem()) {
++            if (userHandle.equals(context.getUser())) {
+                 // SMS/MMS restored from another device have sub_id=-1.
+                 // To query/update/delete those messages, sub_id=-1 should be in the selection
+-                // string for the system user.
++                // string for the user of the provider.
+                 SubscriptionInfo invalidSubInfo = new SubscriptionInfo.Builder()
+                         .setId(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                         .build();
+@@ -298,6 +306,27 @@ public class ProviderUtil {
+         return selectionBySubId;
+     }
+ 
++    /** Returns the subscriptions that are explicitly associated with the user. */
++    private static List<SubscriptionInfo> filterSubscriptionsOfUser(
++            List<SubscriptionInfo> subscriptions, SubscriptionManager subManager,
++            UserHandle userHandle) {
++        return subscriptions.stream()
++                .filter(info -> userHandle.equals(
++                        subManager.getSubscriptionUserHandle(info.getSubscriptionId())))
++                .collect(Collectors.toList());
++    }
++
++    /** Returns whether the user is a private profile or a profile without readable user info. */
++    private static boolean isPrivateOrUnknownProfile(UserManager userManager,
++            UserHandle userHandle) {
++        int userId = userHandle.getIdentifier();
++        if (!userManager.isProfile(userId)) {
++            return false;
++        }
++        UserInfo userInfo = userManager.getUserInfo(userId);
++        return userInfo == null || UserManager.isUserTypePrivateProfile(userInfo.userType);
++    }
++
+     /**
+      * Get emergency number list in the format of a selection string.
+      * @param context context
+diff --git a/tests/src/com/android/providers/telephony/MmsProviderTest.java b/tests/src/com/android/providers/telephony/MmsProviderTest.java
+index e7431ac5c74d49fd6f574483845bd797b65fa61a..773d296e8337ae32fecdfbf365ee6dd176c1f18a 100644
+--- a/tests/src/com/android/providers/telephony/MmsProviderTest.java
++++ b/tests/src/com/android/providers/telephony/MmsProviderTest.java
+@@ -90,6 +90,7 @@ public class MmsProviderTest extends TestCase {
+         when(context.checkCallingOrSelfPermission(anyString()))
+                 .thenReturn(PackageManager.PERMISSION_GRANTED);
+         when(context.getUserId()).thenReturn(0);
++        when(context.getUser()).thenReturn(UserHandle.SYSTEM);
+         when(context.getPackageManager()).thenReturn(packageManager);
+         when(context.getPackageName()).thenReturn("com.android.providers.telephony");
+         try {
+diff --git a/tests/src/com/android/providers/telephony/ProviderUtilTest.java b/tests/src/com/android/providers/telephony/ProviderUtilTest.java
+index ce5c56fc3f6e60791179b13ac3b3959291463d19..928c08eeb9d97120dc264220fb3c34160b160550 100644
+--- a/tests/src/com/android/providers/telephony/ProviderUtilTest.java
++++ b/tests/src/com/android/providers/telephony/ProviderUtilTest.java
+@@ -30,9 +30,11 @@ import android.content.Context;
+ import android.content.pm.PackageInfo;
+ import android.content.pm.PackageManager;
+ import android.content.pm.Signature;
++import android.content.pm.UserInfo;
+ import android.content.pm.verify.domain.DomainVerificationManager;
+ import android.os.Process;
+ import android.os.UserHandle;
++import android.os.UserManager;
+ import android.platform.test.annotations.DisableFlags;
+ import android.platform.test.annotations.EnableFlags;
+ import android.platform.test.flag.junit.SetFlagsRule;
+@@ -72,6 +74,8 @@ public class ProviderUtilTest {
+     private AppOpsManager mAppOpsManager;
+     @Mock
+     private PackageManager mPackageManager;
++    @Mock
++    private UserManager mUserManager;
+ 
+     private Map<Integer, List<EmergencyNumber>> mEmergencyNumberList;
+ 
+@@ -87,6 +91,8 @@ public class ProviderUtilTest {
+         when(mContext.getSystemService(TelephonyManager.class)).thenReturn(mTelephonyManager);
+         when(mContext.getSystemService(Context.APP_OPS_SERVICE)).thenReturn(mAppOpsManager);
+         when(mContext.getPackageManager()).thenReturn(mPackageManager);
++        when(mContext.getSystemService(UserManager.class)).thenReturn(mUserManager);
++        doReturn(UserHandle.SYSTEM).when(mContext).getUser();
+     }
+ 
+     @After
+@@ -223,6 +229,36 @@ public class ProviderUtilTest {
+                 .isEqualTo(tableName + "." + "sub_id IN ('1','2')");
+     }
+ 
++    private void setUpProfile(UserHandle user, String userType) {
++        when(mUserManager.isProfile(user.getIdentifier())).thenReturn(true);
++        when(mUserManager.getUserInfo(user.getIdentifier())).thenReturn(userType == null ? null
++                : new UserInfo(user.getIdentifier(), "profile", null, 0, userType));
++        List<SubscriptionInfo> subscriptionInfoList = new ArrayList<>();
++        subscriptionInfoList.add(new SubscriptionInfo.Builder().setId(1).build());
++        subscriptionInfoList.add(new SubscriptionInfo.Builder().setId(2).build());
++        doReturn(subscriptionInfoList).when(mSubscriptionManager)
++                .getSubscriptionInfoListAssociatedWithUser(user);
++        doReturn(user).when(mSubscriptionManager).getSubscriptionUserHandle(2);
++    }
++
++    @Test
++    public void getSelectionBySubIds_privateProfile_onlyOwnSubscriptions() {
++        UserHandle profile = UserHandle.of(11);
++        setUpProfile(profile, UserManager.USER_TYPE_PROFILE_PRIVATE);
++
++        assertThat(ProviderUtil.getSelectionBySubIds(mContext, profile, null))
++                .isEqualTo("sub_id IN ('2')");
++    }
++
++    @Test
++    public void getSelectionBySubIds_profileWithoutUserInfo_onlyOwnSubscriptions() {
++        UserHandle profile = UserHandle.of(11);
++        setUpProfile(profile, null);
++
++        assertThat(ProviderUtil.getSelectionBySubIds(mContext, profile, null))
++                .isEqualTo("sub_id IN ('2')");
++    }
++
+     @Test
+     public void getSelectionByEmergencyNumbers_nullEmergencyNumberList() {
+         doReturn(null).when(mTelephonyManager).getEmergencyNumberList();

@@ -1,0 +1,261 @@
+diff --git a/src/com/android/settings/accessibility/HearingDevicePairingFragment.java b/src/com/android/settings/accessibility/HearingDevicePairingFragment.java
+index 0ce72d291720289aad0b76cfc90d7164487a4975..e48da8c31633134cc371d87363fc8cf2cc2873c9 100644
+--- a/src/com/android/settings/accessibility/HearingDevicePairingFragment.java
++++ b/src/com/android/settings/accessibility/HearingDevicePairingFragment.java
+@@ -43,6 +43,7 @@ import android.widget.Toast;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
++import androidx.annotation.VisibleForTesting;
+ import androidx.preference.Preference;
+ 
+ import com.android.settings.R;
+@@ -135,14 +136,27 @@ public class HearingDevicePairingFragment extends RestrictedDashboardFragment im
+         }
+         mLocalManager.setForegroundActivity(getActivity());
+         mLocalManager.getEventManager().registerCallback(this);
++        updateBluetooth();
++    }
++
++    @VisibleForTesting
++    void updateBluetooth() {
+         if (mBluetoothAdapter.isEnabled()) {
+             startScanning();
+-        } else {
++        } else if (isLaunchedFromTrustedCaller()) {
+             // Turn on bluetooth if it is disabled
+             mBluetoothAdapter.enable();
++        } else {
++            Log.w(TAG, "updateBluetooth, finish due to untrusted caller!");
++            finish();
+         }
+     }
+ 
++    @VisibleForTesting
++    boolean isLaunchedFromTrustedCaller() {
++        return Utils.isLaunchedFromTrustedCaller(getActivity());
++    }
++
+     @Override
+     public void onStop() {
+         super.onStop();
+diff --git a/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBase.java b/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBase.java
+index 2a923d5193aec1d77a6a940e64b0a1233910cfe9..ffefce22aadec11ae9eeb4e8fbeb27b1f06ddfd3 100644
+--- a/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBase.java
++++ b/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBase.java
+@@ -281,9 +281,12 @@ public abstract class BluetoothDevicePairingDetailBase extends DeviceListPrefere
+     void updateBluetooth() {
+         if (mBluetoothAdapter.isEnabled()) {
+             updateContent(mBluetoothAdapter.getState());
+-        } else {
++        } else if (Utils.isLaunchedFromTrustedCaller(getActivity())) {
+             // Turn on bluetooth if it is disabled
+             mBluetoothAdapter.enable();
++        } else {
++            Log.w(getLogTag(), "updateBluetooth, finish due to untrusted caller!");
++            finish();
+         }
+     }
+ 
+diff --git a/src/com/android/settings/bluetooth/BluetoothPairingDetail.java b/src/com/android/settings/bluetooth/BluetoothPairingDetail.java
+index 0153c9164d4d28a19ea12f5a2a109de257b00d43..69e75f9245184195a680642b5c1883ad095ac253 100644
+--- a/src/com/android/settings/bluetooth/BluetoothPairingDetail.java
++++ b/src/com/android/settings/bluetooth/BluetoothPairingDetail.java
+@@ -116,6 +116,9 @@ public class BluetoothPairingDetail extends BluetoothDevicePairingDetailBase imp
+     @Override
+     public void onStart() {
+         super.onStart();
++        if (isFinishingOrDestroyed()) {
++            return;
++        }
+         mAvailableDevicesCategory.setProgress(mBluetoothAdapter.isDiscovering());
+     }
+ 
+diff --git a/src/com/android/settings/bluetooth/Utils.java b/src/com/android/settings/bluetooth/Utils.java
+index 1a9fa2a6fba7049100a77692ce3666ac1e91ffc1..cb7c6ea21f685589231f9bb11e9e09104d38edab 100644
+--- a/src/com/android/settings/bluetooth/Utils.java
++++ b/src/com/android/settings/bluetooth/Utils.java
+@@ -18,6 +18,7 @@ package com.android.settings.bluetooth;
+ 
+ import static android.os.Process.BLUETOOTH_UID;
+ 
++import android.app.Activity;
+ import android.app.settings.SettingsEnums;
+ import android.bluetooth.BluetoothCsipSetCoordinator;
+ import android.bluetooth.BluetoothDevice;
+@@ -31,6 +32,7 @@ import android.content.pm.ResolveInfo;
+ import android.os.SystemProperties;
+ import android.os.UserHandle;
+ import android.provider.Settings;
++import android.text.TextUtils;
+ import android.util.Log;
+ import android.widget.Toast;
+ 
+@@ -41,6 +43,7 @@ import androidx.appcompat.app.AlertDialog;
+ import androidx.preference.PreferenceGroup;
+ 
+ import com.android.settings.R;
++import com.android.settings.SettingsActivity;
+ import com.android.settings.flags.Flags;
+ import com.android.settings.overlay.FeatureFactory;
+ import com.android.settingslib.bluetooth.BluetoothUtils;
+@@ -215,6 +218,25 @@ public final class Utils {
+                 == 1;
+     }
+ 
++    /**
++     * Returns whether the app that opened the page may turn on Bluetooth itself, so that opening
++     * the page may turn it on as well.
++     */
++    public static boolean isLaunchedFromTrustedCaller(@Nullable Activity activity) {
++        if (!(activity instanceof SettingsActivity)) {
++            return false;
++        }
++        final String callingPackage = ((SettingsActivity) activity).getInitialCallingPackage();
++        final boolean trusted = !TextUtils.isEmpty(callingPackage)
++                && activity.getPackageManager().checkPermission(
++                        android.Manifest.permission.BLUETOOTH_PRIVILEGED, callingPackage)
++                        == PackageManager.PERMISSION_GRANTED;
++        if (!trusted) {
++            Log.w(TAG, "Skip enabling Bluetooth, untrusted caller: " + callingPackage);
++        }
++        return trusted;
++    }
++
+     /**
+      * Returns the Bluetooth Package name.
+      *
+diff --git a/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceDashboardFragment.java b/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceDashboardFragment.java
+index de12d2e0d4ea2048385916681d7e01c412421422..1bc447992780b5ccd2aa06758c0ed7ca8cbbb494 100644
+--- a/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceDashboardFragment.java
++++ b/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceDashboardFragment.java
+@@ -25,6 +25,7 @@ import androidx.annotation.Nullable;
+ import androidx.annotation.VisibleForTesting;
+ 
+ import com.android.settings.R;
++import com.android.settings.bluetooth.Utils;
+ import com.android.settings.dashboard.DashboardFragment;
+ import com.android.settings.search.BaseSearchIndexProvider;
+ import com.android.settings.utils.DesktopSettingsUtils;
+@@ -86,7 +87,7 @@ public class PreviouslyConnectedDeviceDashboardFragment extends DashboardFragmen
+     @Override
+     public void onStart() {
+         super.onStart();
+-        if (!isCatalystEnabled()) {
++        if (!isCatalystEnabled() && Utils.isLaunchedFromTrustedCaller(getActivity())) {
+             ThreadUtils.postOnBackgroundThread(() -> enableBluetoothIfNecessary());
+         }
+     }
+diff --git a/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceScreen.kt b/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceScreen.kt
+index 0edc6695b6eea7cc7e84458c3b2d8a30203e1407..ae49610336f6363c77aa4e5cd34a6a842c96cdc6 100644
+--- a/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceScreen.kt
++++ b/src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceScreen.kt
+@@ -28,6 +28,7 @@ import androidx.fragment.app.Fragment
+ import androidx.preference.Preference
+ import com.android.settings.R
+ import com.android.settings.Settings.PreviouslyConnectedDeviceActivity
++import com.android.settings.bluetooth.Utils
+ import com.android.settings.core.PreferenceScreenMixin
+ import com.android.settings.overlay.FeatureFactory.Companion.featureFactory
+ import com.android.settings.utils.makeLaunchIntent
+@@ -115,7 +116,10 @@ open class PreviouslyConnectedDeviceScreen :
+                 }
+             context.registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_EXPORTED)
+         } else if (isContainer(context)) {
+-            if (bluetoothAdapter?.isEnabled == false) {
++            val activity = (context.lifecycleOwner as? Fragment)?.activity
++            if (
++                bluetoothAdapter?.isEnabled == false && Utils.isLaunchedFromTrustedCaller(activity)
++            ) {
+                 bluetoothAdapter?.enable()
+             }
+         }
+diff --git a/tests/robotests/src/com/android/settings/accessibility/HearingDevicePairingFragmentTest.java b/tests/robotests/src/com/android/settings/accessibility/HearingDevicePairingFragmentTest.java
+index 37076abd79913667cdb2d43f561b0128c751bae3..5443ad2ab98a7070eb20067a86c106ece91468be 100644
+--- a/tests/robotests/src/com/android/settings/accessibility/HearingDevicePairingFragmentTest.java
++++ b/tests/robotests/src/com/android/settings/accessibility/HearingDevicePairingFragmentTest.java
+@@ -19,6 +19,7 @@ package com.android.settings.accessibility;
+ 
+ import static com.google.common.truth.Truth.assertThat;
+ 
++import static org.mockito.Mockito.doNothing;
+ import static org.mockito.Mockito.doReturn;
+ import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.never;
+@@ -107,6 +108,28 @@ public class HearingDevicePairingFragmentTest {
+                 BluetoothDevicePreference.SortType.TYPE_DEFAULT);
+     }
+ 
++    @Test
++    public void updateBluetooth_bluetoothOff_trustedCaller_turnsOnBluetooth() {
++        doReturn(false).when(mBluetoothAdapter).isEnabled();
++        doReturn(true).when(mFragment).isLaunchedFromTrustedCaller();
++
++        mFragment.updateBluetooth();
++
++        verify(mBluetoothAdapter).enable();
++    }
++
++    @Test
++    public void updateBluetooth_bluetoothOff_untrustedCaller_finish() {
++        doReturn(false).when(mBluetoothAdapter).isEnabled();
++        doReturn(false).when(mFragment).isLaunchedFromTrustedCaller();
++        doNothing().when(mFragment).finish();
++
++        mFragment.updateBluetooth();
++
++        verify(mBluetoothAdapter, never()).enable();
++        verify(mFragment).finish();
++    }
++
+     @Test
+     public void startAndStopScanning_stateIsCorrect() {
+         mFragment.startScanning();
+diff --git a/tests/robotests/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBaseTest.java b/tests/robotests/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBaseTest.java
+index 17df5c5b06845844e741c12b123b1fc1792a8ebd..50459afa76585d58d4869c0f182f02fd47ebf4a8 100644
+--- a/tests/robotests/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBaseTest.java
++++ b/tests/robotests/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBaseTest.java
+@@ -40,6 +40,7 @@ import android.bluetooth.BluetoothProfile;
+ import android.bluetooth.BluetoothStatusCodes;
+ import android.content.Context;
+ import android.content.Intent;
++import android.content.pm.PackageManager;
+ import android.content.res.Resources;
+ import android.graphics.drawable.Drawable;
+ import android.os.Bundle;
+@@ -173,10 +174,35 @@ public class BluetoothDevicePairingDetailBaseTest {
+     @Test
+     public void updateBluetooth_bluetoothOff_turnOnBluetooth() {
+         mShadowBluetoothAdapter.setEnabled(false);
++        setUpCaller(PackageManager.PERMISSION_GRANTED);
+ 
+         mFragment.updateBluetooth();
+ 
+         assertThat(mBluetoothAdapter.isEnabled()).isTrue();
++        verify(mFragment, never()).finish();
++    }
++
++    @Test
++    public void updateBluetooth_bluetoothOff_untrustedCaller_finish() {
++        mShadowBluetoothAdapter.setEnabled(false);
++        setUpCaller(PackageManager.PERMISSION_DENIED);
++        doNothing().when(mFragment).finish();
++
++        mFragment.updateBluetooth();
++
++        assertThat(mBluetoothAdapter.isEnabled()).isFalse();
++        verify(mFragment).finish();
++    }
++
++    private void setUpCaller(int permissionState) {
++        SettingsActivity activity = mock(SettingsActivity.class);
++        PackageManager packageManager = mock(PackageManager.class);
++        when(activity.getInitialCallingPackage()).thenReturn("com.test.caller");
++        when(activity.getPackageManager()).thenReturn(packageManager);
++        when(packageManager.checkPermission(
++                android.Manifest.permission.BLUETOOTH_PRIVILEGED, "com.test.caller"))
++                .thenReturn(permissionState);
++        doReturn(activity).when(mFragment).getActivity();
+     }
+ 
+     @Test

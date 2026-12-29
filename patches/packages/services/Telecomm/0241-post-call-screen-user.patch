@@ -1,0 +1,44 @@
+diff --git a/src/com/android/server/telecom/CallsManager.java b/src/com/android/server/telecom/CallsManager.java
+index 3060349e7ec0257a349e5648e74aa8e1d7ae219d..46c34ae5439b8e4b62bc9611f86868f5f045b897 100644
+--- a/src/com/android/server/telecom/CallsManager.java
++++ b/src/com/android/server/telecom/CallsManager.java
+@@ -7531,7 +7531,9 @@ public class CallsManager extends Call.ListenerBase
+         }
+         intent.putExtra(EXTRA_CALL_DURATION, durationCode);
+         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+-        mContext.startActivityAsUser(intent, mCurrentUserHandle);
++        UserHandle associatedUser = call.getAssociatedUser();
++        mContext.startActivityAsUser(intent,
++                associatedUser != null ? associatedUser : mCurrentUserHandle);
+     }
+ 
+     @VisibleForTesting
+diff --git a/tests/src/com/android/server/telecom/tests/CallsManagerTest.java b/tests/src/com/android/server/telecom/tests/CallsManagerTest.java
+index 717e4831b76794d8cd9e9d43eb68a0558f02c13f..90b448baa29fae3fc48a362c3f3e9fcf7a5fc52e 100644
+--- a/tests/src/com/android/server/telecom/tests/CallsManagerTest.java
++++ b/tests/src/com/android/server/telecom/tests/CallsManagerTest.java
+@@ -3303,6 +3303,24 @@ public class CallsManagerTest extends TelecomTestCase {
+         assertEquals(DEFAULT_CALL_SCREENING_APP, outgoingCall.getPostCallPackageName());
+     }
+ 
++    /**
++     * Verifies that the post call screen opens for the user of the call.
++     */
++    @SmallTest
++    @Test
++    public void testPostCallScreenStartedForUserOfCall() {
++        Call call = createSpyCall(WORK_HANDLE, CallState.ACTIVE);
++        doReturn(TEST_ADDRESS).when(call).getHandle();
++        doReturn(new DisconnectCause(DisconnectCause.LOCAL)).when(call).getDisconnectCause();
++        doReturn(DEFAULT_CALL_SCREENING_APP).when(call).getPostCallPackageName();
++        doReturn(TEST_USER_HANDLE).when(call).getAssociatedUser();
++        doReturn(true).when(call).setState(eq(CallState.DISCONNECTED), any());
++
++        mCallsManager.markCallAsDisconnected(call, new DisconnectCause(DisconnectCause.LOCAL));
++
++        verify(mContext).startActivityAsUser(any(Intent.class), eq(TEST_USER_HANDLE));
++    }
++
+     /**
+      * Verify the only call state set from calling onSuccessfulOutgoingCall is CallState.DIALING.
+      */

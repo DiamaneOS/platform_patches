@@ -1,0 +1,102 @@
+diff --git a/src/com/android/server/telecom/PackageRemovedReceiver.java b/src/com/android/server/telecom/PackageRemovedReceiver.java
+index 2de6b640d0d0f7620c2168b2e11838c5e16ebefa..c5464cc50931332ea543bf417971a804810da805 100644
+--- a/src/com/android/server/telecom/PackageRemovedReceiver.java
++++ b/src/com/android/server/telecom/PackageRemovedReceiver.java
+@@ -34,6 +34,7 @@ public class PackageRemovedReceiver extends BroadcastReceiver {
+     private Handler mBackgroundHandler;
+     private static final String TAG = "PackageRemovedReceiver";
+     private UserHandleWrapper mUserHandleWrapper;
++    private final TelecomSystem.SyncRoot mLock;
+ 
+     /**
+      * Default constructor required by Android.
+@@ -44,9 +45,17 @@ public class PackageRemovedReceiver extends BroadcastReceiver {
+ 
+     public PackageRemovedReceiver(PhoneAccountRegistrar phoneAccountRegistrar,
+                                   Handler backgroundHandler, UserHandleWrapper userHandleWrapper) {
++        this(phoneAccountRegistrar, backgroundHandler, userHandleWrapper,
++                new TelecomSystem.SyncRoot() { });
++    }
++
++    public PackageRemovedReceiver(PhoneAccountRegistrar phoneAccountRegistrar,
++                                  Handler backgroundHandler, UserHandleWrapper userHandleWrapper,
++                                  TelecomSystem.SyncRoot lock) {
+         mPhoneAccountRegistrar = phoneAccountRegistrar;
+         mBackgroundHandler = backgroundHandler;
+         mUserHandleWrapper = userHandleWrapper;
++        mLock = lock == null ? new TelecomSystem.SyncRoot() { } : lock;
+     }
+ 
+     @Override
+@@ -102,7 +111,9 @@ public class PackageRemovedReceiver extends BroadcastReceiver {
+             String packageName,
+             UserHandle user) {
+         if (mPhoneAccountRegistrar != null) {
+-            mPhoneAccountRegistrar.clearAccounts(packageName, user);
++            synchronized (mLock) {
++                mPhoneAccountRegistrar.clearAccounts(packageName, user);
++            }
+         } else {
+             Log.w(TAG, "PhoneAccountRegistrar not available to clear accounts for "
+                     + packageName + " (user " + user + ")");
+diff --git a/src/com/android/server/telecom/TelecomServiceImpl.java b/src/com/android/server/telecom/TelecomServiceImpl.java
+index c988ffaefda5b04b949d2847e9353b2f0be85654..9bf092a74a4216901cdc3a00052476fb11b924ea 100644
+--- a/src/com/android/server/telecom/TelecomServiceImpl.java
++++ b/src/com/android/server/telecom/TelecomServiceImpl.java
+@@ -3788,7 +3788,8 @@ public class TelecomServiceImpl {
+         mPackageRemovedReceiver = new PackageRemovedReceiver(
+                 phoneAccountRegistrar,
+                 backgroundHandler,
+-                new UserHandleWrapper());
++                new UserHandleWrapper(),
++                mLock);
+ 
+         try {
+             Log.v(TAG, "Registering PackageRemovedReceiver (local thread) for all users" +
+diff --git a/tests/src/com/android/server/telecom/tests/PackageRemovedReceiverTest.java b/tests/src/com/android/server/telecom/tests/PackageRemovedReceiverTest.java
+index cdd6df869b5a48b58ff9d14f202ed46062bde78d..53f9a3e913e40dd158eeb77616df00b5f0059d5f 100644
+--- a/tests/src/com/android/server/telecom/tests/PackageRemovedReceiverTest.java
++++ b/tests/src/com/android/server/telecom/tests/PackageRemovedReceiverTest.java
+@@ -15,7 +15,9 @@
+  */
+ package com.android.server.telecom.tests;
+ 
++import static org.junit.Assert.assertTrue;
+ import static org.mockito.ArgumentMatchers.anyInt;
++import static org.mockito.Mockito.doAnswer;
+ import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.verify;
+@@ -32,6 +34,7 @@ import android.util.Log;
+ 
+ import com.android.server.telecom.PackageRemovedReceiver;
+ import com.android.server.telecom.PhoneAccountRegistrar;
++import com.android.server.telecom.TelecomSystem;
+ import com.android.server.telecom.UserHandleWrapper;
+ 
+ import org.junit.After;
+@@ -175,6 +178,24 @@ public class PackageRemovedReceiverTest extends TelecomTestCase {
+         verify(mMockPhoneAccountRegistrar).clearAccounts(TEST_PACKAGE_NAME, mMockUserHandle);
+     }
+ 
++    @Test
++    public void onReceive_validIntent_shouldClearAccountsWithLockHeld() {
++        TelecomSystem.SyncRoot lock = new TelecomSystem.SyncRoot() { };
++        mReceiver = new PackageRemovedReceiver(mMockPhoneAccountRegistrar,
++                null, mMockUserHandleWrapper, lock);
++        setupIntent(Intent.ACTION_PACKAGE_FULLY_REMOVED, mMockUri, TEST_PACKAGE_NAME, TEST_UID);
++        boolean[] lockHeld = new boolean[1];
++        doAnswer(invocation -> {
++            lockHeld[0] = Thread.holdsLock(lock);
++            return null;
++        }).when(mMockPhoneAccountRegistrar).clearAccounts(TEST_PACKAGE_NAME, mMockUserHandle);
++
++        mReceiver.onReceive(mContext, mMockIntent);
++
++        verify(mMockPhoneAccountRegistrar).clearAccounts(TEST_PACKAGE_NAME, mMockUserHandle);
++        assertTrue(lockHeld[0]);
++    }
++
+     @Test
+     public void onReceive_validIntent_withBackgroundHandler_nullRegistrar_shouldLogButNotCrash() {
+         mReceiver = new PackageRemovedReceiver(null,

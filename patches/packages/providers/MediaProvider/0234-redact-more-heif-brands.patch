@@ -1,0 +1,346 @@
+diff --git a/src/com/android/providers/media/util/RedactionUtils.java b/src/com/android/providers/media/util/RedactionUtils.java
+index 17fa8874a6fa98703cb9897f1b81e1e9e9a180d3..7fbbd965fa5d0d1bdcd8f9f877cda8c22995497a 100644
+--- a/src/com/android/providers/media/util/RedactionUtils.java
++++ b/src/com/android/providers/media/util/RedactionUtils.java
+@@ -18,12 +18,21 @@ package com.android.providers.media.util;
+ 
+ import android.media.ExifInterface;
+ import android.os.Trace;
++import android.system.ErrnoException;
++import android.system.Os;
++import android.system.OsConstants;
+ import android.util.ArraySet;
+ 
++import androidx.annotation.Nullable;
++
+ import java.io.File;
++import java.io.FileDescriptor;
+ import java.io.FileInputStream;
+ import java.io.FileNotFoundException;
+ import java.io.IOException;
++import java.io.InterruptedIOException;
++import java.io.PushbackInputStream;
++import java.nio.ByteBuffer;
+ import java.util.Arrays;
+ import java.util.Set;
+ 
+@@ -75,6 +84,22 @@ public class RedactionUtils {
+             IsoInterface.BOX_GPS0,
+     };
+ 
++    private static final int FTYP_HEADER_SIZE = 16;
++    /** The number of bytes that {@link ExifInterface} checks for the file type. */
++    private static final int MAX_FTYP_SIZE = 5000;
++
++    private static final int BOX_FTYP = 0x66747970;
++    private static final int BRAND_QT = 0x71742020;
++    private static final int BRAND_MIF1 = 0x6d696631;
++    private static final int BRAND_MIF2 = 0x6d696632;
++    private static final int BRAND_MSF1 = 0x6d736631;
++    private static final int BRAND_HEIC = 0x68656963;
++    private static final int BRAND_HEIX = 0x68656978;
++    private static final int BRAND_HEIM = 0x6865696d;
++    private static final int BRAND_HEIS = 0x68656973;
++    private static final int BRAND_AVIF = 0x61766966;
++    private static final int BRAND_AVIS = 0x61766973;
++
+     private static final Set<String> sRedactedExifTags = new ArraySet<>(
+             Arrays.asList(REDACTED_EXIF_TAGS));
+ 
+@@ -125,7 +150,7 @@ public class RedactionUtils {
+         Trace.beginSection("MP.getRedactionRanges");
+         try {
+             if (ExifInterface.isSupportedMimeType(mimeType)) {
+-                final ExifInterface exif = new ExifInterface(fis.getFD());
++                final ExifInterface exif = openExifInterface(fis);
+                 for (String tag : REDACTED_EXIF_TAGS) {
+                     final long[] range = exif.getAttributeRange(tag);
+                     if (range != null) {
+@@ -156,4 +181,238 @@ public class RedactionUtils {
+             Trace.endSection();
+         }
+     }
++
++    /**
++     * Opens the metadata of the given file.
++     *
++     * <p>{@link ExifInterface} only knows the file type brands "mif1", "heic", "avif" and "avis"
++     * of HEIF files. For files with other HEIF brands it reads the content with a file type box
++     * that uses the known brands instead. All offsets stay the same. For files that have both HEVC
++     * and AV1 brands, both variants are tried until one of them has data to redact.
++     */
++    private static ExifInterface openExifInterface(FileInputStream fis) throws IOException {
++        final FileDescriptor fd = fis.getFD();
++        final NormalizedFtyp ftyp = normalizeHeifFtypIfNeeded(fd);
++        if (ftyp == null) {
++            return new ExifInterface(fd);
++        }
++
++        ExifInterface hevcExif = null;
++        IOException failure = null;
++        boolean outOfMemory = false;
++        try {
++            hevcExif = ftyp.hevcView == null
++                    ? new ExifInterface(fd) : openWithNormalizedFtyp(fis, fd, ftyp.hevcView);
++        } catch (RuntimeException | OutOfMemoryError e) {
++            failure = new IOException("Failed to parse HEIF metadata", e);
++            outOfMemory = e instanceof OutOfMemoryError;
++        }
++        if (ftyp.av1View == null) {
++            if (failure != null) {
++                throw failure;
++            }
++            return hevcExif;
++        }
++        if (hevcExif != null && hasDataToRedact(hevcExif)) {
++            return hevcExif;
++        }
++
++        ExifInterface av1Exif = null;
++        try {
++            av1Exif = openWithNormalizedFtyp(fis, fd, ftyp.av1View);
++        } catch (RuntimeException | OutOfMemoryError e) {
++            if (failure == null) {
++                failure = new IOException("Failed to parse HEIF metadata", e);
++            } else {
++                failure.addSuppressed(e);
++            }
++            outOfMemory |= e instanceof OutOfMemoryError;
++        }
++        if (av1Exif != null && hasDataToRedact(av1Exif)) {
++            return av1Exif;
++        }
++        if (outOfMemory) {
++            // The variant that ran out of memory might have had data to redact
++            throw failure;
++        }
++        if (hevcExif != null) {
++            return hevcExif;
++        }
++        if (av1Exif != null) {
++            return av1Exif;
++        }
++        throw failure;
++    }
++
++    private static boolean hasDataToRedact(ExifInterface exif) throws IOException {
++        for (String tag : REDACTED_EXIF_TAGS) {
++            if (exif.getAttributeRange(tag) != null) {
++                return true;
++            }
++        }
++        return XmpDataParser.getRedactionRanges(exif).size() > 0;
++    }
++
++    /** Reads the file from the start, with its first bytes replaced by the given ones. */
++    private static ExifInterface openWithNormalizedFtyp(FileInputStream fis, FileDescriptor fd,
++            byte[] ftyp) throws IOException {
++        try {
++            Os.lseek(fd, ftyp.length, OsConstants.SEEK_SET);
++        } catch (ErrnoException e) {
++            throw e.rethrowAsIOException();
++        }
++        final PushbackInputStream in = new PushbackInputStream(fis, ftyp.length);
++        in.unread(ftyp);
++        return new ExifInterface(in);
++    }
++
++    /**
++     * Returns the file type box with brands that {@link ExifInterface} knows, or {@code null} if
++     * the file is not a HEIF file or needs no other brands.
++     */
++    @Nullable
++    private static NormalizedFtyp normalizeHeifFtypIfNeeded(FileDescriptor fd) {
++        final byte[] ftyp;
++        final int brandsOffset;
++        try {
++            final byte[] header = new byte[FTYP_HEADER_SIZE];
++            if (Os.lseek(fd, 0, OsConstants.SEEK_CUR) != 0
++                    || !preadFully(fd, 0, header, 0, header.length)) {
++                return null;
++            }
++            final ByteBuffer headerBuffer = ByteBuffer.wrap(header);
++            if (headerBuffer.getInt(4) != BOX_FTYP) {
++                return null;
++            }
++            long boxSize = Integer.toUnsignedLong(headerBuffer.getInt(0));
++            if (boxSize == 1) {
++                boxSize = headerBuffer.getLong(8);
++                brandsOffset = 16;
++            } else {
++                brandsOffset = 8;
++            }
++            // Major brand, minor version and at least one compatible brand
++            if (boxSize < brandsOffset + 12) {
++                return null;
++            }
++            ftyp = new byte[(int) Math.min(boxSize, MAX_FTYP_SIZE)];
++            System.arraycopy(header, 0, ftyp, 0, header.length);
++            if (!preadFully(fd, header.length, ftyp, header.length,
++                    ftyp.length - header.length)) {
++                return null;
++            }
++        } catch (ErrnoException | InterruptedIOException e) {
++            return null;
++        }
++
++        boolean hasMif1 = false;
++        boolean hasMif2 = false;
++        boolean hasMsf1 = false;
++        boolean hasHeic = false;
++        boolean hasOtherHevc = false;
++        boolean hasAvif = false;
++        boolean hasAvis = false;
++        final ByteBuffer buffer = ByteBuffer.wrap(ftyp);
++        for (int i = brandsOffset; i + 4 <= ftyp.length; i += 4) {
++            if (i == brandsOffset + 4) {
++                // This is the minor version, not a brand
++                continue;
++            }
++            switch (buffer.getInt(i)) {
++                case BRAND_QT:
++                    return null;
++                case BRAND_MIF1:
++                    hasMif1 = true;
++                    break;
++                case BRAND_MIF2:
++                    hasMif2 = true;
++                    break;
++                case BRAND_MSF1:
++                    hasMsf1 = true;
++                    break;
++                case BRAND_HEIC:
++                    hasHeic = true;
++                    break;
++                case BRAND_HEIX:
++                case BRAND_HEIM:
++                case BRAND_HEIS:
++                    hasOtherHevc = true;
++                    break;
++                case BRAND_AVIF:
++                    hasAvif = true;
++                    break;
++                case BRAND_AVIS:
++                    hasAvis = true;
++                    break;
++                default:
++                    break;
++            }
++        }
++
++        final boolean hasHevc = hasHeic || hasOtherHevc;
++        final boolean hasAv1 = hasAvif || hasAvis;
++        final boolean hasImageBrand = hasMif1 || hasMif2 || (hasMsf1 && hasAvis);
++        if (!hasImageBrand || (!hasHevc && !hasAv1)) {
++            return null;
++        }
++        // Whether ExifInterface already reads the file as its first variant
++        final boolean isKnown = hasMif1 && (hasHeic || (hasAv1 && !hasOtherHevc));
++        final boolean hasBoth = hasHevc && hasAv1;
++        if (isKnown && !hasBoth) {
++            return null;
++        }
++        return new NormalizedFtyp(
++                isKnown ? null : rewriteFtyp(ftyp, brandsOffset, /* asAv1 */ false,
++                        hasMif1, hasHeic, hasAvis),
++                hasBoth ? rewriteFtyp(ftyp, brandsOffset, /* asAv1 */ true,
++                        hasMif1, hasHeic, hasAvis) : null);
++    }
++
++    private static byte[] rewriteFtyp(byte[] original, int brandsOffset, boolean asAv1,
++            boolean hasMif1, boolean hasHeic, boolean hasAvis) {
++        final byte[] ftyp = original.clone();
++        final ByteBuffer buffer = ByteBuffer.wrap(ftyp);
++        for (int i = brandsOffset; i + 4 <= ftyp.length; i += 4) {
++            if (i == brandsOffset + 4) {
++                continue;
++            }
++            final int brand = buffer.getInt(i);
++            final boolean isOtherHevc =
++                    brand == BRAND_HEIX || brand == BRAND_HEIM || brand == BRAND_HEIS;
++            if (asAv1 && (brand == BRAND_HEIC || isOtherHevc)) {
++                buffer.putInt(i, BRAND_AVIF);
++            } else if (!asAv1 && !hasHeic && isOtherHevc) {
++                buffer.putInt(i, BRAND_HEIC);
++            } else if (!hasMif1 && (brand == BRAND_MIF2 || (brand == BRAND_MSF1 && hasAvis))) {
++                buffer.putInt(i, BRAND_MIF1);
++            }
++        }
++        return ftyp;
++    }
++
++    private static boolean preadFully(FileDescriptor fd, long position, byte[] bytes, int offset,
++            int length) throws ErrnoException, InterruptedIOException {
++        while (length > 0) {
++            final int count = Os.pread(fd, bytes, offset, length, position);
++            if (count <= 0) {
++                return false;
++            }
++            position += count;
++            offset += count;
++            length -= count;
++        }
++        return true;
++    }
++
++    private static final class NormalizedFtyp {
++        /** Start of the file for the first variant, or null to read the file as it is. */
++        @Nullable final byte[] hevcView;
++        /** Start of the file for the AV1 variant, or null if the file has only one variant. */
++        @Nullable final byte[] av1View;
++
++        NormalizedFtyp(@Nullable byte[] hevcView, @Nullable byte[] av1View) {
++            this.hevcView = hevcView;
++            this.av1View = av1View;
++        }
++    }
+ }
+diff --git a/tests/src/com/android/providers/media/util/RedactionUtilsTest.java b/tests/src/com/android/providers/media/util/RedactionUtilsTest.java
+index b641facfe1927089ea0a25407b102ec4b9adf933..6b6057552616c3d4191eddaff6a4bac882aef249 100644
+--- a/tests/src/com/android/providers/media/util/RedactionUtilsTest.java
++++ b/tests/src/com/android/providers/media/util/RedactionUtilsTest.java
+@@ -25,6 +25,8 @@ import com.android.providers.media.R;
+ import org.junit.Test;
+ 
+ import java.io.File;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
+ 
+ public class RedactionUtilsTest {
+ 
+@@ -54,4 +56,35 @@ public class RedactionUtilsTest {
+         assertThat(RedactionUtils.getRedactionRanges(file)).isNotNull();
+     }
+ 
++    @Test
++    public void testGetRedactionRanges_heifBrandsUnknownToExifInterface() throws Exception {
++        final File file = File.createTempFile("test", ".heic");
++        stage(R.raw.heic_sdr, file);
++        // Add a location to the XMP data, in place of some of its padding
++        final String location =
++                " xmlns:exif=\"http://ns.adobe.com/exif/1.0/\" exif:GPSLatitude=\"1,2N\"";
++        final String end = "/> </rdf:RDF> </x:xmpmeta>";
++        final String content = new String(
++                Files.readAllBytes(file.toPath()), StandardCharsets.ISO_8859_1);
++        assertThat(content).contains(end + " ".repeat(location.length()));
++        final byte[] bytes = content
++                .replace(end + " ".repeat(location.length()), location + end)
++                .getBytes(StandardCharsets.ISO_8859_1);
++        Files.write(file.toPath(), bytes);
++        final long[] expected = RedactionUtils.getRedactionRanges(file);
++        assertThat(expected).isNotEmpty();
++
++        // The brands of the file are heic, mif1, miaf, MiHB, heic
++        for (String brands : new String[] {
++                "heix\0\0\0\0mif1miafMiHBheix",
++                "heic\0\0\0\0mif2miafMiHBheic",
++                "heis\0\0\0\0mif2miafMiHBheim",
++                "heix\0\0\0\0mif1avifMiHBheix",
++        }) {
++            System.arraycopy(brands.getBytes(StandardCharsets.ISO_8859_1), 0, bytes, 8,
++                    brands.length());
++            Files.write(file.toPath(), bytes);
++            assertThat(RedactionUtils.getRedactionRanges(file)).isEqualTo(expected);
++        }
++    }
+ }

@@ -1,0 +1,135 @@
+diff --git a/src/com/android/phone/settings/VoicemailProviderListPreference.java b/src/com/android/phone/settings/VoicemailProviderListPreference.java
+index b906ca932e067dc959d7555d02eb066d061276f5..402e3b337f4d7518ab7d4152c47f6383a06d31da 100644
+--- a/src/com/android/phone/settings/VoicemailProviderListPreference.java
++++ b/src/com/android/phone/settings/VoicemailProviderListPreference.java
+@@ -22,10 +22,12 @@ import android.content.pm.ActivityInfo;
+ import android.content.pm.PackageManager;
+ import android.content.pm.ResolveInfo;
+ import android.preference.ListPreference;
++import android.telephony.TelephonyManager;
+ import android.text.TextUtils;
+ import android.util.AttributeSet;
+ import android.util.Log;
+ 
++import com.android.internal.telephony.CarrierPrivilegesTracker;
+ import com.android.internal.telephony.Phone;
+ import com.android.phone.PhoneGlobals;
+ import com.android.phone.R;
+@@ -122,12 +124,22 @@ public class VoicemailProviderListPreference extends ListPreference {
+         for (int i = 0; i < resolveInfos.size(); i++) {
+             final ResolveInfo ri= resolveInfos.get(i);
+             final ActivityInfo currentActivityInfo = ri.activityInfo;
++            if (currentActivityInfo == null || TextUtils.isEmpty(currentActivityInfo.packageName)
++                    || TextUtils.isEmpty(currentActivityInfo.name)) {
++                continue;
++            }
+             final String key = currentActivityInfo.name;
+ 
+             if (key.equals(providerToIgnore)) {
+                 continue;
+             }
+ 
++            if (!isAuthorizedVoicemailProvider(pm, currentActivityInfo.packageName)) {
++                Log.w(LOG_TAG, "Skipping unauthorized voicemail provider: "
++                        + currentActivityInfo.packageName);
++                continue;
++            }
++
+             if (DBG) log("Loading key: " + key);
+             CharSequence label = ri.loadLabel(pm);
+             if (TextUtils.isEmpty(label)) {
+@@ -149,6 +161,18 @@ public class VoicemailProviderListPreference extends ListPreference {
+         setEntryValues(values.toArray(new String[0]));
+     }
+ 
++    /** A voicemail provider needs carrier privileges or the permission to change phone settings. */
++    private boolean isAuthorizedVoicemailProvider(PackageManager pm, String packageName) {
++        final CarrierPrivilegesTracker tracker =
++                mPhone != null ? mPhone.getCarrierPrivilegesTracker() : null;
++        if (tracker != null && tracker.getCarrierPrivilegeStatusForPackage(packageName)
++                == TelephonyManager.CARRIER_PRIVILEGE_STATUS_HAS_ACCESS) {
++            return true;
++        }
++        return pm.checkPermission(android.Manifest.permission.MODIFY_PHONE_STATE, packageName)
++                == PackageManager.PERMISSION_GRANTED;
++    }
++
+     @Override
+     public String getValue() {
+         final String providerKey = super.getValue();
+diff --git a/src/com/android/phone/settings/VoicemailSettingsActivity.java b/src/com/android/phone/settings/VoicemailSettingsActivity.java
+index b8423b9b0ea36fa0a1ed70f4b0dfe35c3886196e..a6c5e1faf71036ebedbd83edfaed2f7566d6a63a 100644
+--- a/src/com/android/phone/settings/VoicemailSettingsActivity.java
++++ b/src/com/android/phone/settings/VoicemailSettingsActivity.java
+@@ -48,6 +48,7 @@ import android.widget.ListAdapter;
+ import android.widget.Toast;
+ 
+ import com.android.internal.telephony.CallForwardInfo;
++import com.android.internal.telephony.CarrierPrivilegesTracker;
+ import com.android.internal.telephony.CommandsInterface;
+ import com.android.internal.telephony.Phone;
+ import com.android.internal.telephony.PhoneConstants;
+@@ -486,6 +487,8 @@ public class VoicemailSettingsActivity extends PreferenceActivity
+             if (resultCode != RESULT_OK) {
+                 if (DBG) log("onActivityResult: vm provider cfg result not OK.");
+                 failure = true;
++            } else if (!isCallerAuthorizedForVoicemailConfig()) {
++                failure = true;
+             } else {
+                 if (data == null) {
+                     if (DBG) log("onActivityResult: vm provider cfg result has no data");
+@@ -591,6 +594,54 @@ public class VoicemailSettingsActivity extends PreferenceActivity
+         super.onActivityResult(requestCode, resultCode, data);
+     }
+ 
++    /**
++     * Returns whether the app that sent the current activity result can change the voicemail number
++     * and call forwarding. It needs carrier privileges or the permission to change phone settings.
++     */
++    private boolean isCallerAuthorizedForVoicemailConfig() {
++        final ComponentCaller currentCaller;
++        final int uid;
++        try {
++            currentCaller = getCurrentCaller();
++            if (currentCaller == null) {
++                Log.e(LOG_TAG,
++                        "onActivityResult: Current caller is null, rejecting vm provider cfg.");
++                EventLog.writeEvent(0x534e4554, "540564451", -1,
++                        "Voicemail provider cfg caller is null");
++                return false;
++            }
++            uid = currentCaller.getUid();
++        } catch (IllegalStateException e) {
++            Log.e(LOG_TAG, "onActivityResult: Failed to get current caller.", e);
++            EventLog.writeEvent(0x534e4554, "540564451", -1,
++                    "Voicemail provider cfg caller unavailable");
++            return false;
++        }
++        if (uid < 0) {
++            Log.e(LOG_TAG, "onActivityResult: Invalid caller UID, rejecting vm provider cfg.");
++            EventLog.writeEvent(0x534e4554, "540564451", uid,
++                    "Voicemail provider cfg caller UID invalid");
++            return false;
++        }
++
++        final CarrierPrivilegesTracker tracker =
++                mPhone != null ? mPhone.getCarrierPrivilegesTracker() : null;
++        if (tracker != null && tracker.getCarrierPrivilegeStatusForUid(uid)
++                == TelephonyManager.CARRIER_PRIVILEGE_STATUS_HAS_ACCESS) {
++            return true;
++        }
++        if (checkPermission(android.Manifest.permission.MODIFY_PHONE_STATE, -1 /* pid */, uid)
++                == PackageManager.PERMISSION_GRANTED) {
++            return true;
++        }
++        EventLog.writeEvent(0x534e4554, "540564451", uid,
++                "Unauthorized voicemail provider cfg result");
++        Log.w(LOG_TAG, "onActivityResult: Caller (uid=" + uid + ", pkg="
++                + currentCaller.getPackage()
++                + ") lacks MODIFY_PHONE_STATE and carrier privileges.");
++        return false;
++    }
++
+     /**
+      * Simulates user clicking on a passed preference.
+      * Usually needed when the preference is a dialog preference and we want to invoke

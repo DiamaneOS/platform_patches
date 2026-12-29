@@ -1,0 +1,105 @@
+diff --git a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+index 307cb78ff45f1b6463767e95787761c8ddabb117..a971197da438cf57958a0d3bd0b7a828cb513255 100644
+--- a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
++++ b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+@@ -510,6 +510,11 @@ public class BackgroundActivityStartController {
+                     checkedOptions.getPendingIntentCreatorBackgroundActivityStartMode();
+             @BackgroundActivityStartMode int realCallerBackgroundActivityStartMode =
+                     checkedOptions.getPendingIntentBackgroundActivityStartMode();
++            // The sender is not opted in automatically if the system created the PendingIntent
++            // and opted out
++            final boolean systemCreatorOptOut = UserHandle.getAppId(callingUid) == SYSTEM_UID
++                    && UserHandle.getAppId(realCallingUid) == SYSTEM_UID
++                    && callerBackgroundActivityStartMode == MODE_BACKGROUND_ACTIVITY_START_DENIED;
+ 
+             if (originatingPendingIntent == null) {
+                 mAutoOptInReason = AUTO_OPT_IN_NOT_PENDING_INTENT;
+@@ -517,11 +522,11 @@ public class BackgroundActivityStartController {
+             } else if (mIsCallForResult) {
+                 mAutoOptInReason = AUTO_OPT_IN_CALL_FOR_RESULT;
+                 mAutoOptInCaller = false;
+-            } else if (callingUid == realCallingUid) {
++            } else if (callingUid == realCallingUid && !systemCreatorOptOut) {
+                 mAutoOptInReason = AUTO_OPT_IN_SAME_UID;
+                 mAutoOptInCaller = false;
+             } else if (realCallerBackgroundActivityStartMode
+-                    == MODE_BACKGROUND_ACTIVITY_START_COMPAT) {
++                    == MODE_BACKGROUND_ACTIVITY_START_COMPAT && !systemCreatorOptOut) {
+                 mAutoOptInReason = AUTO_OPT_IN_COMPAT;
+                 mAutoOptInCaller = false;
+             } else {
+@@ -547,6 +552,14 @@ public class BackgroundActivityStartController {
+                         == MODE_BACKGROUND_ACTIVITY_START_DENIED
+                         ? BackgroundStartPrivileges.NONE
+                         : BackgroundStartPrivileges.ALLOW_BAL;
++            } else if (UserHandle.getAppId(realCallingUid) == SYSTEM_UID
++                    && callerBackgroundActivityStartMode == MODE_BACKGROUND_ACTIVITY_START_DENIED
++                    && (realCallerBackgroundActivityStartMode
++                            == MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED
++                            || realCallerBackgroundActivityStartMode
++                            == MODE_BACKGROUND_ACTIVITY_START_COMPAT)) {
++                // the system has to opt in explicitly if the creator opted out
++                mBalAllowedByPiSender = BackgroundStartPrivileges.ALLOW_FGS;
+             } else {
+                 // for PendingIntents we restrict BAL based on target_sdk
+                 mBalAllowedByPiSender =
+@@ -681,7 +694,9 @@ public class BackgroundActivityStartController {
+             return mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
+                     != MODE_BACKGROUND_ACTIVITY_START_DENIED
+                     && mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
+-                    != MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED;
++                    != MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED
++                    && mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
++                    != MODE_BACKGROUND_ACTIVITY_START_COMPAT;
+         }
+ 
+         public boolean callerExplicitOptOut() {
+@@ -1062,8 +1077,11 @@ public class BackgroundActivityStartController {
+         // again, but if the result is block it is possible that there are additional exceptions
+         // that allow based on the realCaller (i.e. sender of the PendingIntent), e.g. if the
+         // realCallerApp process is allowed to start (in the creator path the callerApp for
+-        // PendingIntents is null).
++        // PendingIntents is null). If the system opted out as the creator its result does not
++        // apply to the sender either.
+         BalVerdict resultForRealCaller = state.callerIsRealCaller() && resultForCaller.allows()
++                && (!state.callerExplicitOptOut()
++                        || UserHandle.getAppId(state.mCallingUid) != SYSTEM_UID)
+                 ? resultForCaller
+                 : checkBackgroundActivityStartAllowedByRealCaller(state);
+         state.setResultForRealCaller(resultForRealCaller);
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+index dc276613d285d14b2c26584a5b62eb8f66ed7b3f..bf66bf6e4c8b05f3bf4b2de180d5f646325cd379 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+@@ -1115,6 +1115,31 @@ public class BackgroundActivityStartControllerTests {
+         assertThat(realController.hasActiveInstrumentation()).isFalse();
+     }
+ 
++    @Test
++    public void testPendingIntent_systemCreatorOptedOut_systemSenderMustOptIn() {
++        for (int senderMode : new int[] {
++                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED,
++                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_COMPAT}) {
++            assertThat(startSystemPendingIntentWithCreatorOptOut(senderMode).blocks()).isTrue();
++        }
++        assertThat(startSystemPendingIntentWithCreatorOptOut(
++                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).allows()).isTrue();
++    }
++
++    private BalVerdict startSystemPendingIntentWithCreatorOptOut(int senderMode) {
++        mController.setCallerVerdict(new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "CallerIsVisible"));
++        mController.setRealCallerVerdict(
++                new BalVerdict(BAL_ALLOW_VISIBLE_WINDOW, "RealCallerIsVisible"));
++        ActivityOptions checkedOptions = ActivityOptions.makeBasic()
++                .setPendingIntentCreatorBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED)
++                .setPendingIntentBackgroundActivityStartMode(senderMode);
++        return mController.checkBackgroundActivityStart(Process.SYSTEM_UID, REGULAR_PID_1,
++                "android", Process.SYSTEM_UID, REGULAR_PID_1, null /* callerApp */,
++                mPendingIntentRecord, false, null /* resultRecord */, TEST_INTENT,
++                checkedOptions);
++    }
++
+     // Tests for the authorisation of a launch into a pinned task
+ 
+     @Test

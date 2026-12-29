@@ -1,0 +1,54 @@
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index 45b889bfff46a7abb5a57646baa4af8b92dfb15b..3de35900980efd19e26cd58e79bbd406174e3497 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -8478,9 +8478,12 @@ public class AudioService extends IAudioService.Stub
+     /** @see AudioManager#getAvailableCommunicationDevices(int) */
+     public List<AudioDeviceAttributes> getAvailableCommunicationDevices() {
+         List<AudioDeviceInfo> devices = AudioDeviceBroker.getAvailableCommunicationDevices();
++        final boolean isBluetoothPrivileged = isBluetoothPrividged();
+         List<AudioDeviceAttributes> adas = new ArrayList<AudioDeviceAttributes>();
+         for (AudioDeviceInfo device : devices) {
+-            adas.add(new AudioDeviceAttributes(device));
++            final AudioDeviceAttributes ada = new AudioDeviceAttributes(device);
++            adas.add(isBluetoothPrivileged
++                    ? ada : anonymizeCommunicationDeviceAttributesUnchecked(ada));
+         }
+         return adas;
+     }
+@@ -8558,10 +8561,13 @@ public class AudioService extends IAudioService.Stub
+ 
+     /** @see AudioManager#getCommunicationDevice() */
+     public AudioDeviceAttributes getCommunicationDevice() {
++        final boolean isBluetoothPrivileged = isBluetoothPrividged();
++        final AudioDeviceAttributes ada;
+         try (SafeCloseable ignored = ClearCallingIdentityContext.create()) {
+             AudioDeviceInfo device = mDeviceBroker.getCommunicationDevice();
+-            return device != null ? new AudioDeviceAttributes(device) : null;
++            ada = device != null ? new AudioDeviceAttributes(device) : null;
+         }
++        return isBluetoothPrivileged ? ada : anonymizeCommunicationDeviceAttributesUnchecked(ada);
+     }
+ 
+     /** @see AudioManager#addOnCommunicationDeviceChangedListener(
+@@ -14102,6 +14108,20 @@ public class AudioService extends IAudioService.Stub
+         return res;
+     }
+ 
++    /**
++     * Same as {@link #anonymizeAudioDeviceAttributesUnchecked}, and also covers hearing aids, which
++     * {@link AudioSystem#isBluetoothDevice(int)} leaves out.
++     */
++    private AudioDeviceAttributes anonymizeCommunicationDeviceAttributesUnchecked(
++            AudioDeviceAttributes ada) {
++        if (ada == null || ada.getInternalType() != AudioSystem.DEVICE_OUT_HEARING_AID) {
++            return anonymizeAudioDeviceAttributesUnchecked(ada);
++        }
++        AudioDeviceAttributes res = new AudioDeviceAttributes(ada);
++        res.setAddress(Utils.anonymizeBluetoothAddress(ada.getAddress()));
++        return res;
++    }
++
+     private AudioDeviceAttributes anonymizeAudioDeviceAttributes(AudioDeviceAttributes ada) {
+         if (isBluetoothPrividged()) {
+             return ada;

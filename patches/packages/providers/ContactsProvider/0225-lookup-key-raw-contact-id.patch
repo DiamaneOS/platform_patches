@@ -1,0 +1,58 @@
+diff --git a/src/com/android/providers/contacts/ContactsProvider2.java b/src/com/android/providers/contacts/ContactsProvider2.java
+index d095fca237f4b97de49fd8ae4197217b35909bac..74bee806af790cfb27b5a9767de4707395dd9183 100644
+--- a/src/com/android/providers/contacts/ContactsProvider2.java
++++ b/src/com/android/providers/contacts/ContactsProvider2.java
+@@ -9346,12 +9346,21 @@ public class ContactsProvider2 extends AbstractContactsProvider
+             ArrayList<LookupKeySegment> segments) {
+         StringBuilder sb = new StringBuilder();
+         sb.append(RawContacts._ID + " IN (");
++        boolean hasRawContactId = false;
+         for (LookupKeySegment segment : segments) {
+             if (segment.lookupType == ContactLookupKey.LOOKUP_TYPE_RAW_CONTACT_ID) {
+-                sb.append(segment.rawContactId);
+-                sb.append(",");
++                try {
++                    sb.append(Long.parseLong(segment.rawContactId));
++                    sb.append(",");
++                    hasRawContactId = true;
++                } catch (NumberFormatException e) {
++                    Log.w(TAG, "Invalid raw contact ID in lookup key", e);
++                }
+             }
+         }
++        if (!hasRawContactId) {
++            return -1;
++        }
+         sb.setLength(sb.length() - 1);      // Last comma
+         sb.append(") AND " + RawContacts.CONTACT_ID + " NOT NULL");
+ 
+@@ -9368,7 +9377,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
+                 for (LookupKeySegment segment : segments) {
+                     if (segment.lookupType == ContactLookupKey.LOOKUP_TYPE_RAW_CONTACT_ID
+                             && accountHashCode == segment.accountHashCode
+-                            && segment.rawContactId.equals(rawContactId)) {
++                            && rawContactId.equals(segment.rawContactId)) {
+                         segment.contactId = c.getLong(LookupByRawContactIdQuery.CONTACT_ID);
+                         break;
+                     }
+diff --git a/tests/src/com/android/providers/contacts/ContactsProvider2Test.java b/tests/src/com/android/providers/contacts/ContactsProvider2Test.java
+index b30a0d1ca940f87713c0a16020f0c72613d1ba94..d03cfc2a2cb5b92f471fd5c9e11f4934a94fe4d4 100644
+--- a/tests/src/com/android/providers/contacts/ContactsProvider2Test.java
++++ b/tests/src/com/android/providers/contacts/ContactsProvider2Test.java
+@@ -1615,6 +1615,16 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
+         assertDataRows(dataUri, values);
+     }
+ 
++    @Test
++    public void testLookupUriWithInvalidRawContactId_findsNothing() {
++        RawContactUtil.createRawContactWithName(mResolver);
++        for (String key : new String[] {
++                "0r1x-NAME", "0r1) OR (1=1-NAME", "0rNAME", "0r1x-NAME.0r2,3-NAME"}) {
++            Uri uri = Contacts.CONTENT_LOOKUP_URI.buildUpon().appendPath(key).build();
++            assertEquals(key, 0, getCount(uri, null, null));
++        }
++    }
++
+     private void assertDataRows(Uri dataUri, ContentValues values) {
+         Cursor cursor = mResolver.query(dataUri, new String[]{ Data.DATA1 }, null, null, Data._ID);
+         assertEquals(3, cursor.getCount());

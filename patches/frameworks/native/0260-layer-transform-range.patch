@@ -1,0 +1,310 @@
+diff --git a/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp b/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp
+index f507c3d988a8c846ac3d31e7000ccef3454c6e10..d0647dc89fdebc249cf64a83694ab0148fb01ec3 100644
+--- a/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp
++++ b/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp
+@@ -348,8 +348,10 @@ bool LayerSnapshot::canReceiveInput() const {
+ }
+ 
+ bool LayerSnapshot::isTransformValid(const ui::Transform& t) {
+-    float transformDet = t.det();
+-    return transformDet != 0 && !isinf(transformDet) && !isnan(transformDet);
++    // A float has no fractional bits left above this value.
++    static constexpr float kMaxTranslation = 8388608.f;
++    return std::isnormal(t.det()) && std::abs(t.tx()) <= kMaxTranslation &&
++            std::abs(t.ty()) <= kMaxTranslation;
+ }
+ 
+ bool LayerSnapshot::hasInputInfo() const {
+diff --git a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+index 236914bb7ca238e43cc2695dc71be23189deff4d..3b3e1d08719ff8dd17958e268c4be0f4c3b290f3 100644
+--- a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
++++ b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+@@ -21,6 +21,7 @@
+ #include "Tracking/ProtozeroWriters.h"
+ #include "ui/Transform.h"
+ 
++#include <cmath>
+ #include <numeric>
+ #include <optional>
+ 
+@@ -140,8 +141,12 @@ ui::Transform getInputTransform(const LayerSnapshot& snapshot) {
+ std::pair<FloatRect, bool> getInputBounds(const LayerSnapshot& snapshot, bool fillParentBounds) {
+     FloatRect inputBounds = snapshot.croppedBufferSize.get();
+     if (snapshot.hasBufferOrSidebandStream() && snapshot.croppedBufferSize.get().isValid() &&
++        !snapshot.invalidTransform &&
+         snapshot.localTransform.getType() != ui::Transform::IDENTITY) {
+         inputBounds = snapshot.localTransform.transform(inputBounds);
++        if (!inputBounds.isFinite()) {
++            inputBounds = FloatRect{};
++        }
+     }
+ 
+     bool inputBoundsValid = snapshot.croppedBufferSize.get().isValid();
+@@ -191,7 +196,7 @@ Rect getInputBoundsInDisplaySpace(const LayerSnapshot& snapshot, const FloatRect
+         (snapshot.hasBoxShadowSettings() || snapshot.drawShadows() ||
+          snapshot.hasBorderSettings())) {
+         FloatRect boundsInLayer = insetBounds;
+-        if (snapshot.hasBufferOrSidebandStream() &&
++        if (snapshot.hasBufferOrSidebandStream() && !snapshot.invalidTransform &&
+             snapshot.localTransform.getType() != ui::Transform::IDENTITY) {
+             boundsInLayer = snapshot.localTransformInverse.transform(boundsInLayer);
+         }
+@@ -377,6 +382,18 @@ void resetRelativeState(LayerSnapshot& snapshot) {
+     snapshot.relativeLayerMetadata.mMap.clear();
+ }
+ 
++bool isFinite(const gui::CornerRadii& radii) {
++    return std::isfinite(radii.topLeft.x) && std::isfinite(radii.topLeft.y) &&
++            std::isfinite(radii.topRight.x) && std::isfinite(radii.topRight.y) &&
++            std::isfinite(radii.bottomLeft.x) && std::isfinite(radii.bottomLeft.y) &&
++            std::isfinite(radii.bottomRight.x) && std::isfinite(radii.bottomRight.y);
++}
++
++// Returns no rounding at all if any of the radii is not finite.
++gui::CornerRadii finiteRadiiOrZero(const gui::CornerRadii& radii) {
++    return isFinite(radii) ? radii : gui::CornerRadii(0.f);
++}
++
+ RoundedCornerState calculateParentRoundedCornerSettings(const LayerSnapshot& parentSnapshot,
+                                                         const LayerSnapshot& snapshot) {
+     RoundedCornerState parentSettings;
+@@ -388,11 +405,17 @@ RoundedCornerState calculateParentRoundedCornerSettings(const LayerSnapshot& par
+     // actually draw the corners to ensure consistent composition state.
+     parentSettings.disableClientDrawnRadii = parentRoundedCorner.disableClientDrawnRadii;
+ 
+-    if (parentRoundedCorner.hasEffectiveRadii()) {
++    if (!parentSnapshot.invalidTransform && !snapshot.invalidTransform &&
++        parentRoundedCorner.hasEffectiveRadii()) {
+         ui::Transform t = snapshot.localTransform.inverse();
+-        parentSettings.cropRect = t.transform(parentRoundedCorner.cropRect.get());
+-        parentSettings.effectiveRadii = parentRoundedCorner.effectiveRadii;
+-        parentSettings.effectiveRadii.transform(t);
++        const FloatRect cropRect = t.transform(parentRoundedCorner.cropRect.get());
++        if (!cropRect.isFinite()) {
++            return parentSettings;
++        }
++        parentSettings.cropRect = cropRect;
++        gui::CornerRadii effectiveRadii = parentRoundedCorner.effectiveRadii.get();
++        effectiveRadii.transform(t);
++        parentSettings.effectiveRadii = finiteRadiiOrZero(effectiveRadii);
+     }
+     return parentSettings;
+ }
+@@ -400,8 +423,9 @@ RoundedCornerState calculateParentRoundedCornerSettings(const LayerSnapshot& par
+ RoundedCornerState calculateLayerRoundedCornerSettings(LayerSnapshot& snapshot,
+                                                        const RequestedLayerState& requested) {
+     RoundedCornerState layerSettings;
+-    layerSettings.effectiveRadii = requested.cornerRadii;
+-    layerSettings.requestedRadii = requested.cornerRadii;
++    const gui::CornerRadii cornerRadii = finiteRadiiOrZero(requested.cornerRadii);
++    layerSettings.effectiveRadii = cornerRadii;
++    layerSettings.requestedRadii = cornerRadii;
+     layerSettings.cropRect = snapshot.croppedBufferSize.get();
+     return layerSettings;
+ }
+@@ -529,7 +553,8 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
+             parentSettings.disableClientDrawnRadii;
+ 
+     if (snapshot.clientChanges & layer_state_t::eClientDrawnCornerRadiusChanged) {
+-        snapshot.roundedCorner.clientDrawnRadii = requested.clientDrawnCornerRadii;
++        snapshot.roundedCorner.clientDrawnRadii =
++                finiteRadiiOrZero(requested.clientDrawnCornerRadii);
+     }
+ 
+     if (requested.flags & layer_state_t::eWouldBeOpaqueIfNotForClientRoundedCorners) {
+@@ -555,6 +580,13 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
+     }
+ }
+ 
++// Returns the bounds of the layer on the screen, or an empty rect if they are not finite.
++FloatRect calculateTransformedBounds(const LayerSnapshot& snapshot) {
++    const FloatRect bounds =
++            snapshot.geomLayerTransform.get().transform(snapshot.geomLayerBounds.toFloatRect());
++    return bounds.isFinite() ? bounds : FloatRect{};
++}
++
+ /**
+  * According to the edges that we are requested to extend, we increase the bounds to the maximum
+  * extension allowed by the crop (parent crop + requested crop). The animation that called
+@@ -579,8 +611,7 @@ void updateBoundsForEdgeExtension(LayerSnapshot& snapshot) {
+     }
+     snapshot.geomLayerBounds = bounds;
+ 
+-    snapshot.transformedBounds =
+-            snapshot.geomLayerTransform.get().transform(snapshot.geomLayerBounds);
++    snapshot.transformedBounds = calculateTransformedBounds(snapshot);
+ }
+ 
+ void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
+@@ -1467,7 +1498,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
+         updateLayerBounds(snapshot, requested, parentSnapshot, primaryDisplayRotationFlags);
+     }
+ 
+-    if (snapshot.edgeExtensionEffect.hasEffect()) {
++    if (snapshot.edgeExtensionEffect.hasEffect() && !snapshot.invalidTransform) {
+         updateBoundsForEdgeExtension(snapshot);
+     }
+ 
+@@ -1613,9 +1644,35 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
+         }
+     }
+ 
+-    snapshot.geomLayerTransform = parentSnapshot.geomLayerTransform.get() * snapshot.localTransform;
++    const bool localIsIdentity = snapshot.localTransform.getType() == ui::Transform::IDENTITY;
++    if (localIsIdentity) {
++        snapshot.localTransformInverse.reset();
++        snapshot.geomLayerTransform = parentSnapshot.geomLayerTransform.get();
++    } else {
++        snapshot.localTransformInverse = snapshot.localTransform.inverse();
++        snapshot.geomLayerTransform =
++                parentSnapshot.geomLayerTransform.get() * snapshot.localTransform;
++    }
+     const bool transformWasInvalid = snapshot.invalidTransform;
+-    snapshot.invalidTransform = !LayerSnapshot::isTransformValid(snapshot.geomLayerTransform.get());
++    snapshot.invalidTransform =
++            !LayerSnapshot::isTransformValid(snapshot.geomLayerTransform.get()) ||
++            (!localIsIdentity && !LayerSnapshot::isTransformValid(snapshot.localTransform));
++
++    // Bounds and crop of the parent in local space. They stay empty if the transform is invalid.
++    FloatRect parentBounds;
++    FloatRect parentGeomLayerCrop;
++    const auto toLocalSpace = [&](const FloatRect& rect) {
++        return localIsIdentity && rect.isValid() ? rect
++                                                 : snapshot.localTransformInverse.transform(rect);
++    };
++    if (!snapshot.invalidTransform) {
++        parentBounds = toLocalSpace(parentSnapshot.geomLayerBounds.toFloatRect());
++        snapshot.invalidTransform = !parentBounds.isFinite();
++    }
++    if (!snapshot.invalidTransform) {
++        parentGeomLayerCrop = toLocalSpace(parentSnapshot.geomLayerCrop.toFloatRect());
++        snapshot.invalidTransform = !parentGeomLayerCrop.isFinite();
++    }
+     if (snapshot.invalidTransform) {
+         auto& t = snapshot.geomLayerTransform;
+         auto& requestedT = requested.requestedTransform;
+@@ -1641,22 +1698,21 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
+         ALOGW("Resetting transform for %s because it is invalid.%s%s",
+               snapshot.getDebugString().c_str(), transformDebug.c_str(), bufferDebug.c_str());
+         snapshot.geomLayerTransform.reset();
++        parentBounds = FloatRect{};
++        parentGeomLayerCrop = FloatRect{};
+     }
+     if (transformWasInvalid != snapshot.invalidTransform) {
+         // If transform is invalid, the layer will be hidden.
++        snapshot.changes |= RequestedLayerState::Changes::Visibility;
+         mResortSnapshots = true;
+     }
+     snapshot.geomInverseLayerTransform = snapshot.geomLayerTransform.get().inverse();
+ 
+     if (parentSnapshot.geomLayerBounds.isUnbounded() && !requested.externalTexture &&
+-        !requested.renderCommandBufferFrameId) {
+-        FloatRect transformedUnbounded = snapshot.localTransform.inverse().transform(
+-                parentSnapshot.geomLayerBounds.toFloatRect());
+-        snapshot.geomLayerBounds.setUnboundedValue(transformedUnbounded);
+-        snapshot.geomLayerCrop.setUnboundedValue(transformedUnbounded);
++        !requested.renderCommandBufferFrameId && !snapshot.invalidTransform) {
++        snapshot.geomLayerBounds.setUnboundedValue(parentBounds);
++        snapshot.geomLayerCrop.setUnboundedValue(parentBounds);
+     } else {
+-        FloatRect parentBounds = parentSnapshot.geomLayerBounds;
+-        parentBounds = snapshot.localTransform.inverse().transform(parentBounds);
+         snapshot.geomLayerBounds =
+                 requested.externalTexture || requested.renderCommandBufferFrameId
+                 ? snapshot.bufferSize.toFloatRect()
+@@ -1673,8 +1729,7 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
+ 
+     snapshot.geomLayerBounds = snapshot.geomLayerBounds.intersect(snapshot.geomLayerCrop);
+ 
+-    snapshot.transformedBounds =
+-            snapshot.geomLayerTransform.get().transform(snapshot.geomLayerBounds);
++    snapshot.transformedBounds = calculateTransformedBounds(snapshot);
+     const Rect geomLayerBoundsWithoutTransparentRegion =
+             RequestedLayerState::reduce(Rect(snapshot.geomLayerBounds),
+                                         requested.getTransparentRegion());
+@@ -1688,8 +1743,7 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
+         snapshot.cursorFrame = snapshot.geomLayerTransform.get().transform(bounds);
+     }
+ 
+-    snapshot.parentGeomLayerCrop =
+-            snapshot.localTransform.inverse().transform(parentSnapshot.geomLayerCrop);
++    snapshot.parentGeomLayerCrop = parentGeomLayerCrop;
+ 
+     if (requested.croppedByLayerId != UNASSIGNED_LAYER_ID &&
+         requested.layerIdToMirror != UNASSIGNED_LAYER_ID) {
+@@ -2131,6 +2185,7 @@ bool LayerSnapshotBuilder::updateMirrorLayerCrops(const Args& args) {
+ 
+         const bool isValidMirror = cropBySnapshot &&
+                 cropBySnapshot->reachability != LayerSnapshot::Reachability::Unreachable &&
++                !cropBySnapshot->invalidTransform &&
+                 mirrorFromSnapshot &&
+                 mirrorFromSnapshot->reachability != LayerSnapshot::Reachability::Unreachable &&
+                 !mirrorFromSnapshot->invalidTransform;
+@@ -2158,8 +2213,14 @@ bool LayerSnapshotBuilder::updateMirrorLayerCrops(const Args& args) {
+             // Transform the crop layer's bounds into the mirrored layer's coordinate space.
+             FloatRect crop = transform.transform(bounds);
+ 
+-            if (!mirrorTargetSnapshot->mirrorCrop.has_value() ||
+-                !(*mirrorTargetSnapshot->mirrorCrop == crop)) {
++            if (!crop.isValid()) {
++                if (mirrorTargetSnapshot->mirrorCrop.has_value()) {
++                    mirrorTargetSnapshot->mirrorCrop.reset();
++                    mirrorTargetSnapshot->changes |= RequestedLayerState::Changes::Geometry;
++                    changed = true;
++                }
++            } else if (!mirrorTargetSnapshot->mirrorCrop.has_value() ||
++                              !(*mirrorTargetSnapshot->mirrorCrop == crop)) {
+                 mirrorTargetSnapshot->mirrorCrop = crop;
+                 mirrorTargetSnapshot->changes |= RequestedLayerState::Changes::Geometry;
+                 changed = true;
+diff --git a/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp b/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
+index a733548e9ebd5488481ec45fc2aae773dd739271..f467fffadc93a480ad22330f9a5aa7d4b01de620 100644
+--- a/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
++++ b/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
+@@ -276,6 +276,46 @@ TEST_F(LayerSnapshotTest, AlphaInheritedByChildWhenParentIsHiddenByInvalidTransf
+     EXPECT_EQ(getSnapshot(11)->alpha, 0.5f);
+ }
+ 
++TEST_F(LayerSnapshotTest, OutOfRangeTranslationHidesLayer) {
++    setPosition(2, 1.0e7f, 0.f);
++    update(mSnapshotBuilder);
++    mLifecycleManager.commitChanges();
++    EXPECT_TRUE(getSnapshot(2)->invalidTransform);
++    EXPECT_FALSE(getSnapshot(2)->isVisible);
++
++    setPosition(2, 100.f, 0.f);
++    update(mSnapshotBuilder);
++    mLifecycleManager.commitChanges();
++    EXPECT_FALSE(getSnapshot(2)->invalidTransform);
++    EXPECT_TRUE(getSnapshot(2)->isVisible);
++}
++
++TEST_F(LayerSnapshotTest, InvalidLocalTransformResetsBounds) {
++    setCrop(1, FloatRect(0, 0, 100, 100));
++    // The local transform is too small, although its product with the parent transform is not.
++    setMatrix(1, 1.0e10f, 0, 0, 1.0e10f);
++    setMatrix(11, 1.0e-20f, 0, 0, 1.0e-20f);
++    update(mSnapshotBuilder);
++
++    EXPECT_FALSE(getSnapshot(1)->invalidTransform);
++    EXPECT_TRUE(getSnapshot(11)->invalidTransform);
++    EXPECT_FALSE(getSnapshot(11)->isVisible);
++    EXPECT_EQ(getSnapshot(11)->geomLayerBounds.toFloatRect(), FloatRect());
++    EXPECT_EQ(getSnapshot(11)->parentGeomLayerCrop, FloatRect());
++    EXPECT_EQ(getSnapshot(11)->transformedBounds.get(), FloatRect());
++}
++
++TEST_F(LayerSnapshotTest, NonFiniteCornerRadiiAreIgnored) {
++    setCrop(1, FloatRect(0, 0, 100, 100));
++    gui::CornerRadii radii(10.f);
++    radii.topLeft.x = std::numeric_limits<float>::infinity();
++    setCornerRadii(1, radii);
++    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
++
++    EXPECT_FALSE(getSnapshot(1)->roundedCorner.hasRequestedRadius());
++    EXPECT_FALSE(getSnapshot(1)->roundedCorner.hasEffectiveRadii());
++}
++
+ TEST_F(LayerSnapshotTest, AlphaInheritedByChildWhenParentIsHidden) {
+     hideLayer(1);
+     update(mSnapshotBuilder);

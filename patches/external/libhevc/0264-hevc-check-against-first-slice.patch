@@ -1,0 +1,56 @@
+diff --git a/decoder/ihevcd_parse_slice_header.c b/decoder/ihevcd_parse_slice_header.c
+index e89289681733c2b89994aaaee5cbee7d40e7acc7..10ef57d5236b8606ff4b4d41d06e622bcd2664fc 100644
+--- a/decoder/ihevcd_parse_slice_header.c
++++ b/decoder/ihevcd_parse_slice_header.c
+@@ -781,13 +781,11 @@ IHEVCD_ERROR_T ihevcd_parse_slice_header(codec_t *ps_codec,
+     if((!first_slice_in_pic_flag) &&
+                     (ps_codec->i4_pic_present))
+     {
+-        slice_header_t *ps_slice_hdr_base = ps_codec->ps_slice_hdr_base;
+-
+-
+         /* According to the standard, the above conditions must be satisfied - But for error resilience,
+          * only the following conditions are checked */
+-        if((ps_slice_hdr_base->i1_pps_id != ps_slice_hdr->i1_pps_id) ||
+-                        (ps_slice_hdr_base->i4_pic_order_cnt_lsb != ps_slice_hdr->i4_pic_order_cnt_lsb))
++        if((ps_codec->s_parse.i1_first_slice_pps_id != ps_slice_hdr->i1_pps_id) ||
++                        (ps_codec->s_parse.i4_first_slice_pic_order_cnt_lsb !=
++                                        ps_slice_hdr->i4_pic_order_cnt_lsb))
+         {
+             return IHEVCD_IGNORE_SLICE;
+         }
+diff --git a/decoder/ihevcd_structs.h b/decoder/ihevcd_structs.h
+index 8b4689916612566e78a4f46560ec39edf079c9f2..d4014f38472dc8c25bb821eee7a946b4ce3664a7 100644
+--- a/decoder/ihevcd_structs.h
++++ b/decoder/ihevcd_structs.h
+@@ -1102,6 +1102,15 @@ typedef struct
+      */
+     slice_header_t *ps_slice_hdr;
+ 
++    /**
++     * PPS id of the first slice of the current picture
++     */
++    WORD8 i1_first_slice_pps_id;
++
++    /**
++     * POC LSB of the first slice of the current picture
++     */
++    WORD32 i4_first_slice_pic_order_cnt_lsb;
+ 
+     /**
+      * Error code during parse stage
+diff --git a/decoder/ihevcd_utils.c b/decoder/ihevcd_utils.c
+index 2ff654b8ba38736aceebd35bb9512e7adcd7d65b..186fa639e98470f5e582abf14ca308190d531322 100644
+--- a/decoder/ihevcd_utils.c
++++ b/decoder/ihevcd_utils.c
+@@ -1438,6 +1438,10 @@ IHEVCD_ERROR_T ihevcd_parse_pic_init(codec_t *ps_codec)
+     /* If parse_pic_init is called, then slice data is present in the input bitstrea stream */
+     ps_codec->i4_pic_present = 1;
+ 
++    /* Later slices of the picture are checked against these values */
++    ps_codec->s_parse.i1_first_slice_pps_id = ps_slice_hdr->i1_pps_id;
++    ps_codec->s_parse.i4_first_slice_pic_order_cnt_lsb = ps_slice_hdr->i4_pic_order_cnt_lsb;
++
+     return ret;
+ }
+ 

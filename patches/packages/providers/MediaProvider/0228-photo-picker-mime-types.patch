@@ -1,0 +1,245 @@
+diff --git a/photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerFeatureInfo.java b/photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerFeatureInfo.java
+index c49278f50bc5facd7cf6f21595d798fc30ed4b83..65049a53978500d042d2d3a5d98b2f9533380873 100644
+--- a/photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerFeatureInfo.java
++++ b/photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerFeatureInfo.java
+@@ -46,7 +46,6 @@ import java.lang.annotation.RetentionPolicy;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.List;
+-import java.util.Locale;
+ 
+ /**
+  * An immutable parcel to carry information regarding desired features of caller for
+@@ -376,21 +375,13 @@ public final class EmbeddedPhotoPickerFeatureInfo implements Parcelable {
+             requireNonNull(mimeTypes, "Mime type list must not be null.");
+             for (String mimeType : mimeTypes) {
+                 requireNonNull(mimeType, "Mime type must not be null.");
+-                if (!isMimeTypeMedia(mimeType)) {
++                if (!PhotoPickerMimeTypeUtils.isMediaMimeType(mimeType)) {
+                     throw new IllegalArgumentException("Invalid mime type found. "
+                             + "Only image/video mime types are supported");
+                 }
+             }
+         }
+ 
+-        /**
+-         * Checks if the given string is an image or video mime type
+-         */
+-        private static boolean isMimeTypeMedia(@NonNull String mimeType) {
+-            return mimeType.toLowerCase(Locale.getDefault()).startsWith("image/")
+-                    || mimeType.toLowerCase(Locale.getDefault()).startsWith("video/");
+-        }
+-
+         /**
+          * Sets accent color which will change color of primary picker elements like Done button,
+          * selected media icon colors, tab color etc.
+@@ -773,7 +764,7 @@ public final class EmbeddedPhotoPickerFeatureInfo implements Parcelable {
+     private EmbeddedPhotoPickerFeatureInfo(Parcel in) {
+         List<String> mimeTypes = new java.util.ArrayList<>();
+         in.readStringList(mimeTypes);
+-        this.mMimeTypes = mimeTypes;
++        this.mMimeTypes = PhotoPickerMimeTypeUtils.filterValidMediaMimeTypes(mimeTypes);
+         this.mAccentColor = in.readLong();
+         this.mOrderedSelection = in.readBoolean();
+         this.mMaxSelectionLimit = in.readInt();
+diff --git a/photopicker/framework/java/android/widget/photopicker/PhotoPickerMimeTypeUtils.java b/photopicker/framework/java/android/widget/photopicker/PhotoPickerMimeTypeUtils.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..0dfab1e5cee421a3213dbae7dcf2efb7f71158ab
+--- /dev/null
++++ b/photopicker/framework/java/android/widget/photopicker/PhotoPickerMimeTypeUtils.java
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2024 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.widget.photopicker;
++
++import android.annotation.NonNull;
++import android.annotation.Nullable;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.regex.Pattern;
++
++/**
++ * Checks for the MIME types that the photo picker accepts as filters.
++ */
++final class PhotoPickerMimeTypeUtils {
++    /**
++     * An image or video MIME type with a subtype of letters, digits, dot, plus and minus, or a
++     * wildcard subtype.
++     */
++    private static final Pattern MEDIA_MIME_TYPE_PATTERN = Pattern.compile(
++            "^(image|video)/(\\*|[a-zA-Z0-9][a-zA-Z0-9.+-]{0,126})$", Pattern.CASE_INSENSITIVE);
++
++    private PhotoPickerMimeTypeUtils() {
++    }
++
++    /**
++     * Returns whether the given string is a valid image or video MIME type.
++     */
++    static boolean isMediaMimeType(@Nullable String mimeType) {
++        return mimeType != null && MEDIA_MIME_TYPE_PATTERN.matcher(mimeType).matches();
++    }
++
++    /**
++     * Returns an immutable list with the valid image and video MIME types of the given list.
++     */
++    @NonNull
++    static List<String> filterValidMediaMimeTypes(@NonNull List<String> mimeTypes) {
++        final List<String> validMimeTypes = new ArrayList<>(mimeTypes.size());
++        for (String mimeType : mimeTypes) {
++            if (isMediaMimeType(mimeType)) {
++                validMimeTypes.add(mimeType);
++            }
++        }
++        return List.copyOf(validMimeTypes);
++    }
++}
+diff --git a/photopicker/framework/java/android/widget/photopicker/PhotoPickerSelectionParams.java b/photopicker/framework/java/android/widget/photopicker/PhotoPickerSelectionParams.java
+index 6ee70924c06a824a836386bb9f881e6252f61bf3..da8f4be7c75f82272b642cdc6a344bd2c0e398d7 100644
+--- a/photopicker/framework/java/android/widget/photopicker/PhotoPickerSelectionParams.java
++++ b/photopicker/framework/java/android/widget/photopicker/PhotoPickerSelectionParams.java
+@@ -91,7 +91,7 @@ public final class PhotoPickerSelectionParams implements Parcelable {
+         mMinMediaItemResolutionInPixels = in.readLong();
+         List<String> mimeTypes = new ArrayList<>();
+         in.readStringList(mimeTypes);
+-        mMimeTypes = mimeTypes;
++        mMimeTypes = PhotoPickerMimeTypeUtils.filterValidMediaMimeTypes(mimeTypes);
+         mMaxSelectionBatchSizeInBytes = in.readLong();
+     }
+ 
+@@ -600,7 +600,7 @@ public final class PhotoPickerSelectionParams implements Parcelable {
+                             + "MIME type constraint will not be applied.");
+                     return false;
+                 }
+-                if (!isMimeTypeMedia(mimeType)) {
++                if (!PhotoPickerMimeTypeUtils.isMediaMimeType(mimeType)) {
+                     Log.e(TAG, "Invalid mime type found. Only image/video mime types are "
+                             + "supported. MIME type constraint will not be applied.");
+                     return false;
+@@ -608,13 +608,5 @@ public final class PhotoPickerSelectionParams implements Parcelable {
+             }
+             return true;
+         }
+-
+-        /**
+-         * Checks if the given string is an image or video mime type
+-         */
+-        private static boolean isMimeTypeMedia(@NonNull String mimeType) {
+-            return mimeType.toLowerCase(Locale.getDefault()).startsWith("image/")
+-                    || mimeType.toLowerCase(Locale.getDefault()).startsWith("video/");
+-        }
+     }
+ }
+diff --git a/photopicker/src/com/android/photopicker/core/configuration/ConfigurationManager.kt b/photopicker/src/com/android/photopicker/core/configuration/ConfigurationManager.kt
+index d3650874e786bfb9bfee7c4ab82f977a10e52394..56d816a0a8ab9ec08f6b03d438afb0ee54cf76a5 100644
+--- a/photopicker/src/com/android/photopicker/core/configuration/ConfigurationManager.kt
++++ b/photopicker/src/com/android/photopicker/core/configuration/ConfigurationManager.kt
+@@ -37,6 +37,7 @@ import com.android.photopicker.extensions.getPickImagesPreSelectedUris
+ import com.android.photopicker.extensions.getPickerUiCustomizationParams
+ import com.android.photopicker.extensions.getStartDestination
+ import com.android.photopicker.extensions.isLocationMetadataAccessRequested
++import com.android.photopicker.extensions.isMediaMimeType
+ import com.android.photopicker.features.highlightmediaresults.model.HighlightAlbum
+ import com.android.photopicker.features.highlightmediaresults.model.HighlightQuery
+ import com.android.photopicker.features.highlightmediaresults.model.HighlightQueryResultsParams
+@@ -158,7 +159,10 @@ class ConfigurationManager(
+         Log.d(TAG, "New featureInfo received: $featureInfo : Configuration will now update.")
+ 
+         val selectionLimit = featureInfo.maxSelectionLimit
+-        val mimeTypes = featureInfo.mimeTypes
++        val mimeTypes =
++            featureInfo.mimeTypes
++                .filter { isMediaMimeType(it) }
++                .ifEmpty { _configuration.value.mimeTypes }
+         val preSelectedUris = featureInfo.preSelectedUris
+ 
+         /**
+diff --git a/photopicker/src/com/android/photopicker/extensions/Intent.kt b/photopicker/src/com/android/photopicker/extensions/Intent.kt
+index be81fa78f7bbef9e72b5eea5fa0a6fe85c3b8cb4..db4296086365ee280945c33149ba2f0a2db48913 100644
+--- a/photopicker/src/com/android/photopicker/extensions/Intent.kt
++++ b/photopicker/src/com/android/photopicker/extensions/Intent.kt
+@@ -38,6 +38,13 @@ import com.android.providers.media.flags.Flags
+ 
+ private const val TAG = "PhotopickerIntentExtensions"
+ 
++/**
++ * An image or video MIME type with a subtype of letters, digits, dot, plus and minus, or a wildcard
++ * subtype.
++ */
++private val MEDIA_MIME_TYPE_REGEX =
++    Regex("^(image|video)/(\\*|[a-zA-Z0-9][a-zA-Z0-9.+-]{0,126})$", RegexOption.IGNORE_CASE)
++
+ /**
+  * Check the various possible actions the intent could be running under and extract a valid value
+  * from EXTRA_PICK_IMAGES_MAX
+@@ -569,6 +576,6 @@ fun Intent.getApplicationMediaCapabilities(): ApplicationMediaCapabilities? {
+  *
+  * @return Whether the mimetype is supported by Photopicker.
+  */
+-private fun isMediaMimeType(mimeType: String?): Boolean {
+-    return mimeType?.let { it.startsWith("image/") || it.startsWith("video/") } ?: false
++fun isMediaMimeType(mimeType: String?): Boolean {
++    return mimeType?.let { MEDIA_MIME_TYPE_REGEX.matches(it) } ?: false
+ }
+diff --git a/photopicker/tests/src/com/android/photopicker/extensions/IntentTest.kt b/photopicker/tests/src/com/android/photopicker/extensions/IntentTest.kt
+index b4a323b0d1ef85b8051f126d36c1463b6d5df2c8..da0088a2d793d1978add177305f93b8e41756d12 100644
+--- a/photopicker/tests/src/com/android/photopicker/extensions/IntentTest.kt
++++ b/photopicker/tests/src/com/android/photopicker/extensions/IntentTest.kt
+@@ -17,6 +17,7 @@
+ package com.android.photopicker.extensions
+ 
+ import android.content.Intent
++import android.os.Parcel
+ import android.platform.test.annotations.RequiresFlagsEnabled
+ import android.platform.test.flag.junit.CheckFlagsRule
+ import android.platform.test.flag.junit.DeviceFlagsValueProvider
+@@ -152,6 +153,35 @@ class IntentTest {
+         assertThat(resultMimeTypeFilter).isEqualTo(mutableListOf(mimeType))
+     }
+ 
++    @Test
++    fun testGetMalformedMimeTypeFromIntent() {
++        for (mimeType in
++            listOf("image/", "image/%", "video/mp4 ", "video/mp4,text/plain", "image/a*")) {
++            val intent = Intent(MediaStore.ACTION_PICK_IMAGES)
++            intent.setType(mimeType)
++
++            assertThrows(IllegalIntentExtraException::class.java) {
++                intent.getPhotopickerMimeTypes()
++            }
++        }
++    }
++
++    @Test
++    fun testSelectionParamsFromParcel_onlyKeepsValidMimeTypes() {
++        val parcel = Parcel.obtain()
++        try {
++            repeat(5) { parcel.writeLong(0L) }
++            parcel.writeStringList(listOf("image/png", "image/%", "text/plain", "video/*"))
++            parcel.writeLong(0L)
++            parcel.setDataPosition(0)
++
++            val params = PhotoPickerSelectionParams.CREATOR.createFromParcel(parcel)
++            assertThat(params.mimeTypes).containsExactly("image/png", "video/*").inOrder()
++        } finally {
++            parcel.recycle()
++        }
++    }
++
+     @Test
+     fun testGetInvalidTypeFromIntent() {
+         val mimeType: String = "application/binary"

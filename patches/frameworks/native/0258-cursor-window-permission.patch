@@ -1,0 +1,82 @@
+diff --git a/services/surfaceflinger/FrontEnd/LayerCreationArgs.cpp b/services/surfaceflinger/FrontEnd/LayerCreationArgs.cpp
+index 174a07887b87d510baa9ca7452628d50f3d04410..69f85b33d7611b540e7676512365ee3cbc082f20 100644
+--- a/services/surfaceflinger/FrontEnd/LayerCreationArgs.cpp
++++ b/services/surfaceflinger/FrontEnd/LayerCreationArgs.cpp
+@@ -15,10 +15,13 @@
+  */
+ 
+ #include "LayerCreationArgs.h"
++#include <android/gui/ISurfaceComposerClient.h>
+ #include <binder/IPCThreadState.h>
++#include <log/log.h>
+ #include <private/android_filesystem_config.h>
+ #include "Client.h"
+ #include "gui/LayerMetadata.h"
++#include "gui/LayerState.h"
+ #include "gui/LayerStatePermissions.h"
+ 
+ namespace android::surfaceflinger {
+@@ -52,6 +55,19 @@ LayerCreationArgs::LayerCreationArgs(SurfaceFlinger* flinger, sp<Client> client,
+     ownerPermissions =
+             LayerStatePermissions::getTransactionPermissions(ownerPid, static_cast<int>(ownerUid));
+ 
++    if (flags & gui::ISurfaceComposerClient::eCursorWindow) {
++        // The permission has to belong to the real caller, not to the owner that it names.
++        const uint32_t callerPermissions =
++                LayerStatePermissions::getTransactionPermissions(ipc->getCallingPid(),
++                                                                 static_cast<int>(callingUid));
++        if (!(callerPermissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
++            this->flags &= ~static_cast<uint32_t>(gui::ISurfaceComposerClient::eCursorWindow);
++            ALOGE("Stripped attempt to set eCursorWindow from uid=%u", callingUid);
++            android_errorWriteWithInfoLog(0x534e4554, "514728033", static_cast<int>(callingUid),
++                                          nullptr, 0);
++        }
++    }
++
+     if (internalLayer) {
+         sequence = id.value_or(getInternalLayerId(sInternalSequence++));
+     } else if (id) {
+diff --git a/services/surfaceflinger/tests/unittests/LayerLifecycleManagerTest.cpp b/services/surfaceflinger/tests/unittests/LayerLifecycleManagerTest.cpp
+index 9e737fbdd1aaf7b56923313e055ebdd27bc0dc41..4887b795e0c7f8a46350077473879ec374b6babe 100644
+--- a/services/surfaceflinger/tests/unittests/LayerLifecycleManagerTest.cpp
++++ b/services/surfaceflinger/tests/unittests/LayerLifecycleManagerTest.cpp
+@@ -18,7 +18,10 @@
+ #include <gtest/gtest.h>
+ 
+ #include <android-base/logging.h>
++#include <android/gui/ISurfaceComposerClient.h>
++#include <binder/IPCThreadState.h>
+ #include <ftl/initializer_list.h>
++#include <private/android_filesystem_config.h>
+ #include <renderengine/mock/FakeExternalTexture.h>
+ #include <ui/LayerStack.h>
+ 
+@@ -1296,4 +1299,28 @@ TEST_F(LayerLifecycleManagerTest, mirrorTargetDestroyedUpdatesMirrorAndAddsToCha
+     EXPECT_TRUE(layer2State->changes.test(RequestedLayerState::Changes::Mirror));
+ }
+ 
++TEST_F(LayerLifecycleManagerTest, cursorWindowNeedsSurfaceFlingerAccess) {
++    const auto createFlagsAs = [](uid_t uid) {
++        // The permission cache allows everything for the own pid, so use another one.
++        constexpr int64_t kOtherPid = 1;
++        const int64_t oldId = IPCThreadState::self()->clearCallingIdentity();
++        IPCThreadState::self()->restoreCallingIdentity(static_cast<int64_t>(uid) << 32 |
++                                                       kOtherPid);
++        gui::LayerMetadata metadata;
++        metadata.setInt32(gui::METADATA_OWNER_UID, AID_SYSTEM);
++        const LayerCreationArgs args(nullptr, nullptr, "cursor",
++                                     gui::ISurfaceComposerClient::eCursorWindow |
++                                             gui::ISurfaceComposerClient::eHidden,
++                                     metadata, /*id=*/1);
++        IPCThreadState::self()->restoreCallingIdentity(oldId);
++        return args.flags;
++    };
++
++    EXPECT_EQ(createFlagsAs(AID_SYSTEM),
++              static_cast<uint32_t>(gui::ISurfaceComposerClient::eCursorWindow |
++                                    gui::ISurfaceComposerClient::eHidden));
++    EXPECT_EQ(createFlagsAs(AID_NOBODY),
++              static_cast<uint32_t>(gui::ISurfaceComposerClient::eHidden));
++}
++
+ } // namespace android::surfaceflinger::frontend

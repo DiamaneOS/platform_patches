@@ -1,0 +1,126 @@
+diff --git a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+index 3b3e1d08719ff8dd17958e268c4be0f4c3b290f3..5e1c955406bd0d3780eedc340610842564af8708 100644
+--- a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
++++ b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+@@ -580,11 +580,35 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
+     }
+ }
+ 
+-// Returns the bounds of the layer on the screen, or an empty rect if they are not finite.
+-FloatRect calculateTransformedBounds(const LayerSnapshot& snapshot) {
++// Returns true if the bounds of the parent on the screen are a limit for the layer. The comparison
++// of rects only works if neither of the layers is rotated by an arbitrary angle.
++bool isLimitedByParentOnScreen(const LayerSnapshot& snapshot,
++                               const LayerSnapshot& parentSnapshot) {
++    return !parentSnapshot.geomLayerBounds.isUnbounded() &&
++            !(parentSnapshot.path == LayerHierarchy::TraversalPath::ROOT) &&
++            parentSnapshot.geomLayerTransform.get().preserveRects() &&
++            snapshot.geomLayerTransform.get().preserveRects();
++}
++
++// Returns the bounds of the layer on the screen, or an empty rect if they are not finite. The
++// result stays within the bounds of the parent.
++FloatRect calculateTransformedBounds(const LayerSnapshot& snapshot,
++                                     const LayerSnapshot& parentSnapshot) {
+     const FloatRect bounds =
+             snapshot.geomLayerTransform.get().transform(snapshot.geomLayerBounds.toFloatRect());
+-    return bounds.isFinite() ? bounds : FloatRect{};
++    if (!bounds.isFinite()) {
++        return FloatRect{};
++    }
++    return isLimitedByParentOnScreen(snapshot, parentSnapshot)
++            ? bounds.intersect(parentSnapshot.transformedBounds.get())
++            : bounds;
++}
++
++// Returns true if inner reaches outside of outer by more than a rounding error.
++bool exceedsBounds(const FloatRect& inner, const FloatRect& outer) {
++    static constexpr float kTolerance = 1.f / 256.f;
++    return inner.left < outer.left - kTolerance || inner.top < outer.top - kTolerance ||
++            inner.right > outer.right + kTolerance || inner.bottom > outer.bottom + kTolerance;
+ }
+ 
+ /**
+@@ -592,8 +616,9 @@ FloatRect calculateTransformedBounds(const LayerSnapshot& snapshot) {
+  * extension allowed by the crop (parent crop + requested crop). The animation that called
+  * Transition#setEdgeExtensionEffect is in charge of setting the requested crop.
+  * @param snapshot
++ * @param parentSnapshot
+  */
+-void updateBoundsForEdgeExtension(LayerSnapshot& snapshot) {
++void updateBoundsForEdgeExtension(LayerSnapshot& snapshot, const LayerSnapshot& parentSnapshot) {
+     EdgeExtensionEffect& effect = snapshot.edgeExtensionEffect;
+     FloatRect bounds = snapshot.geomLayerBounds.toFloatRect();
+     FloatRect crop = snapshot.geomLayerCrop.toFloatRect();
+@@ -611,7 +636,7 @@ void updateBoundsForEdgeExtension(LayerSnapshot& snapshot) {
+     }
+     snapshot.geomLayerBounds = bounds;
+ 
+-    snapshot.transformedBounds = calculateTransformedBounds(snapshot);
++    snapshot.transformedBounds = calculateTransformedBounds(snapshot, parentSnapshot);
+ }
+ 
+ void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
+@@ -1499,7 +1524,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
+     }
+ 
+     if (snapshot.edgeExtensionEffect.hasEffect() && !snapshot.invalidTransform) {
+-        updateBoundsForEdgeExtension(snapshot);
++        updateBoundsForEdgeExtension(snapshot, parentSnapshot);
+     }
+ 
+     if (forceUpdate || snapshot.clientChanges & layer_state_t::eCornerRadiusChanged ||
+@@ -1713,6 +1738,19 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
+         snapshot.geomLayerBounds.setUnboundedValue(parentBounds);
+         snapshot.geomLayerCrop.setUnboundedValue(parentBounds);
+     } else {
++        // The inverse of the local transform can lose precision. Use the bounds of the parent on
++        // the screen if the result reaches outside of them.
++        if (!localIsIdentity && !snapshot.invalidTransform &&
++            isLimitedByParentOnScreen(snapshot, parentSnapshot)) {
++            const FloatRect& parentScreenBounds = parentSnapshot.transformedBounds.get();
++            if (exceedsBounds(snapshot.geomLayerTransform.get().transform(parentBounds),
++                              parentScreenBounds)) {
++                const FloatRect limit =
++                        snapshot.geomInverseLayerTransform.transform(parentScreenBounds);
++                parentBounds = parentBounds.intersect(limit);
++                parentGeomLayerCrop = parentGeomLayerCrop.intersect(limit);
++            }
++        }
+         snapshot.geomLayerBounds =
+                 requested.externalTexture || requested.renderCommandBufferFrameId
+                 ? snapshot.bufferSize.toFloatRect()
+@@ -1729,7 +1767,7 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
+ 
+     snapshot.geomLayerBounds = snapshot.geomLayerBounds.intersect(snapshot.geomLayerCrop);
+ 
+-    snapshot.transformedBounds = calculateTransformedBounds(snapshot);
++    snapshot.transformedBounds = calculateTransformedBounds(snapshot, parentSnapshot);
+     const Rect geomLayerBoundsWithoutTransparentRegion =
+             RequestedLayerState::reduce(Rect(snapshot.geomLayerBounds),
+                                         requested.getTransparentRegion());
+diff --git a/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp b/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
+index f467fffadc93a480ad22330f9a5aa7d4b01de620..aa65dff0fc96316192d7fffbe2e925dc51ebfee5 100644
+--- a/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
++++ b/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
+@@ -316,6 +316,20 @@ TEST_F(LayerSnapshotTest, NonFiniteCornerRadiiAreIgnored) {
+     EXPECT_FALSE(getSnapshot(1)->roundedCorner.hasEffectiveRadii());
+ }
+ 
++TEST_F(LayerSnapshotTest, ChildStaysWithinParentOnScreen) {
++    setCrop(1, FloatRect(0, 0, 100, 100));
++    // At this distance the inverse of the local transform cannot represent the edges exactly.
++    setMatrix(11, 10.f, 0, 0, 10.f);
++    setPosition(11, 8000000.f, 0.f);
++    update(mSnapshotBuilder);
++
++    const FloatRect parentBounds = getSnapshot(1)->transformedBounds.get();
++    const FloatRect childBounds = getSnapshot(11)->transformedBounds.get();
++    EXPECT_FALSE(getSnapshot(11)->invalidTransform);
++    EXPECT_FALSE(childBounds.isEmpty());
++    EXPECT_TRUE(parentBounds.contains(childBounds));
++}
++
+ TEST_F(LayerSnapshotTest, AlphaInheritedByChildWhenParentIsHidden) {
+     hideLayer(1);
+     update(mSnapshotBuilder);

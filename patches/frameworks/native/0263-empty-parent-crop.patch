@@ -1,0 +1,169 @@
+diff --git a/libs/renderengine/include/renderengine/LayerSettings.h b/libs/renderengine/include/renderengine/LayerSettings.h
+index 1fedaac7c0b23e34422486545a7d74eec79db812..e82da5fe1f7b52cfd701f11ffff754928d0ace5b 100644
+--- a/libs/renderengine/include/renderengine/LayerSettings.h
++++ b/libs/renderengine/include/renderengine/LayerSettings.h
+@@ -115,7 +115,8 @@ struct Geometry {
+     // Crop geometry in local space, used for cropping outset rendering, e.g. shadows.
+     gui::CornerRadii otherRoundedCornersRadii = {};
+ 
+-    FloatRect otherCrop = FloatRect();
++    // Without a value there is no crop. An empty crop leaves nothing of the outset rendering.
++    std::optional<FloatRect> otherCrop;
+ };
+ 
+ // Descriptor of the source pixels for this layer.
+@@ -281,8 +282,10 @@ static inline void PrintTo(const Geometry& settings, ::std::ostream* os,
+     PrintTo(settings.roundedCornersCrop, os);
+     *os << newline << ".clientDrawnCornersRadii = " << settings.clientDrawnCornersRadii;
+     *os << newline << ".otherRoundedCornersRadii = " << settings.otherRoundedCornersRadii;
+-    *os << newline << ".otherCrop = ";
+-    PrintTo(settings.otherCrop, os);
++    if (settings.otherCrop) {
++        *os << newline << ".otherCrop = ";
++        PrintTo(*settings.otherCrop, os);
++    }
+ 
+     *os << IndentedNewline(currentIndent) << "}";
+ }
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.cpp b/libs/renderengine/skia/SkiaRenderEngine.cpp
+index d6cfad6310cfd130b7ae8001694e69a0f1f1f534..60c2c3e35857d5291c38c6ba848f562c8e142fcd 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.cpp
++++ b/libs/renderengine/skia/SkiaRenderEngine.cpp
+@@ -1712,14 +1712,19 @@ void SkiaRenderEngine::drawLayersInternal(
+ 
+         {
+             SFTRACE_NAME("OutsetRendering");
+-            SkRRect otherCrop;
+-            std::array<SkVector, 4> radii =
+-                    getCornerRadiiAsSkVector(layer.geometry.otherRoundedCornersRadii);
+-            otherCrop.setRectRadii(getSkRect(layer.geometry.otherCrop), radii.data());
+             // Outset rendering needs to be clipped by parent.
+             SkAutoCanvasRestore acr(canvas, true);
+-            if (!otherCrop.isEmpty()) {
+-                canvas->clipRRect(otherCrop, enableAntiAlias);
++            if (layer.geometry.otherCrop) {
++                const SkRect otherCropRect = getSkRect(*layer.geometry.otherCrop);
++                if (!otherCropRect.isFinite() || otherCropRect.isEmpty()) {
++                    canvas->clipRect(SkRect::MakeEmpty());
++                } else {
++                    SkRRect otherCrop;
++                    std::array<SkVector, 4> radii =
++                            getCornerRadiiAsSkVector(layer.geometry.otherRoundedCornersRadii);
++                    otherCrop.setRectRadii(otherCropRect, radii.data());
++                    canvas->clipRRect(otherCrop, enableAntiAlias);
++                }
+             }
+ 
+             if (layer.shadow.length > 0) {
+@@ -1761,7 +1766,10 @@ void SkiaRenderEngine::drawLayersInternal(
+                     originalBounds.isRect() && !originalClip.isEmpty() ? originalClip
+                                                                        : originalBounds;
+ 
+-            if (!layer.boxShadowSettings.boxShadows.empty()) {
++            const bool hasOriginalBounds = layer.geometry.originalBounds.isFinite() &&
++                    !layer.geometry.originalBounds.isEmpty() && !preferredOriginalBounds.isEmpty();
++
++            if (hasOriginalBounds && !layer.boxShadowSettings.boxShadows.empty()) {
+                 LOG_THREAD_STATE_AND_CRASH_IF(layer.disableBlending,
+                                               "Cannot disableBlending with a box shadow");
+ 
+@@ -1778,7 +1786,7 @@ void SkiaRenderEngine::drawLayersInternal(
+ 
+             // Similar to shadows, do the rendering before the clip is applied because even when the
+             // layer is occluded it should have an outline.
+-            if (layer.borderSettings.strokeWidth > 0) {
++            if (hasOriginalBounds && layer.borderSettings.strokeWidth > 0) {
+                 SFTRACE_NAME("LayerBorder");
+                 LOG_THREAD_STATE_AND_CRASH_IF(layer.disableBlending,
+                                               "Cannot disableBlending with an outline");
+diff --git a/libs/renderengine/tests/RenderEngineTest.cpp b/libs/renderengine/tests/RenderEngineTest.cpp
+index 65f470d89030d9d4ec015f1c7c7335fd0cbfdf8d..b020fe2e4a6cd8f6259bad2db65f301235f5b2c6 100644
+--- a/libs/renderengine/tests/RenderEngineTest.cpp
++++ b/libs/renderengine/tests/RenderEngineTest.cpp
+@@ -1327,6 +1327,7 @@ void RenderEngineTest::drawShadow(const renderengine::LayerSettings& castingLaye
+     renderengine::LayerSettings shadowLayer;
+     shadowLayer.sourceDataspace = ui::Dataspace::V0_SRGB_LINEAR;
+     shadowLayer.geometry.boundaries = castingLayer.geometry.boundaries;
++    shadowLayer.geometry.otherCrop = castingLayer.geometry.otherCrop;
+     shadowLayer.alpha = castingLayer.alpha;
+     shadowLayer.shadow = shadow;
+     layers.push_back(shadowLayer);
+@@ -1778,6 +1779,40 @@ TEST_P(RenderEngineTest, drawLayers_fillShadow_casterLayerMinSize) {
+     expectShadowColor(castingLayer, settings, casterColor, backgroundColor);
+ }
+ 
++TEST_P(RenderEngineTest, drawLayers_fillShadow_emptyOtherCropHidesShadow) {
++    const ubyte4 casterColor(static_cast<uint8_t>(255), static_cast<uint8_t>(0),
++                             static_cast<uint8_t>(0), static_cast<uint8_t>(255));
++    const ubyte4 backgroundColor(static_cast<uint8_t>(255), static_cast<uint8_t>(255),
++                                 static_cast<uint8_t>(255), static_cast<uint8_t>(255));
++    const float shadowLength = 20.0f;
++    Rect casterBounds(DEFAULT_DISPLAY_WIDTH / 3.0f, DEFAULT_DISPLAY_HEIGHT / 3.0f);
++    casterBounds.offsetBy(shadowLength + 1, shadowLength + 1);
++    renderengine::LayerSettings castingLayer;
++    castingLayer.geometry.boundaries = casterBounds.toFloatRect();
++    castingLayer.alpha = 1.0f;
++    ShadowSettings settings = getShadowSettings(vec2(casterBounds.left, casterBounds.top),
++                                                shadowLength, false /* casterIsTranslucent */);
++    settings.boundaries = castingLayer.geometry.boundaries;
++    settings.ambientColor = {0.0f, 0.0f, 0.0f, 1.0f};
++
++    // Without a crop the shadow darkens the background next to the caster.
++    drawShadow<ColorSourceVariant>(castingLayer, settings, casterColor, backgroundColor);
++    expectBufferColor(
++            Rect(casterBounds.left + 10, casterBounds.top - 2, casterBounds.right - 10,
++                 casterBounds.top),
++            [&](Point) { return backgroundColor; },
++            [](const uint8_t* color, const uint8_t* background) {
++                return color[0] < background[0];
++            });
++
++    // With an empty crop only the caster is left.
++    castingLayer.geometry.otherCrop = FloatRect();
++    drawShadow<ColorSourceVariant>(castingLayer, settings, casterColor, backgroundColor);
++    expectBufferColor(casterBounds, casterColor.r, casterColor.g, casterColor.b, casterColor.a);
++    expectBufferColor(Region(fullscreenRect()).subtractSelf(casterBounds), backgroundColor.r,
++                      backgroundColor.g, backgroundColor.b, backgroundColor.a);
++}
++
+ TEST_P(RenderEngineTest, drawLayers_fillShadow_casterColorLayer) {
+     const ubyte4 casterColor(static_cast<uint8_t>(255), static_cast<uint8_t>(0),
+                              static_cast<uint8_t>(0), static_cast<uint8_t>(255));
+diff --git a/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFECompositionState.h b/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFECompositionState.h
+index 0b94fdb3ef812998db1d70d916f413630b940b10..89cc741cc4ec7be3c198fa8eb678cd390b33272b 100644
+--- a/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFECompositionState.h
++++ b/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFECompositionState.h
+@@ -341,6 +341,11 @@ struct LayerFECompositionState {
+     virtual void dump(std::string& out) const;
+ 
+     FloatRect outsetRectForShadow(const FloatRect& input) const {
++        // An empty layer has no shadow and no border.
++        if (geomLayerBounds.toFloatRect().isEmpty()) {
++            return input;
++        }
++
+         FloatRect output = input;
+ 
+         // RenderEngine currently blurs shadows to smooth out edges, so outset by
+diff --git a/services/surfaceflinger/CompositionEngine/tests/OutputLayerTest.cpp b/services/surfaceflinger/CompositionEngine/tests/OutputLayerTest.cpp
+index f4aeab723f644f9534452b4fffe49bab629e8e24..95f0dd03cb52a89fc01d26106eb45684a673f968 100644
+--- a/services/surfaceflinger/CompositionEngine/tests/OutputLayerTest.cpp
++++ b/services/surfaceflinger/CompositionEngine/tests/OutputLayerTest.cpp
+@@ -377,6 +377,17 @@ TEST_F(OutputLayerDisplayFrameTest, outlineExpandsDisplayFrame_onlyIfForcingClie
+     EXPECT_THAT(calculateOutputDisplayFrame(), expected);
+ }
+ 
++TEST_F(OutputLayerDisplayFrameTest, emptyLayerHasNoShadowOrOutline) {
++    mLayerFEState.shadowSettings.length = 5;
++    mLayerFEState.borderSettings.strokeWidth = 3;
++    mLayerFEState.forceClientComposition = true;
++
++    mLayerFEState.geomLayerBounds = FloatRect{100.f, 100.f, 100.f, 200.f};
++    const FloatRect input{100.f, 100.f, 200.f, 200.f};
++    EXPECT_EQ(mLayerFEState.outsetRectForShadow(input), input);
++    EXPECT_TRUE(calculateOutputDisplayFrame().isEmpty());
++}
++
+ TEST_F(OutputLayerDisplayFrameTest, boxShadowExpandsDisplayFrame) {
+     gui::BoxShadowSettings::BoxShadowParams boxShadow;
+     boxShadow.blurRadius = 4;

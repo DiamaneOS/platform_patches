@@ -1,0 +1,351 @@
+diff --git a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+index a971197da438cf57958a0d3bd0b7a828cb513255..fe81e919021b2ddeb7a3a16fb0733f5bc8c5163e 100644
+--- a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
++++ b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+@@ -77,6 +77,7 @@ import android.os.UserHandle;
+ import android.provider.DeviceConfig;
+ import android.util.ArraySet;
+ import android.util.DebugUtils;
++import android.util.EventLog;
+ import android.util.Slog;
+ import android.util.SparseArray;
+ import android.util.SparseBooleanArray;
+@@ -95,6 +96,7 @@ import com.android.server.wm.BackgroundLaunchProcessController.BalCheckConfigura
+ 
+ import java.lang.annotation.Retention;
+ import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.HashMap;
+ import java.util.StringJoiner;
+ import java.util.function.Consumer;
+@@ -120,6 +122,11 @@ public class BackgroundActivityStartController {
+     private static final int NO_PROCESS_UID = -1;
+     private static final int NO_GRACE_PERIOD = -1;
+ 
++    /** Number of starts a uid can make in the grace period in each rate limit window. */
++    private static final int GRACE_PERIOD_RATE_LIMIT_MAX_STARTS = 3;
++    private static final long GRACE_PERIOD_RATE_LIMIT_WINDOW_MS = 60000;
++    private static final int GRACE_PERIOD_RATE_LIMIT_PRUNE_SIZE = 64;
++
+     private static final BalCheckConfiguration BAL_CHECK_FOREGROUND = new BalCheckConfiguration(
+             /* isCheckingForFgsStarts */ false,
+             /* checkVisibility */ true,
+@@ -381,6 +388,12 @@ public class BackgroundActivityStartController {
+     @GuardedBy("mService.mGlobalLock")
+     private FinishedActivityEntry mTopFinishedActivity = null;
+ 
++    /** Uid -> uptimes of the last starts allowed by the grace period, -1 for a free slot. */
++    @GuardedBy("mService.mGlobalLock")
++    private final SparseArray<long[]> mGracePeriodLaunchTimestamps = new SparseArray<>();
++    @GuardedBy("mService.mGlobalLock")
++    private long mLastGracePeriodPruneUptimeMs;
++
+     private final DifferentDisplayLaunchCheck mDifferentDisplayLaunchCheck;
+ 
+     BackgroundActivityStartController(
+@@ -484,6 +497,8 @@ public class BackgroundActivityStartController {
+         private final boolean mAutoOptInCaller;
+         private BalVerdict mResultForCaller;
+         private BalVerdict mResultForRealCaller;
++        private boolean mCallerGracePeriodRateLimited;
++        private boolean mRealCallerGracePeriodRateLimited;
+ 
+         @VisibleForTesting BalState(int callingUid, int callingPid, final String callingPackage,
+                  int realCallingUid, int realCallingPid,
+@@ -1138,6 +1153,7 @@ public class BackgroundActivityStartController {
+     }
+ 
+     private BalVerdict allowBasedOnCaller(BalState state) {
++        recordGracePeriodStartIfNeeded(state.mResultForCaller, state.mCallingUid);
+         populatePinnedLaunchAuth(state, state.mResultForCaller);
+         if (DEBUG_ACTIVITY_STARTS) {
+             Slog.d(TAG, "Background activity launch allowed based on caller. " + state);
+@@ -1146,6 +1162,7 @@ public class BackgroundActivityStartController {
+     }
+ 
+     private BalVerdict allowBasedOnRealCaller(BalState state) {
++        recordGracePeriodStartIfNeeded(state.mResultForRealCaller, state.mRealCallingUid);
+         populatePinnedLaunchAuth(state, state.mResultForRealCaller);
+         if (DEBUG_ACTIVITY_STARTS) {
+             Slog.d(TAG, "Background activity launch allowed based on real caller. " + state);
+@@ -1397,7 +1414,147 @@ public class BackgroundActivityStartController {
+         }
+     }
+ 
++    /** Blocks a start in the grace period if the uid already made too many of them. */
++    private BalVerdict applyGracePeriodRateLimit(BalVerdict verdict, BalState state,
++            boolean isRealCaller) {
++        if (verdict.blocks() || !isGracePeriodRateLimitedLocked(
++                isRealCaller ? state.mRealCallingUid : state.mCallingUid, getUptimeMillis())) {
++            return verdict;
++        }
++        if (isRealCaller) {
++            state.mRealCallerGracePeriodRateLimited = true;
++        } else {
++            state.mCallerGracePeriodRateLimited = true;
++        }
++        return new BalVerdict(BAL_BLOCK, "Grace period rate limit exceeded");
++    }
++
++    private boolean isGracePeriodRateLimitedLocked(int uid, long now) {
++        final long[] startTimes = mGracePeriodLaunchTimestamps.get(uid);
++        if (startTimes == null) {
++            return false;
++        }
++        for (long startTime : startTimes) {
++            if (!isWithinRateLimitWindow(startTime, now)) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    private static boolean isWithinRateLimitWindow(long startTime, long now) {
++        return startTime >= 0 && now - startTime < GRACE_PERIOD_RATE_LIMIT_WINDOW_MS;
++    }
++
++    private void recordGracePeriodStartIfNeeded(BalVerdict verdict, int uid) {
++        if (verdict.getCode() == BAL_ALLOW_GRACE_PERIOD
++                && recordGracePeriodStartLocked(uid, getUptimeMillis())
++                        >= GRACE_PERIOD_RATE_LIMIT_MAX_STARTS) {
++            writeGracePeriodSnetLog(uid, "exceeded");
++        }
++    }
++
++    /** Records a start and returns the number of starts of the uid in the current window. */
++    private int recordGracePeriodStartLocked(int uid, long now) {
++        if (mGracePeriodLaunchTimestamps.size() == 0) {
++            mLastGracePeriodPruneUptimeMs = now;
++        } else if (mGracePeriodLaunchTimestamps.size() >= GRACE_PERIOD_RATE_LIMIT_PRUNE_SIZE
++                || now - mLastGracePeriodPruneUptimeMs >= GRACE_PERIOD_RATE_LIMIT_WINDOW_MS) {
++            pruneExpiredGracePeriodEntriesLocked(now);
++            mLastGracePeriodPruneUptimeMs = now;
++        }
++        long[] startTimes = mGracePeriodLaunchTimestamps.get(uid);
++        if (startTimes == null) {
++            startTimes = new long[GRACE_PERIOD_RATE_LIMIT_MAX_STARTS];
++            Arrays.fill(startTimes, -1);
++            mGracePeriodLaunchTimestamps.put(uid, startTimes);
++        }
++        // Use the first expired slot, or else the oldest one
++        int slot = 0;
++        for (int i = 0; i < startTimes.length; i++) {
++            if (!isWithinRateLimitWindow(startTimes[i], now)) {
++                slot = i;
++                break;
++            }
++            if (startTimes[i] < startTimes[slot]) {
++                slot = i;
++            }
++        }
++        startTimes[slot] = now;
++        int count = 0;
++        for (long startTime : startTimes) {
++            if (isWithinRateLimitWindow(startTime, now)) {
++                count++;
++            }
++        }
++        return count;
++    }
++
++    private void pruneExpiredGracePeriodEntriesLocked(long now) {
++        for (int i = mGracePeriodLaunchTimestamps.size() - 1; i >= 0; i--) {
++            boolean expired = true;
++            for (long startTime : mGracePeriodLaunchTimestamps.valueAt(i)) {
++                if (isWithinRateLimitWindow(startTime, now)) {
++                    expired = false;
++                    break;
++                }
++            }
++            if (expired) {
++                mGracePeriodLaunchTimestamps.removeAt(i);
++            }
++        }
++    }
++
++    /** Logs the uids whose start would have been allowed without the grace period rate limit. */
++    private void logBlockedGracePeriodIfApplicable(BalState state) {
++        final boolean creatorNeedsSender =
++                state.mCheckedOptions.getPendingIntentCreatorBackgroundActivityStartMode()
++                        == MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START;
++        final boolean callerCouldStart = !state.callerExplicitOptOut()
++                && (state.callerExplicitOptInOrAutoOptIn()
++                        || state.mBalAllowedByPiCreator.allowsBackgroundActivityStarts()
++                        || (creatorNeedsSender && state.mResultForRealCaller != null
++                                && state.mResultForRealCaller.allows()
++                                && !state.realCallerExplicitOptOut()));
++        final boolean callerBlocked = state.mCallerGracePeriodRateLimited
++                && state.mResultForCaller != null && state.mResultForCaller.blocks()
++                && callerCouldStart;
++        if (callerBlocked) {
++            logBlockedGracePeriodForUid(state.mCallingUid);
++        }
++        final boolean realCallerCouldStart = !state.realCallerExplicitOptOut()
++                && (state.realCallerExplicitOptInOrAutoOptIn()
++                        || state.mBalAllowedByPiSender.allowsBackgroundActivityStarts()
++                        || (creatorNeedsSender && state.mResultForCaller != null
++                                && state.mResultForCaller.allows()
++                                && !state.callerExplicitOptOut()));
++        final boolean realCallerBlocked = state.mRealCallerGracePeriodRateLimited
++                && state.mResultForRealCaller != null && state.mResultForRealCaller.blocks()
++                && realCallerCouldStart;
++        if (realCallerBlocked && !(state.callerIsRealCaller() && callerBlocked)) {
++            logBlockedGracePeriodForUid(state.mRealCallingUid);
++        }
++    }
++
++    private void logBlockedGracePeriodForUid(int uid) {
++        Slog.w(TAG, "Blocking BAL_ALLOW_GRACE_PERIOD for uid " + uid + " after "
++                + GRACE_PERIOD_RATE_LIMIT_MAX_STARTS + " starts in "
++                + GRACE_PERIOD_RATE_LIMIT_WINDOW_MS + "ms");
++        writeGracePeriodSnetLog(uid, "blocked");
++    }
++
++    @VisibleForTesting
++    void writeGracePeriodSnetLog(int uid, String message) {
++        EventLog.writeEvent(0x534e4554, "545534942", uid, message);
++    }
++
++    @VisibleForTesting
++    long getUptimeMillis() {
++        return SystemClock.uptimeMillis();
++    }
++
+     private BalVerdict abortLaunch(BalState state) {
++        logBlockedGracePeriodIfApplicable(state);
+         Slog.e(TAG, "Background activity launch blocked! goo.gle/android-bal " + state);
+         if (Build.IS_DEBUGGABLE && (
+                 (state.mResultForCaller != null && state.mResultForCaller.allows())
+@@ -1514,7 +1671,10 @@ public class BackgroundActivityStartController {
+                 BalVerdict checkVerdict = null;
+                 if (check == mCheckCallerProcessInGracePeriod
+                         || check == mCheckRealCallerProcessInGracePeriod) {
+-                    checkVerdict = check.evaluate(state);
++                    // The rate limit only applies to starts that need the grace period
++                    checkVerdict = (check == mCheckCallerProcessInGracePeriod
++                            ? mCheckCallerProcessInGracePeriodUnlimited
++                            : mCheckRealCallerProcessInGracePeriodUnlimited).evaluate(state);
+                     if (checkVerdict.allows()) {
+                         result.setInGracePeriod(true);
+                     }
+@@ -1810,8 +1970,12 @@ public class BackgroundActivityStartController {
+     // Don't abort if the callerApp or other processes of that uid are allowed in any way.
+     private final BalExemptionCheck mCheckCallerProcessAllowsBackground =
+             state -> checkProcessAllowsBal(state.mCallerApp, state, BAL_CHECK_BACKGROUND);
+-    private final BalExemptionCheck mCheckCallerProcessInGracePeriod =
++    private final BalExemptionCheck mCheckCallerProcessInGracePeriodUnlimited =
+             state -> checkProcessAllowsBal(state.mCallerApp, state, BAL_CHECK_GRACE_PERIOD);
++    private final BalExemptionCheck mCheckCallerProcessInGracePeriod =
++            state -> applyGracePeriodRateLimit(
++                    checkProcessAllowsBal(state.mCallerApp, state, BAL_CHECK_GRACE_PERIOD),
++                    state, false /* isRealCaller */);
+ 
+     /**
+      * @return A code denoting which BAL rule allows an activity to be started,
+@@ -1897,8 +2061,12 @@ public class BackgroundActivityStartController {
+     // don't abort if the callerApp or other processes of that uid are allowed in any way
+     private final BalExemptionCheck mCheckRealCallerProcessAllowsBalBackground =
+             state -> checkProcessAllowsBal(state.mRealCallerApp, state, BAL_CHECK_BACKGROUND);
+-    private final BalExemptionCheck mCheckRealCallerProcessInGracePeriod =
++    private final BalExemptionCheck mCheckRealCallerProcessInGracePeriodUnlimited =
+             state -> checkProcessAllowsBal(state.mRealCallerApp, state, BAL_CHECK_GRACE_PERIOD);
++    private final BalExemptionCheck mCheckRealCallerProcessInGracePeriod =
++            state -> applyGracePeriodRateLimit(
++                    checkProcessAllowsBal(state.mRealCallerApp, state, BAL_CHECK_GRACE_PERIOD),
++                    state, true /* isRealCaller */);
+ 
+     private final BalExemptionCheck mCheckRealCallerBalPermission = state -> {
+         boolean allowAlways = state.mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+index bf66bf6e4c8b05f3bf4b2de180d5f646325cd379..5c0bc35eb95662341c1834a4b63fbc1011f47233 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+@@ -151,6 +151,9 @@ public class BackgroundActivityStartControllerTests {
+         Optional<BalVerdict> mCallerVerdict = Optional.empty();
+         Optional<BalVerdict> mRealCallerVerdict = Optional.empty();
+         Map<WindowProcessController, BalVerdict> mProcessVerdicts = new HashMap<>();
++        boolean mInGracePeriod;
++        long mUptimeMillis = 1000;
++        final List<String> mGracePeriodSnetLogs = new ArrayList<>();
+ 
+         TestableBackgroundActivityStartController(ActivityTaskManagerService service,
+                 ActivityTaskSupervisor supervisor) {
+@@ -213,11 +216,24 @@ public class BackgroundActivityStartControllerTests {
+         @Override
+         BalVerdict checkProcessAllowsBal(WindowProcessController app, BalState state,
+                 BalCheckConfiguration checkConfiguration) {
++            if (mInGracePeriod && app != null && checkConfiguration.gracePeriod() > 0) {
++                return new BalVerdict(BAL_ALLOW_GRACE_PERIOD, "InGracePeriod");
++            }
+             if (mProcessVerdicts.containsKey(app)) {
+                 return mProcessVerdicts.get(app);
+             }
+             return super.checkProcessAllowsBal(app, state, checkConfiguration);
+         }
++
++        @Override
++        long getUptimeMillis() {
++            return mUptimeMillis;
++        }
++
++        @Override
++        void writeGracePeriodSnetLog(int uid, String message) {
++            mGracePeriodSnetLogs.add(uid + " " + message);
++        }
+     }
+ 
+     @Before
+@@ -1140,6 +1156,53 @@ public class BackgroundActivityStartControllerTests {
+                 checkedOptions);
+     }
+ 
++    @Test
++    public void testGracePeriod_startsAreRateLimitedPerUid() {
++        mController.mInGracePeriod = true;
++
++        for (int i = 0; i < 3; i++) {
++            assertThat(startFromBackground(REGULAR_UID_1).getCode())
++                    .isEqualTo(BAL_ALLOW_GRACE_PERIOD);
++            mController.mUptimeMillis += 1000;
++        }
++        assertThat(mController.mGracePeriodSnetLogs).containsExactly(REGULAR_UID_1 + " exceeded");
++
++        assertThat(startFromBackground(REGULAR_UID_1).blocks()).isTrue();
++        assertThat(mController.mGracePeriodSnetLogs).containsExactly(
++                REGULAR_UID_1 + " exceeded", REGULAR_UID_1 + " blocked").inOrder();
++        // Another uid has its own limit
++        assertThat(startFromBackground(REGULAR_UID_2).allows()).isTrue();
++
++        // The first start is out of the window, so there is room for one more
++        mController.mUptimeMillis = 1000 + 60000;
++        assertThat(startFromBackground(REGULAR_UID_1).allows()).isTrue();
++        assertThat(startFromBackground(REGULAR_UID_1).blocks()).isTrue();
++    }
++
++    @Test
++    public void testGracePeriod_visibleApp_isNotRateLimited() {
++        mController.mInGracePeriod = true;
++        for (int i = 0; i < 3; i++) {
++            startFromBackground(REGULAR_UID_1);
++        }
++        Mockito.when(mService.getBalAppSwitchesState()).thenReturn(
++                ActivityTaskManagerService.APP_SWITCH_ALLOW);
++        Mockito.when(mVisibleActivityProcessTracker.hasVisibleNotPinnedActivity(REGULAR_UID_1))
++                .thenReturn(true);
++
++        BalVerdict verdict = startFromBackground(REGULAR_UID_1);
++
++        assertThat(verdict.getCode()).isEqualTo(BAL_ALLOW_VISIBLE_WINDOW);
++        assertThat(verdict.isInGracePeriod()).isTrue();
++    }
++
++    private BalVerdict startFromBackground(int uid) {
++        return mController.checkBackgroundActivityStart(uid, REGULAR_PID_1, REGULAR_PACKAGE_1,
++                -1 /* realCallingUid */, -1 /* realCallingPid */, mCallerApp,
++                null /* originatingPendingIntent */, false, mResultRecord, TEST_INTENT,
++                ActivityOptions.makeBasic());
++    }
++
+     // Tests for the authorisation of a launch into a pinned task
+ 
+     @Test

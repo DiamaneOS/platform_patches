@@ -1,0 +1,171 @@
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+index 15690b65fed3b35861bae131c25e82ba46b54095..84d032370465e29c9588afa0d079108b4053c069 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -1580,6 +1580,8 @@ final class ActivityRecord extends WindowToken {
+         final TaskFragment newParent = (TaskFragment) rawNewParent;
+         final Task oldTask = oldParent != null ? oldParent.getTask() : null;
+         final Task newTask = newParent != null ? newParent.getTask() : null;
++        final boolean wasInPinnedTask = oldTask != null && oldTask.inPinnedWindowingMode();
++        final boolean isInPinnedTask = newTask != null && newTask.inPinnedWindowingMode();
+         this.task = newTask;
+ 
+         if (shouldStartChangeTransition(newParent, oldParent)) {
+@@ -1597,6 +1599,10 @@ final class ActivityRecord extends WindowToken {
+ 
+         super.onParentChanged(newParent, oldParent);
+ 
++        if (wasInPinnedTask != isInPinnedTask) {
++            notifyProcessActivityStateChanged();
++        }
++
+         if (isPersistable()) {
+             if (oldTask != null) {
+                 mAtmService.notifyTaskPersisterLocked(oldTask, false);
+@@ -4309,6 +4315,27 @@ final class ActivityRecord extends WindowToken {
+         mInputDispatchingTimeoutMillis = DEFAULT_DISPATCHING_TIMEOUT_MILLIS;
+     }
+ 
++    void setWaitingForEnteringPinnedMode(boolean waiting) {
++        if (mWaitForEnteringPinnedMode == waiting) {
++            return;
++        }
++        mWaitForEnteringPinnedMode = waiting;
++        notifyProcessActivityStateChanged();
++    }
++
++    /** Updates the state flags of the processes that show or host this activity. */
++    void notifyProcessActivityStateChanged() {
++        if (app != null) {
++            mTaskSupervisor.onProcessActivityStateChanged(app, false /* forceBatch */);
++        }
++        final TaskFragment taskFragment = getTaskFragment();
++        final WindowProcessController hostProcess = taskFragment != null
++                ? taskFragment.getOrganizerProcessIfDifferent(this) : null;
++        if (hostProcess != null) {
++            mTaskSupervisor.onProcessActivityStateChanged(hostProcess, false /* forceBatch */);
++        }
++    }
++
+     long getPinnedLaunchAuthTime() {
+         return mPinnedLaunchAuthTime;
+     }
+@@ -8715,9 +8742,12 @@ final class ActivityRecord extends WindowToken {
+         // mode (see RootWindowContainer#moveActivityToPinnedRootTask). So once the windowing mode
+         // of activity is changed, it is the signal of the last step to update the PiP states.
+         if (!wasInPictureInPicture && inPinnedWindowingMode() && task != null) {
+-            mWaitForEnteringPinnedMode = false;
++            setWaitingForEnteringPinnedMode(false);
+             mTaskSupervisor.scheduleUpdatePictureInPictureModeIfNeeded(task, task.getBounds());
+         }
++        if (wasInPictureInPicture != inPinnedWindowingMode()) {
++            notifyProcessActivityStateChanged();
++        }
+ 
+         if (display == null) {
+             return;
+diff --git a/services/core/java/com/android/server/wm/RootWindowContainer.java b/services/core/java/com/android/server/wm/RootWindowContainer.java
+index b99cc416c5e63ea44b5d076853539018b3a456c7..782511d8c564704ea7df50d22de62f057631dfb0 100644
+--- a/services/core/java/com/android/server/wm/RootWindowContainer.java
++++ b/services/core/java/com/android/server/wm/RootWindowContainer.java
+@@ -2366,7 +2366,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 // After setting this, it is not expected to change activity configuration until the
+                 // transition animation is finished. So the activity can keep consistent appearance
+                 // when animating.
+-                r.mWaitForEnteringPinnedMode = true;
++                r.setWaitingForEnteringPinnedMode(true);
+             }
+             // Reset the state that indicates it can enter PiP while pausing after we've moved it
+             // to the root pinned task
+diff --git a/services/core/java/com/android/server/wm/Task.java b/services/core/java/com/android/server/wm/Task.java
+index a3852fe64d774fe6d37d3b4c04c8e0a3ed5837d1..e1f3a8cab924e84dba4e9bfeb9c025f5a3d17244 100644
+--- a/services/core/java/com/android/server/wm/Task.java
++++ b/services/core/java/com/android/server/wm/Task.java
+@@ -2285,6 +2285,7 @@ class Task extends TaskFragment {
+                 notifyExitPipMode();
+             }
+             mTaskSupervisor.scheduleUpdatePictureInPictureModeIfNeeded(this, getRootTask());
++            forAllActivities(ActivityRecord::notifyProcessActivityStateChanged);
+             if (com.android.graphics.surfaceflinger.flags.Flags.setClientDrawnCornerRadii()) {
+                 SurfaceControl sc = getSurfaceControl();
+                 if (sc != null && sc.isValid()) {
+@@ -5201,6 +5202,11 @@ class Task extends TaskFragment {
+ 
+             final boolean isPip2ExperimentEnabled =
+                     ActivityTaskManagerService.isPip2ExperimentEnabled();
++            if (currentMode == WINDOWING_MODE_PINNED && windowingMode != WINDOWING_MODE_PINNED) {
++                forAllActivities(r -> {
++                    r.setWaitingForEnteringPinnedMode(false);
++                });
++            }
+             if (!isPip2ExperimentEnabled) {
+                 super.setWindowingMode(windowingMode);
+             }
+@@ -5335,7 +5341,7 @@ class Task extends TaskFragment {
+         }
+         if (top.isAttached()) {
+             top.setWindowingMode(WINDOWING_MODE_UNDEFINED);
+-            top.mWaitForEnteringPinnedMode = false;
++            top.setWaitingForEnteringPinnedMode(false);
+         }
+         mAtmService.mChainTracker.end();
+         return true;
+diff --git a/services/core/java/com/android/server/wm/TaskFragment.java b/services/core/java/com/android/server/wm/TaskFragment.java
+index 4e10db08088d30ae37f1e0434e3547cf040e68f9..7167fbc42f2d7ac928f48d7b296464f5ff2bc690 100644
+--- a/services/core/java/com/android/server/wm/TaskFragment.java
++++ b/services/core/java/com/android/server/wm/TaskFragment.java
+@@ -595,7 +595,7 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+      * a different process than the organizer.
+      */
+     @Nullable
+-    private WindowProcessController getOrganizerProcessIfDifferent(@Nullable ActivityRecord r) {
++    WindowProcessController getOrganizerProcessIfDifferent(@Nullable ActivityRecord r) {
+         final Task task = getTask();
+         if (r == null || task == null || task.mTaskFragmentHostProcessName == null) {
+             return null;
+@@ -2171,6 +2171,9 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+         final WindowProcessController hostProcess = getOrganizerProcessIfDifferent(addingActivity);
+         if (hostProcess != null) {
+             hostProcess.addEmbeddedActivity(addingActivity);
++            if (addingActivity.isVisibleRequested()) {
++                mTaskSupervisor.onProcessActivityStateChanged(hostProcess, false /* forceBatch */);
++            }
+         }
+ 
+         // Make sure the list of display UID allowlists is updated
+@@ -3081,6 +3084,7 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+         final WindowProcessController hostProcess = getOrganizerProcessIfDifferent(r);
+         if (hostProcess != null) {
+             hostProcess.removeEmbeddedActivity(r);
++            mTaskSupervisor.onProcessActivityStateChanged(hostProcess, false /* forceBatch */);
+         }
+         if (removeSelfIfPossible && shouldRemoveSelfOnLastChildRemoval() && !hasChild()) {
+             removeImmediately("removeLastChild " + child);
+diff --git a/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java b/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java
+index 7521d458781e185f1041968e71e4462d3a71746f..01ce7273bfde28419f7200a7efd2d780091b5de0 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java
+@@ -467,6 +467,23 @@ public class WindowProcessControllerTests extends WindowTestsBase {
+         assertFalse(mWpc.hasForegroundActivities());
+     }
+ 
++    @Test
++    public void testPinnedStateChange_updatesProcessActivityState() {
++        final ActivityRecord activity = createActivityRecord(mWpc);
++        activity.setVisibleRequested(true);
++        activity.setState(RESUMED, "test");
++        assertTrue(mWpc.hasVisibleNotPinnedActivity());
++
++        activity.setWaitingForEnteringPinnedMode(true);
++        assertFalse(mWpc.hasVisibleNotPinnedActivity());
++
++        activity.setWaitingForEnteringPinnedMode(false);
++        assertTrue(mWpc.hasVisibleNotPinnedActivity());
++
++        activity.setWindowingMode(WINDOWING_MODE_PINNED);
++        assertFalse(mWpc.hasVisibleNotPinnedActivity());
++    }
++
+     private ActivityRecord createActivityRecord(WindowProcessController wpc) {
+         return new ActivityBuilder(mAtm).setCreateTask(true).setUseProcess(wpc).build();
+     }

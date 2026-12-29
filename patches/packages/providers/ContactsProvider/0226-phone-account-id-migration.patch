@@ -1,0 +1,111 @@
+diff --git a/src/com/android/providers/contacts/util/PhoneAccountHandleMigrationUtils.java b/src/com/android/providers/contacts/util/PhoneAccountHandleMigrationUtils.java
+index b578314af5231cc1c281177028c3a093e1e71a38..3b13679f674707b13f190323c56f34eeb25896a9 100644
+--- a/src/com/android/providers/contacts/util/PhoneAccountHandleMigrationUtils.java
++++ b/src/com/android/providers/contacts/util/PhoneAccountHandleMigrationUtils.java
+@@ -23,6 +23,7 @@ import android.content.SharedPreferences;
+ import android.provider.CallLog;
+ import android.provider.CallLog.Calls;
+ import android.database.sqlite.SQLiteDatabase;
++import android.database.sqlite.SQLiteException;
+ import android.database.Cursor;
+ import android.database.DatabaseUtils;
+ import android.provider.ContactsContract.Data;
+@@ -169,6 +170,7 @@ public class PhoneAccountHandleMigrationUtils {
+                 "SELECT DISTINCT " + PHONE_ACCOUNT_ID_FIELDS[mType] + " FROM " + TABLES[mType]
+                         + " WHERE " + PENDING_STATUS_FIELDS[mType] + " = 1", null);
+ 
++        boolean hasUnusableId = false;
+         try {
+             List<SubscriptionInfo> subscriptionInfoList = mSubscriptionManager
+                     .getAllSubscriptionInfoList();
+@@ -177,7 +179,22 @@ public class PhoneAccountHandleMigrationUtils {
+                 if (phoneAccountIdsCursor.isNull(0)) {
+                     continue;
+                 }
+-                final String iccId = phoneAccountIdsCursor.getString(0);
++                final int type = phoneAccountIdsCursor.getType(0);
++                if (type != Cursor.FIELD_TYPE_STRING) {
++                    Log.w(TAGS[mType], "migrateIccIdToSubId(db): skipping non-string "
++                            + PHONE_ACCOUNT_ID_FIELDS[mType] + " with type " + type);
++                    hasUnusableId = true;
++                    continue;
++                }
++                final String iccId;
++                try {
++                    iccId = phoneAccountIdsCursor.getString(0);
++                } catch (SQLiteException e) {
++                    Log.w(TAGS[mType], "migrateIccIdToSubId(db): failed to read "
++                            + PHONE_ACCOUNT_ID_FIELDS[mType] + " as string", e);
++                    hasUnusableId = true;
++                    continue;
++                }
+                 String subId = null;
+                 if (mSubscriptionManager != null) {
+                     subId = getSubIdForIccId(iccId, subscriptionInfoList);
+@@ -196,12 +213,35 @@ public class PhoneAccountHandleMigrationUtils {
+         } finally {
+             phoneAccountIdsCursor.close();
+         }
++        if (hasUnusableId) {
++            clearPendingStatusOfNonStringIds(db);
++            if (phoneAccountIdsMigrateNow.isEmpty()) {
++                updatePhoneAccountHandleMigrationPendingStatus(db);
++            }
++        }
+         // Migrate to the new phone account handle with its sub ID that is already available.
+         for (Map.Entry<String, String> set : phoneAccountIdsMigrateNow.entrySet()) {
+             migratePendingPhoneAccountHandles(set.getKey(), set.getValue(), db);
+         }
+     }
+ 
++    /** Entries with an ID that is not a string cannot be migrated, so they are not pending. */
++    private void clearPendingStatusOfNonStringIds(SQLiteDatabase db) {
++        ContentValues values = new ContentValues();
++        values.put(PENDING_STATUS_FIELDS[mType], 0);
++        String selection = PENDING_STATUS_FIELDS[mType] + " = 1 AND "
++                + PHONE_ACCOUNT_ID_FIELDS[mType] + " IS NOT NULL AND typeof("
++                + PHONE_ACCOUNT_ID_FIELDS[mType] + ") != 'text'";
++        db.beginTransaction();
++        try {
++            int count = db.update(TABLES[mType], values, selection, null);
++            Log.w(TAGS[mType], "clearPendingStatusOfNonStringIds count: " + count);
++            db.setTransactionSuccessful();
++        } finally {
++            db.endTransaction();
++        }
++    }
++
+     // Return a subId that maps to the given iccId, or null if the subId is not available.
+     private String getSubIdForIccId(String iccId, List<SubscriptionInfo> subscriptionInfoList) {
+         for (SubscriptionInfo subscriptionInfo : subscriptionInfoList) {
+diff --git a/tests/src/com/android/providers/contacts/CallLogProviderTest.java b/tests/src/com/android/providers/contacts/CallLogProviderTest.java
+index 26e760d9aef1ff43204396c8ffbab6bd77b0ef9b..10aa29606bcfbe88790b71bcd67cc19873c68327 100644
+--- a/tests/src/com/android/providers/contacts/CallLogProviderTest.java
++++ b/tests/src/com/android/providers/contacts/CallLogProviderTest.java
+@@ -286,6 +286,26 @@ public class CallLogProviderTest extends BaseContactsProvider2Test {
+     }
+ 
+ 
++    public void testMigrateIccIdToSubId_nonStringId_isSkipped() {
++        when(mSubscriptionManager.getAllSubscriptionInfoList()).thenReturn(new ArrayList<>());
++        CallLogDatabaseHelper helper = getMockCallLogDatabaseHelper(
++                "testMigrateIccIdToSubIdNonStringId.db");
++        PhoneAccountHandleMigrationUtils utils = helper.getPhoneAccountHandleMigrationUtils();
++        SQLiteDatabase db = helper.getWritableDatabase();
++        ContentValues values = new ContentValues();
++        values.put(Calls.PHONE_ACCOUNT_ID, new byte[] {1, 2, 3});
++        values.put(Calls.IS_PHONE_ACCOUNT_MIGRATION_PENDING, 1);
++        long id = db.insert(CallLogDatabaseHelper.Tables.CALLS, null, values);
++
++        utils.migrateIccIdToSubId(db);
++
++        assertEquals(0, DatabaseUtils.longForQuery(db, "select "
++                + Calls.IS_PHONE_ACCOUNT_MIGRATION_PENDING + " from "
++                + CallLogDatabaseHelper.Tables.CALLS + " where " + Calls._ID + " = " + id, null));
++        // The other entries are still pending.
++        assertTrue(utils.isPhoneAccountMigrationPending());
++    }
++
+     public void testPhoneAccountHandleMigrationInitiation() throws Exception {
+         CallLogDatabaseHelper originalCallLogDatabaseHelper
+                 = mCallLogProvider.getCallLogDatabaseHelperForTest();

@@ -1,0 +1,66 @@
+diff --git a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+index 06c2356aef5ab24cd75fbefa18691d2c627fbeb8..307cb78ff45f1b6463767e95787761c8ddabb117 100644
+--- a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
++++ b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+@@ -1567,13 +1567,13 @@ public class BackgroundActivityStartController {
+     };
+ 
+     private final BalExemptionCheck mCheckCallerNonActivityTop = state -> {
+-        // Allows if the UID process state is at the top and the app is not yet hosting any
++        // Allows if the state of the calling process is at the top and it is not yet hosting any
+         // activities. This is possible if the application starts an activity within its
+         // `Application#onCreate` method when the process started, identifying a visible activity
+         // from that app is not possible because the application process has not yet fully attached.
+         if (state.mCallerApp != null && !state.mCallerApp.hasActivities()
+-                && state.mCallingUidProcState == PROCESS_STATE_TOP) {
+-            return new BalVerdict(BAL_ALLOW_FOREGROUND, "callingUid is the current top");
++                && state.mCallerApp.getCurrentProcState() == PROCESS_STATE_TOP) {
++            return new BalVerdict(BAL_ALLOW_FOREGROUND, "callerApp is the current top");
+         }
+         return BalVerdict.BLOCK;
+     };
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
+index 2d5ea557754a16b42733e27565f245b3e304d633..945282224f7d15f651149b6ba048376738500cc2 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
+@@ -16,6 +16,7 @@
+ 
+ package com.android.server.wm;
+ 
++import static android.app.ActivityManager.PROCESS_STATE_CACHED_EMPTY;
+ import static android.app.ActivityManager.PROCESS_STATE_PERSISTENT_UI;
+ import static android.app.ActivityManager.PROCESS_STATE_TOP;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+@@ -323,7 +324,7 @@ public class BackgroundActivityStartControllerExemptionTests {
+         when(mVisibleActivityProcessTracker.hasVisibleNotPinnedActivity(eq(callingUid)))
+                 .thenReturn(false);
+         when(mService.getBalAppSwitchesState()).thenReturn(APP_SWITCH_ALLOW);
+-        mActiveUids.onUidActive(callingUid, PROCESS_STATE_TOP);
++        when(mCallerApp.getCurrentProcState()).thenReturn(PROCESS_STATE_TOP);
+ 
+         // prepare call
+         PendingIntentRecord originatingPendingIntent = null;
+@@ -350,6 +351,23 @@ public class BackgroundActivityStartControllerExemptionTests {
+                 BAL_ALLOW_FOREGROUND);
+     }
+ 
++    @Test
++    public void testCaller_otherProcessOfUidIsTop_blocked() {
++        when(mService.getBalAppSwitchesState()).thenReturn(APP_SWITCH_ALLOW);
++        // The uid is at the top because of another process
++        mActiveUids.onUidActive(REGULAR_UID_1, PROCESS_STATE_TOP);
++        when(mCallerApp.getCurrentProcState()).thenReturn(PROCESS_STATE_CACHED_EMPTY);
++
++        BackgroundActivityStartController.BalState balState = mController.new BalState(
++                REGULAR_UID_1, REGULAR_PID_1, REGULAR_PACKAGE_1, REGULAR_UID_2, REGULAR_PID_2,
++                mCallerApp, null /* originatingPendingIntent */,
++                false /* allowBalExemptionForSystemProcess */, mResultRecord, TEST_INTENT,
++                mCheckedOptions);
++
++        assertThat(mController.checkBackgroundActivityStartAllowedByCaller(balState).getCode())
++                .isEqualTo(BAL_BLOCK);
++    }
++
+     @Test
+     public void testCaller_appHasVisiblePinnedWindow() {
+         int callingUid = REGULAR_UID_1;

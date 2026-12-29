@@ -1,0 +1,420 @@
+diff --git a/libs/gui/BLASTBufferQueue.cpp b/libs/gui/BLASTBufferQueue.cpp
+index 3560d1f11783d3c5c87c86f8e47a44285a638fd6..3b8034342f9661d3281e0ec732f188bd6cb5cf6b 100644
+--- a/libs/gui/BLASTBufferQueue.cpp
++++ b/libs/gui/BLASTBufferQueue.cpp
+@@ -20,7 +20,10 @@
+ #define ATRACE_TAG ATRACE_TAG_GRAPHICS
+ //#define LOG_NDEBUG 0
+ 
++#include <unistd.h>
++
+ #include <atomic>
++#include <optional>
+ 
+ #include <com_android_graphics_libgui_flags.h>
+ #include <cutils/atomic.h>
+@@ -38,12 +41,20 @@
+ #include <gui/FrameRateUtils.h>
+ #include <gui/GLConsumer.h>
+ #include <gui/IProducerListener.h>
++#include <gui/LayerStatePermissions.h>
+ #include <gui/Surface.h>
+ #include <gui/TraceUtils.h>
+ #include <utils/Errors.h>
+ #include <utils/Singleton.h>
+ #include <utils/Trace.h>
+ 
++#include <binder/IPCThreadState.h>
++#include <binder/IServiceManager.h>
++#ifndef __ANDROID_VNDK__
++#include <binder/PermissionCache.h>
++#endif // __ANDROID_VNDK__
++
++#include <private/android_filesystem_config.h>
+ #include <private/gui/ComposerService.h>
+ #include <private/gui/ComposerServiceAIDL.h>
+ 
+@@ -249,6 +260,71 @@ BLASTBufferQueue::BLASTBufferQueue(const std::string& name, bool updateDestinati
+     mName = name + "#" + std::to_string(mState.producerId);
+ }
+ 
++namespace {
++
++struct CallerIdentity {
++    pid_t pid;
++    uid_t uid;
++};
++
++// Set while this thread handles a binder call from another process.
++thread_local std::optional<CallerIdentity> sRemoteCaller;
++
++// A permission check blocks until the permission service is available, so look for it first.
++bool canQueryPermissionService() {
++    static std::atomic<bool> sFound = false;
++    if (sFound) {
++        return true;
++    }
++    const sp<IServiceManager> serviceManager = defaultServiceManager();
++    if (serviceManager == nullptr ||
++        serviceManager->checkService(String16("permission")) == nullptr) {
++        return false;
++    }
++    sFound = true;
++    return true;
++}
++
++uint32_t getCallerPermissions(const CallerIdentity& caller) {
++    // These callers do not need the permission service.
++    const bool isSystemCaller =
++            caller.uid == AID_ROOT || caller.uid == AID_SYSTEM || caller.uid == AID_GRAPHICS;
++    if (!isSystemCaller && !canQueryPermissionService()) {
++        return 0;
++    }
++    return LayerStatePermissions::getTransactionPermissions(caller.pid,
++                                                            static_cast<int>(caller.uid));
++}
++
++bool mayUseEarlyWakeup([[maybe_unused]] const CallerIdentity& caller, uint32_t permissions) {
++    if (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) {
++        return true;
++    }
++#ifndef __ANDROID_VNDK__
++    static const String16 sWakeupSurfaceFlinger("android.permission.WAKEUP_SURFACE_FLINGER");
++    return canQueryPermissionService() &&
++            PermissionCache::checkPermission(sWakeupSurfaceFlinger, caller.pid, caller.uid);
++#else
++    return false;
++#endif // __ANDROID_VNDK__
++}
++
++} // namespace
++
++status_t BLASTBufferQueue::onTransact(uint32_t code, const Parcel& data, Parcel* reply,
++                                      uint32_t flags) {
++    const IPCThreadState* ipc = IPCThreadState::self();
++    const std::optional<CallerIdentity> previousCaller = sRemoteCaller;
++    if (ipc->getCallingPid() != getpid()) {
++        sRemoteCaller = CallerIdentity{ipc->getCallingPid(), ipc->getCallingUid()};
++    } else {
++        sRemoteCaller = std::nullopt;
++    }
++    const status_t status = BnBLASTBufferQueue::onTransact(code, data, reply, flags);
++    sRemoteCaller = previousCaller;
++    return status;
++}
++
+ // AIDL interface methods
+ binder::Status BLASTBufferQueue::syncNextTransaction(
+         bool acquireSingleBuffer, const sp<gui::ITransactionReadyCallback>& callback,
+@@ -265,6 +341,14 @@ binder::Status BLASTBufferQueue::syncNextTransaction(
+ 
+ binder::Status BLASTBufferQueue::mergeWithNextTransaction(
+         SurfaceComposerClient::Transaction* transaction) {
++    if (sRemoteCaller) {
++        const uint32_t permissions = getCallerPermissions(*sRemoteCaller);
++        const bool allowEarlyWakeup =
++                transaction->hasEarlyWakeup() && mayUseEarlyWakeup(*sRemoteCaller, permissions);
++        transaction->sanitizeForCrossProcessMerge(permissions, allowEarlyWakeup,
++                                                  /*releaseStrippedBuffers=*/true,
++                                                  /*allowOwnBinders=*/false);
++    }
+     return forwardOrExecute(
+             [&](const sp<gui::IBLASTBufferQueue>& remote) {
+                 return remote->mergeWithNextTransaction(transaction);
+@@ -343,6 +427,13 @@ status_t BLASTBufferQueue::setAsRemoteFor(const sp<gui::IBLASTBufferQueue>& host
+         mHostBBQ = host;
+         mState = state;
+ 
++        if (IInterface::asBinder(host)->localBinder() == nullptr && mState.syncTransaction) {
++            mState.syncTransaction->sanitizeForCrossProcessMerge(/*permissions=*/0,
++                                                                 /*allowEarlyWakeup=*/false,
++                                                                 /*releaseStrippedBuffers=*/false,
++                                                                 /*allowOwnBinders=*/true);
++        }
++
+         mState.producerId += 1;
+         sNextId = mState.producerId + 1;
+         std::string name = String8(mState.name).c_str();
+diff --git a/libs/gui/SurfaceComposerClient.cpp b/libs/gui/SurfaceComposerClient.cpp
+index 84be4dcf68d03152756b862608b2c016a25fc48b..706b267e0d56eb65e354064a1a9aadbebe164193 100644
+--- a/libs/gui/SurfaceComposerClient.cpp
++++ b/libs/gui/SurfaceComposerClient.cpp
+@@ -872,6 +872,121 @@ void SurfaceComposerClient::Transaction::sanitize(int pid, int uid) {
+     mState.sanitize(permissions);
+ }
+ 
++bool SurfaceComposerClient::Transaction::hasEarlyWakeup() const {
++    return (mState.mFlags &
++            (ISurfaceComposer::eEarlyWakeupStart | ISurfaceComposer::eEarlyWakeupEnd)) != 0 ||
++            !mState.mEarlyWakeupInfos.empty();
++}
++
++namespace {
++
++// Drops the release callback targets that are local to this process, except for binderToKeep.
++void clearLocalReleaseBinders(BufferData& bufferData, const sp<IBinder>& binderToKeep) {
++    const sp<IBinder> listenerBinder = IInterface::asBinder(bufferData.releaseBufferListener);
++    if (bufferData.releaseBufferEndpoint != nullptr &&
++        bufferData.releaseBufferEndpoint->localBinder() != nullptr &&
++        bufferData.releaseBufferEndpoint != binderToKeep) {
++        bufferData.releaseBufferEndpoint = nullptr;
++    }
++    if (listenerBinder != nullptr && listenerBinder->localBinder() != nullptr &&
++        !(listenerBinder == binderToKeep && bufferData.releaseBufferEndpoint == binderToKeep)) {
++        bufferData.releaseBufferListener = nullptr;
++    }
++}
++
++} // namespace
++
++void SurfaceComposerClient::Transaction::sanitizeForCrossProcessMerge(uint32_t permissions,
++                                                                      bool allowEarlyWakeup,
++                                                                      bool releaseStrippedBuffers,
++                                                                      bool allowOwnBinders) {
++    std::erase_if(mState.mScreenCaptureRequests, [](const auto& request) {
++        const sp<IBinder> binder = IInterface::asBinder(request.listener);
++        return binder == nullptr || binder->localBinder() != nullptr;
++    });
++
++    mState.sanitize(permissions);
++
++    if (!allowEarlyWakeup) {
++        mState.mFlags &= ~static_cast<uint32_t>(ISurfaceComposer::eEarlyWakeupStart |
++                                                ISurfaceComposer::eEarlyWakeupEnd);
++        mState.mEarlyWakeupInfos.clear();
++    }
++
++    // The sender can only name a binder of this process by sending back one that it received.
++    const sp<IBinder> ownBinder =
++            IInterface::asBinder(TransactionCompletedListener::getIInstance());
++    const auto isInvalid = [&](const sp<IBinder>& binder) {
++        if (binder == nullptr) {
++            return true;
++        }
++        return binder->localBinder() != nullptr && !(allowOwnBinders && binder == ownBinder);
++    };
++
++    std::vector<sp<ITransactionCompletedListener>> invalidListeners;
++    for (const auto& [listener, callbackInfo] : mListenerCallbacks) {
++        if (isInvalid(IInterface::asBinder(listener))) {
++            invalidListeners.push_back(listener);
++        }
++    }
++    for (const auto& listener : invalidListeners) {
++        mListenerCallbacks.erase(listener);
++    }
++
++    size_t strippedBuffers = 0;
++    for (auto& composerState : mState.mComposerStates) {
++        layer_state_t& s = composerState.state;
++
++        std::erase_if(s.listeners, [&](const ListenerCallbacks& callbacks) {
++            return isInvalid(callbacks.transactionCompletedListener);
++        });
++        if (s.listeners.empty()) {
++            s.what &= ~layer_state_t::eHasListenerCallbacksChanged;
++        }
++
++        if (s.what & layer_state_t::eTrustedPresentationInfoChanged) {
++            const sp<IBinder> binder =
++                    IInterface::asBinder(s.trustedPresentationListener.getCallback());
++            if (binder != nullptr && isInvalid(binder)) {
++                s.what &= ~layer_state_t::eTrustedPresentationInfoChanged;
++                s.trustedPresentationListener.clear();
++            }
++        }
++
++        if (s.what & layer_state_t::eBufferChanged) {
++            bool isInvalidBuffer = true;
++            if (s.bufferData) {
++                const sp<IBinder> token = s.bufferData->cachedBuffer.token.promote();
++                if (s.bufferData->flags.test(BufferData::BufferDataChange::cachedBufferChanged)) {
++                    isInvalidBuffer = isInvalid(token);
++                } else {
++                    // A buffer without a cache entry is only valid if it carries nothing.
++                    isInvalidBuffer = s.bufferData->buffer != nullptr || token != nullptr;
++                }
++                const bool keepOwnBinder =
++                        !isInvalidBuffer && allowOwnBinders && token == ownBinder;
++                clearLocalReleaseBinders(*s.bufferData,
++                                         keepOwnBinder ? ownBinder : sp<IBinder>());
++            }
++            if (isInvalidBuffer) {
++                if (releaseStrippedBuffers && s.bufferData) {
++                    releaseBufferIfOverwriting(s);
++                }
++                s.what &= ~layer_state_t::eBufferChanged;
++                s.bufferData = nullptr;
++                strippedBuffers++;
++            }
++        }
++    }
++    if (strippedBuffers > 0) {
++        ALOGW("Stripped %zu invalid buffer(s) from cross-process transaction", strippedBuffers);
++    }
++
++    std::erase_if(mState.mUncacheBuffers, [&](const client_cache_t& uncacheBuffer) {
++        return isInvalid(uncacheBuffer.token.promote());
++    });
++}
++
+ std::unique_ptr<SurfaceComposerClient::Transaction>
+ SurfaceComposerClient::Transaction::createFromParcelWithoutPresence(const Parcel* parcel) {
+     auto transaction = std::make_unique<Transaction>();
+diff --git a/libs/gui/include/gui/BLASTBufferQueue.h b/libs/gui/include/gui/BLASTBufferQueue.h
+index cd1103872979c180ebe1b493d99577c0a24b5d14..51d32188c40f733f946b4720ca2cb3e53f3fd274 100644
+--- a/libs/gui/include/gui/BLASTBufferQueue.h
++++ b/libs/gui/include/gui/BLASTBufferQueue.h
+@@ -172,6 +172,9 @@ public:
+     std::function<void(const nsecs_t)> getWaitForBufferReleaseCallback() const
+             EXCLUDES(mWaitForBufferReleaseMutex);
+ 
++    status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply,
++                        uint32_t flags = 0) override;
++
+     // Methods from IBLASTBufferQueue
+     binder::Status syncNextTransaction(bool acquireSingleBuffer,
+                                        const sp<gui::ITransactionReadyCallback>& callback,
+diff --git a/libs/gui/include/gui/SurfaceComposerClient.h b/libs/gui/include/gui/SurfaceComposerClient.h
+index bf2be3b78003d3298c5fb563f782efb467532578..837a343e9974c96029272437a06d0c571b8bec1f 100644
+--- a/libs/gui/include/gui/SurfaceComposerClient.h
++++ b/libs/gui/include/gui/SurfaceComposerClient.h
+@@ -1012,6 +1012,19 @@ public:
+          */
+         void sanitize(int pid, int uid);
+ 
++        bool hasEarlyWakeup() const;
++
++        /**
++         * Strip everything from a transaction of another process that the sender may not merge
++         * into a transaction of this process. This covers permissioned requests, early wakeups
++         * and binders that are local to this process.
++         *
++         * If releaseStrippedBuffers is set, the owner of a stripped buffer gets a release
++         * callback. If allowOwnBinders is set, the transaction listener of this process is kept.
++         */
++        void sanitizeForCrossProcessMerge(uint32_t permissions, bool allowEarlyWakeup,
++                                          bool releaseStrippedBuffers, bool allowOwnBinders);
++
+         static sp<IBinder> getDefaultApplyToken();
+         static void setDefaultApplyToken(sp<IBinder> applyToken);
+ 
+diff --git a/libs/gui/tests/BLASTBufferQueue_test.cpp b/libs/gui/tests/BLASTBufferQueue_test.cpp
+index cc191631c67a2c82d87f87d835f869bbbddfc0cc..572d079e0978b3f33adf40f2123374f93b6890b9 100644
+--- a/libs/gui/tests/BLASTBufferQueue_test.cpp
++++ b/libs/gui/tests/BLASTBufferQueue_test.cpp
+@@ -141,6 +141,22 @@ private:
+     std::function<void(const Transaction&)> mCallback;
+ };
+ 
++class BLASTBufferQueueTestHelper {
++public:
++    static TransactionState& getState(Transaction& t) { return t.mState; }
++    static size_t getListenerCount(const Transaction& t) { return t.mListenerCallbacks.size(); }
++    static std::optional<Transaction> getSyncTransaction(const sp<BLASTBufferQueue>& bbq) {
++        std::scoped_lock lock(bbq->mMutex);
++        return bbq->mState.syncTransaction;
++    }
++};
++
++// Behaves like the proxy of a BBQ that lives in another process.
++class RemoteMockIBLASTBufferQueue : public gui::MockIBLASTBufferQueue {
++public:
++    BBinder* localBinder() override { return nullptr; }
++};
++
+ class BLASTBufferQueueHelper {
+ public:
+     BLASTBufferQueueHelper(const sp<SurfaceControl>& sc, int width, int height) {
+@@ -2227,6 +2243,91 @@ TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_HostError) {
+ 
+     ASSERT_EQ(NO_INIT, bbq->setAsRemoteFor(mockHost));
+ }
++
++TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_SanitizesRemoteSyncTransaction) {
++    gui::BLASTBufferQueueState state;
++    state.syncTransaction.emplace();
++    state.syncTransaction->setEarlyWakeupStart({});
++
++    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
++    auto mockHost = sp<RemoteMockIBLASTBufferQueue>::make();
++    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
++            .WillOnce(testing::DoAll(testing::SetArgPointee<1>(state),
++                                     testing::Return(binder::Status::ok())));
++    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost));
++
++    auto syncTransaction = BLASTBufferQueueTestHelper::getSyncTransaction(bbq);
++    ASSERT_TRUE(syncTransaction.has_value());
++    EXPECT_FALSE(syncTransaction->hasEarlyWakeup());
++}
++
++TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_KeepsLocalSyncTransaction) {
++    gui::BLASTBufferQueueState state;
++    state.syncTransaction.emplace();
++    state.syncTransaction->setEarlyWakeupStart({});
++
++    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
++    auto mockHost = sp<gui::MockIBLASTBufferQueue>::make();
++    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
++            .WillOnce(testing::DoAll(testing::SetArgPointee<1>(state),
++                                     testing::Return(binder::Status::ok())));
++    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost));
++
++    auto syncTransaction = BLASTBufferQueueTestHelper::getSyncTransaction(bbq);
++    ASSERT_TRUE(syncTransaction.has_value());
++    EXPECT_TRUE(syncTransaction->hasEarlyWakeup());
++}
++
++TEST_F(BLASTBufferQueueTest, SanitizeForCrossProcessMerge_DropsLocalBinders) {
++    const sp<IBinder> localToken = sp<BBinder>::make();
++    const sp<IBinder> remoteToken =
++            IInterface::asBinder(ComposerServiceAIDL::getComposerService());
++    ASSERT_EQ(nullptr, remoteToken->localBinder());
++
++    Transaction t;
++    t.setEarlyWakeupStart({});
++    t.setBuffer(mSurfaceControl,
++                sp<GraphicBuffer>::make(1u, 1u, PIXEL_FORMAT_RGBA_8888, 1u,
++                                        GraphicBuffer::USAGE_SW_WRITE_OFTEN, "test"));
++    TransactionState& state = BLASTBufferQueueTestHelper::getState(t);
++    state.mUncacheBuffers.push_back({.token = localToken, .id = 1});
++    state.mUncacheBuffers.push_back({.token = remoteToken, .id = 2});
++
++    t.sanitizeForCrossProcessMerge(/*permissions=*/0, /*allowEarlyWakeup=*/false,
++                                   /*releaseStrippedBuffers=*/false, /*allowOwnBinders=*/false);
++
++    EXPECT_FALSE(t.hasEarlyWakeup());
++    EXPECT_EQ(0u, BLASTBufferQueueTestHelper::getListenerCount(t));
++    ASSERT_EQ(1u, state.mUncacheBuffers.size());
++    EXPECT_EQ(2u, state.mUncacheBuffers[0].id);
++    ASSERT_EQ(1u, state.mComposerStates.size());
++    EXPECT_FALSE((state.mComposerStates[0].state.what & layer_state_t::eBufferChanged).any());
++    EXPECT_EQ(nullptr, state.mComposerStates[0].state.bufferData);
++}
++
++TEST_F(BLASTBufferQueueTest, SanitizeForCrossProcessMerge_KeepsOwnBindersAndAllowedWakeup) {
++    const sp<IBinder> ownToken =
++            IInterface::asBinder(TransactionCompletedListener::getIInstance());
++    const sp<IBinder> localToken = sp<BBinder>::make();
++
++    Transaction t;
++    t.addTransactionCompletedCallback([](void*, nsecs_t, const sp<Fence>&,
++                                         const std::vector<SurfaceControlStats>&) {},
++                                      nullptr);
++    t.setEarlyWakeupStart({});
++    TransactionState& state = BLASTBufferQueueTestHelper::getState(t);
++    state.mUncacheBuffers.push_back({.token = localToken, .id = 1});
++    state.mUncacheBuffers.push_back({.token = ownToken, .id = 2});
++
++    t.sanitizeForCrossProcessMerge(/*permissions=*/0, /*allowEarlyWakeup=*/true,
++                                   /*releaseStrippedBuffers=*/false, /*allowOwnBinders=*/true);
++
++    EXPECT_TRUE(t.hasEarlyWakeup());
++    EXPECT_EQ(1u, BLASTBufferQueueTestHelper::getListenerCount(t));
++    ASSERT_EQ(1u, state.mUncacheBuffers.size());
++    EXPECT_EQ(2u, state.mUncacheBuffers[0].id);
++}
++
+ TEST_F(BLASTBufferQueueTest, FifoLatestReadySyncDeadlock) {
+     BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+     sp<IGraphicBufferProducer> igbProducer;

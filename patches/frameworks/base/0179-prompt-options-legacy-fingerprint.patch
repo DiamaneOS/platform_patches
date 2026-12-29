@@ -1,0 +1,72 @@
+diff --git a/core/java/android/hardware/biometrics/PromptInfo.java b/core/java/android/hardware/biometrics/PromptInfo.java
+index ef0fa65c74336614fe04d66cd875c4d1ba0191ec..40102bab9d2063ba67bea725a0739e077698eb11 100644
+--- a/core/java/android/hardware/biometrics/PromptInfo.java
++++ b/core/java/android/hardware/biometrics/PromptInfo.java
+@@ -181,15 +181,8 @@ public class PromptInfo implements Parcelable {
+ 
+     // LINT.IfChange
+     public boolean requiresTestOrInternalPermission() {
+-        if (mIsForLegacyFingerprintManager
+-                && mAllowedSensorIds.size() == 1
+-                && !mAllowBackgroundAuthentication) {
+-            return false;
+-        } else if (!mAllowedSensorIds.isEmpty()) {
+-            return true;
+-        } else if (mAllowBackgroundAuthentication) {
+-            return true;
+-        } else if (mIsForLegacyFingerprintManager) {
++        // These options always need the permission, also for the legacy fingerprint manager.
++        if (mAllowBackgroundAuthentication) {
+             return true;
+         } else if (mIgnoreEnrollmentState) {
+             return true;
+@@ -199,7 +192,10 @@ public class PromptInfo implements Parcelable {
+                 || mClassNameIfItIsConfirmDeviceCredentialActivity != null) {
+             return true;
+         }
+-        return false;
++        if (mIsForLegacyFingerprintManager && mAllowedSensorIds.size() == 1) {
++            return false;
++        }
++        return !mAllowedSensorIds.isEmpty() || mIsForLegacyFingerprintManager;
+     }
+ 
+     public boolean requiresInternalPermission() {
+diff --git a/core/tests/coretests/src/android/hardware/biometrics/BiometricPromptTest.java b/core/tests/coretests/src/android/hardware/biometrics/BiometricPromptTest.java
+index 975ca001c1e392f05c51a3408e4d8a06b296148e..807bf0f408e2c6a70ffb3b8461382140f0adfccb 100644
+--- a/core/tests/coretests/src/android/hardware/biometrics/BiometricPromptTest.java
++++ b/core/tests/coretests/src/android/hardware/biometrics/BiometricPromptTest.java
+@@ -147,6 +147,33 @@ public class BiometricPromptTest {
+         when(mContext.getPackageName()).thenReturn("BiometricPromptTest");
+     }
+ 
++    @Test
++    public void legacyFingerprintManagerPrompt_needsPermissionOnlyForInternalOptions() {
++        assertThat(legacyFingerprintManagerPrompt().requiresTestOrInternalPermission()).isFalse();
++
++        final PromptInfo background = legacyFingerprintManagerPrompt();
++        background.setAllowBackgroundAuthentication(true);
++        assertThat(background.requiresTestOrInternalPermission()).isTrue();
++
++        final PromptInfo ignoreEnrollment = legacyFingerprintManagerPrompt();
++        ignoreEnrollment.setIgnoreEnrollmentState(true);
++        assertThat(ignoreEnrollment.requiresTestOrInternalPermission()).isTrue();
++
++        final PromptInfo emergencyCall = legacyFingerprintManagerPrompt();
++        emergencyCall.setShowEmergencyCallButton(true);
++        assertThat(emergencyCall.requiresTestOrInternalPermission()).isTrue();
++
++        final PromptInfo deviceCredentialClass = legacyFingerprintManagerPrompt();
++        deviceCredentialClass.setClassNameIfItIsConfirmDeviceCredentialActivity("class");
++        assertThat(deviceCredentialClass.requiresTestOrInternalPermission()).isTrue();
++    }
++
++    private static PromptInfo legacyFingerprintManagerPrompt() {
++        final PromptInfo promptInfo = new PromptInfo();
++        promptInfo.setIsForLegacyFingerprintManager(0 /* sensorId */);
++        return promptInfo;
++    }
++
+     @Test
+     public void testCancellationAfterAuthenticationFailed() throws RemoteException {
+         ArgumentCaptor<IBiometricServiceReceiver> biometricServiceReceiverCaptor =

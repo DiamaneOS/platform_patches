@@ -1,0 +1,67 @@
+diff --git a/android/app/src/com/android/bluetooth/hfp/HeadsetService.java b/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
+index 209b08b385ec61be2a881997ea2b50ddf7f520b3..94993768f04df1486d21e2f774d39273947e0fe7 100644
+--- a/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
++++ b/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
+@@ -17,6 +17,7 @@
+ package com.android.bluetooth.hfp;
+ 
+ import static android.Manifest.permission.BLUETOOTH_CONNECT;
++import static android.bluetooth.BluetoothDevice.BOND_BONDED;
+ import static android.bluetooth.BluetoothProfile.CONNECTION_POLICY_ALLOWED;
+ import static android.bluetooth.BluetoothProfile.CONNECTION_POLICY_FORBIDDEN;
+ import static android.bluetooth.BluetoothProfile.CONNECTION_POLICY_UNKNOWN;
+@@ -2628,6 +2629,11 @@ public class HeadsetService extends ConnectableProfile {
+             Log.w(TAG, "okToAcceptConnection: return false as quiet mode enabled");
+             return false;
+         }
++        int bondState = getAdapterService().getBondState(device);
++        if (bondState != BOND_BONDED) {
++            Log.w(TAG, "okToAcceptConnection: return false, bondState=" + bondState);
++            return false;
++        }
+         // Check connection policy and accept or reject the connection.
+         int connectionPolicy = getConnectionPolicy(device);
+         if (connectionPolicy != CONNECTION_POLICY_UNKNOWN
+diff --git a/android/app/tests/unit/src/com/android/bluetooth/hfp/HeadsetServiceTest.java b/android/app/tests/unit/src/com/android/bluetooth/hfp/HeadsetServiceTest.java
+index 017f432bd09417fd8bee14621447ccaa77c94470..7c8aaf54d45e223b6ad540db212383575731907b 100644
+--- a/android/app/tests/unit/src/com/android/bluetooth/hfp/HeadsetServiceTest.java
++++ b/android/app/tests/unit/src/com/android/bluetooth/hfp/HeadsetServiceTest.java
+@@ -220,19 +220,19 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
+         int badPriorityValue = 1024;
+         int badBondState = 42;
+         testOkToAcceptConnectionCase(
+-                mCurrentDevice, BluetoothDevice.BOND_NONE, CONNECTION_POLICY_UNKNOWN, true);
++                mCurrentDevice, BluetoothDevice.BOND_NONE, CONNECTION_POLICY_UNKNOWN, false);
+         testOkToAcceptConnectionCase(
+                 mCurrentDevice, BluetoothDevice.BOND_NONE, CONNECTION_POLICY_FORBIDDEN, false);
+         testOkToAcceptConnectionCase(
+-                mCurrentDevice, BluetoothDevice.BOND_NONE, CONNECTION_POLICY_ALLOWED, true);
++                mCurrentDevice, BluetoothDevice.BOND_NONE, CONNECTION_POLICY_ALLOWED, false);
+         testOkToAcceptConnectionCase(
+                 mCurrentDevice, BluetoothDevice.BOND_NONE, badPriorityValue, false);
+         testOkToAcceptConnectionCase(
+-                mCurrentDevice, BluetoothDevice.BOND_BONDING, CONNECTION_POLICY_UNKNOWN, true);
++                mCurrentDevice, BluetoothDevice.BOND_BONDING, CONNECTION_POLICY_UNKNOWN, false);
+         testOkToAcceptConnectionCase(
+                 mCurrentDevice, BluetoothDevice.BOND_BONDING, CONNECTION_POLICY_FORBIDDEN, false);
+         testOkToAcceptConnectionCase(
+-                mCurrentDevice, BluetoothDevice.BOND_BONDING, CONNECTION_POLICY_ALLOWED, true);
++                mCurrentDevice, BluetoothDevice.BOND_BONDING, CONNECTION_POLICY_ALLOWED, false);
+         testOkToAcceptConnectionCase(
+                 mCurrentDevice, BluetoothDevice.BOND_BONDING, badPriorityValue, false);
+         testOkToAcceptConnectionCase(
+@@ -243,10 +243,12 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
+                 mCurrentDevice, BluetoothDevice.BOND_BONDED, CONNECTION_POLICY_ALLOWED, true);
+         testOkToAcceptConnectionCase(
+                 mCurrentDevice, BluetoothDevice.BOND_BONDED, badPriorityValue, false);
+-        testOkToAcceptConnectionCase(mCurrentDevice, badBondState, CONNECTION_POLICY_UNKNOWN, true);
++        testOkToAcceptConnectionCase(
++                mCurrentDevice, badBondState, CONNECTION_POLICY_UNKNOWN, false);
+         testOkToAcceptConnectionCase(
+                 mCurrentDevice, badBondState, CONNECTION_POLICY_FORBIDDEN, false);
+-        testOkToAcceptConnectionCase(mCurrentDevice, badBondState, CONNECTION_POLICY_ALLOWED, true);
++        testOkToAcceptConnectionCase(
++                mCurrentDevice, badBondState, CONNECTION_POLICY_ALLOWED, false);
+         testOkToAcceptConnectionCase(mCurrentDevice, badBondState, badPriorityValue, false);
+     }
+ 

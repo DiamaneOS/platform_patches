@@ -1,0 +1,434 @@
+diff --git a/services/core/java/com/android/server/pm/PackageInstallerSession.java b/services/core/java/com/android/server/pm/PackageInstallerSession.java
+index e550906ccb05cfb38d552c1b5a3154a730781f25..bed54bbf8007c1b7396407ca2f5d38fcc2bb428d 100644
+--- a/services/core/java/com/android/server/pm/PackageInstallerSession.java
++++ b/services/core/java/com/android/server/pm/PackageInstallerSession.java
+@@ -155,12 +155,14 @@ import android.os.Binder;
+ import android.os.Build;
+ import android.os.Build.VERSION_CODES;
+ import android.os.Bundle;
++import android.os.CancellationSignal;
+ import android.os.Environment;
+ import android.os.FileBridge;
+ import android.os.FileUtils;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.os.Message;
++import android.os.OperationCanceledException;
+ import android.os.ParcelFileDescriptor;
+ import android.os.ParcelableException;
+ import android.os.PersistableBundle;
+@@ -241,6 +243,8 @@ import java.io.FileNotFoundException;
+ import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.io.UncheckedIOException;
++import java.lang.annotation.Retention;
++import java.lang.annotation.RetentionPolicy;
+ import java.nio.file.Files;
+ import java.nio.file.NoSuchFileException;
+ import java.nio.file.Path;
+@@ -586,6 +590,9 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+     private final ArrayList<RevocableFileDescriptor> mFds = new ArrayList<>();
+     @GuardedBy("mLock")
+     private final ArrayList<FileBridge> mBridges = new ArrayList<>();
++    /** One signal for each running copy from a descriptor that the caller passed in. */
++    @GuardedBy("mLock")
++    private final ArrayList<CancellationSignal> mActiveReverseCopySignals = new ArrayList<>();
+ 
+     @GuardedBy("mLock")
+     private IntentSender mRemoteStatusReceiver;
+@@ -914,7 +921,22 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+      * for DataLoaders with deferred processing.
+      */
+     private volatile boolean mDestroyed = false;
+-    private volatile boolean mDataLoaderFinished = false;
++    private volatile @DataLoaderState int mDataLoaderState = DATA_LOADER_STATE_PENDING;
++
++    /** The data loader still has to prepare the image. Only this state accepts data. */
++    private static final int DATA_LOADER_STATE_PENDING = 0;
++    private static final int DATA_LOADER_STATE_READY = 1;
++    private static final int DATA_LOADER_STATE_FAILED = 2;
++    private static final int DATA_LOADER_STATE_DESTROYED = 3;
++
++    @IntDef(prefix = {"DATA_LOADER_STATE_"}, value = {
++            DATA_LOADER_STATE_PENDING,
++            DATA_LOADER_STATE_READY,
++            DATA_LOADER_STATE_FAILED,
++            DATA_LOADER_STATE_DESTROYED,
++    })
++    @Retention(RetentionPolicy.SOURCE)
++    private @interface DataLoaderState {}
+ 
+     @GuardedBy("mLock")
+     private IncrementalFileStorages mIncrementalFileStorages;
+@@ -1524,7 +1546,8 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                     createdMillis, updatedMillis, committedMillis, stageDir, stageCid,
+                     clientProgress, progress,
+                     isCommitted(), isPreapprovalRequested(), mSealed, mPermissionsManuallyAccepted,
+-                    mStageDirInUse, isDestroyed(), mFds.size(), mBridges.size(),
++                    mStageDirInUse, isDestroyed(),
++                    mFds.size() + mActiveReverseCopySignals.size(), mBridges.size(),
+                     mFinalStatus, mFinalMessage, params, mParentSessionId,
+                     getChildSessionIdsLocked(), mSessionApplied, mSessionFailed,
+                     mSessionReady, mSessionErrorCode, mSessionErrorMessage,
+@@ -2301,6 +2324,8 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+         try {
+             assertCanWrite(fd != null);
+             doWriteInternal(name, offsetBytes, lengthBytes, fd);
++        } catch (OperationCanceledException e) {
++            throw ExceptionUtils.wrap(new IOException(e));
+         } catch (IOException e) {
+             throw ExceptionUtils.wrap(e);
+         } finally {
+@@ -2358,31 +2383,44 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+         return fd.getRevocableFileDescriptor();
+     }
+ 
+-    private ParcelFileDescriptor doWriteInternal(String name, long offsetBytes, long lengthBytes,
++    @VisibleForTesting
++    ParcelFileDescriptor doWriteInternal(String name, long offsetBytes, long lengthBytes,
+             @Nullable ParcelFileDescriptor incomingFd) throws IOException {
+         // Quick validity check of state, and allocate a pipe for ourselves. We
+         // then do heavy disk allocation outside the lock, but this open pipe
+         // will block any attempted install transitions.
+-        final RevocableFileDescriptor fd;
+-        final FileBridge bridge;
+-        mLock.lock();
+-        try {
+-            if (PackageInstaller.ENABLE_REVOCABLE_FD) {
+-                fd = new RevocableFileDescriptor();
+-                bridge = null;
+-                mFds.add(fd);
+-            } else {
+-                fd = null;
+-                bridge = new FileBridge();
+-                mBridges.add(bridge);
+-            }
+-        } finally {
+-            mLock.unlock();
+-        }
+-
++        RevocableFileDescriptor fd = null;
++        FileBridge bridge = null;
++        CancellationSignal copySignal = null;
+         ParcelFileDescriptor targetPfd = null;
+         boolean handedOff = false;
+         try {
++            mLock.lock();
++            try {
++                // Check the state together with the registration of the write, so that no write
++                // can start after the session was sealed or its image was reported as ready.
++                if (isDataLoaderInstallation() && !APP_METADATA_FILE_NAME.equals(name)) {
++                    assertPreparedAndNotCommittedOrDestroyedLocked("doWriteInternal");
++                    if (mDataLoaderState != DATA_LOADER_STATE_PENDING) {
++                        throw new SecurityException("Cannot write data: DataLoader is finished");
++                    }
++                } else {
++                    assertPreparedAndNotSealedLocked("doWriteInternal");
++                }
++                if (incomingFd != null) {
++                    copySignal = new CancellationSignal();
++                    mActiveReverseCopySignals.add(copySignal);
++                } else if (PackageInstaller.ENABLE_REVOCABLE_FD) {
++                    fd = new RevocableFileDescriptor();
++                    mFds.add(fd);
++                } else {
++                    bridge = new FileBridge();
++                    mBridges.add(bridge);
++                }
++            } finally {
++                mLock.unlock();
++            }
++
+             // Use installer provided name for now; we always rename later
+             if (!FileUtils.isValidExtFilename(name)) {
+                 throw new IllegalArgumentException("Invalid name: " + name);
+@@ -2418,11 +2456,12 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+             if (incomingFd != null) {
+                 // In "reverse" mode, we're streaming data ourselves from the
+                 // incoming FD, which means we never have to hand out our
+-                // sensitive internal FD. We still rely on a "bridge" being
+-                // inserted above to hold the session active.
++                // sensitive internal FD. The signal registered above holds
++                // the session active and stops the copy with the session.
++                copySignal.throwIfCanceled();
+                 final Int64Ref last = new Int64Ref(0);
+                 FileUtils.copy(incomingFd.getFileDescriptor(), targetPfd.getFileDescriptor(),
+-                        lengthBytes, null, Runnable::run,
++                        lengthBytes, copySignal, Runnable::run,
+                         (long progress) -> {
+                             if (params.sizeBytes > 0) {
+                                 final long delta = progress - last.value;
+@@ -2433,6 +2472,7 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                                 }
+                             }
+                         });
++                copySignal.throwIfCanceled();
+                 return null;
+             } else if (PackageInstaller.ENABLE_REVOCABLE_FD) {
+                 ParcelFileDescriptor result = createRevocableFdInternal(fd, targetPfd);
+@@ -2450,14 +2490,19 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+         } finally {
+             if (!handedOff) {
+                 IoUtils.closeQuietly(targetPfd);
++                IoUtils.closeQuietly(incomingFd);
+                 // Reverse writes and failed setup never hand the client end
+                 // to a caller. Close it too, and release the session blocker.
+                 mLock.lock();
+                 try {
+-                    if (PackageInstaller.ENABLE_REVOCABLE_FD) {
++                    if (copySignal != null) {
++                        mActiveReverseCopySignals.remove(copySignal);
++                    }
++                    if (fd != null) {
+                         fd.revoke();
+                         mFds.remove(fd);
+-                    } else {
++                    }
++                    if (bridge != null) {
+                         IoUtils.closeQuietly(bridge.getClientSocket());
+                         bridge.forceClose();
+                         mBridges.remove(bridge);
+@@ -2559,6 +2604,16 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                 throw new SecurityException("Files still open");
+             }
+         }
++        if (!mActiveReverseCopySignals.isEmpty()) {
++            throw new SecurityException("Files still open");
++        }
++    }
++
++    @GuardedBy("mLock")
++    private void cancelActiveReverseCopyWritesLocked() {
++        for (CancellationSignal signal : mActiveReverseCopySignals) {
++            signal.cancel();
++        }
+     }
+ 
+     @Override
+@@ -2752,6 +2807,8 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+             }
+             try {
+                 doWriteInternal(name, offsetBytes, lengthBytes, incomingFd);
++            } catch (OperationCanceledException e) {
++                throw ExceptionUtils.wrap(new IOException(e));
+             } catch (IOException e) {
+                 throw ExceptionUtils.wrap(e);
+             }
+@@ -2903,6 +2960,18 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                         return false;
+                     }
+ 
++                    if (isDataLoaderInstallation() && !isIncrementalInstallation()) {
++                        // The files are validated from here on, so they must not change anymore.
++                        try {
++                            assertNoWriteFileTransfersOpenLocked();
++                        } catch (SecurityException e) {
++                            cancelActiveReverseCopyWritesLocked();
++                            throw new PackageManagerException(INSTALL_FAILED_SESSION_INVALID,
++                                    "DataLoader reported image ready while a write was still in"
++                                            + " progress", e);
++                        }
++                    }
++
+                     if (isApexSession()) {
+                         validateApexInstallLocked();
+                     } else {
+@@ -3004,6 +3073,15 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+     }
+ 
+     private void onSessionValidationFailure(int error, String detailMessage) {
++        mLock.lock();
++        try {
++            if (mDestroyed || mFinalStatus != 0) {
++                // The session has already finished.
++                return;
++            }
++        } finally {
++            mLock.unlock();
++        }
+         // Session is sealed but could not be validated, we need to destroy it.
+         destroyInternal("Failed to validate session, error: " + error + ", " + detailMessage);
+         // Dispatch message to remove session from PackageInstallerService.
+@@ -6203,7 +6281,14 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+         if (!isDataLoaderInstallation()) {
+             return true;
+         }
+-        if (mDataLoaderFinished) {
++        if (mDestroyed || mDataLoaderState == DATA_LOADER_STATE_DESTROYED) {
++            throw new PackageManagerException(INSTALL_FAILED_INTERNAL_ERROR, "Session destroyed");
++        }
++        if (mDataLoaderState == DATA_LOADER_STATE_FAILED) {
++            throw new PackageManagerException(INSTALL_FAILED_MEDIA_UNAVAILABLE,
++                    "DataLoader failed");
++        }
++        if (mDataLoaderState == DATA_LOADER_STATE_READY) {
+             return true;
+         }
+ 
+@@ -6236,7 +6321,7 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                         return;
+                 }
+ 
+-                if (mDestroyed || mDataLoaderFinished) {
++                if (mDestroyed || mDataLoaderState != DATA_LOADER_STATE_PENDING) {
+                     switch (status) {
+                         case IDataLoaderStatusListener.DATA_LOADER_UNRECOVERABLE:
+                             if (systemDataLoader) {
+@@ -6275,7 +6360,15 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                             break;
+                         }
+                         case IDataLoaderStatusListener.DATA_LOADER_IMAGE_READY: {
+-                            mDataLoaderFinished = true;
++                            mLock.lock();
++                            try {
++                                if (mDestroyed || mDataLoaderState != DATA_LOADER_STATE_PENDING) {
++                                    return;
++                                }
++                                mDataLoaderState = DATA_LOADER_STATE_READY;
++                            } finally {
++                                mLock.unlock();
++                            }
+                             if (hasParentSessionId()) {
+                                 mSessionProvider.getSession(
+                                         getParentSessionId()).dispatchSessionSealed();
+@@ -6288,7 +6381,15 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                             break;
+                         }
+                         case IDataLoaderStatusListener.DATA_LOADER_IMAGE_NOT_READY: {
+-                            mDataLoaderFinished = true;
++                            mLock.lock();
++                            try {
++                                if (mDestroyed || mDataLoaderState != DATA_LOADER_STATE_PENDING) {
++                                    return;
++                                }
++                                mDataLoaderState = DATA_LOADER_STATE_FAILED;
++                            } finally {
++                                mLock.unlock();
++                            }
+                             dispatchSessionValidationFailure(INSTALL_FAILED_MEDIA_UNAVAILABLE,
+                                     "Failed to prepare image.");
+                             if (manualStartAndDestroy) {
+@@ -6307,8 +6408,26 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                                     "DataLoader reported unrecoverable failure.");
+                     }
+                 } catch (PackageManagerException e) {
+-                    mDataLoaderFinished = true;
+-                    dispatchSessionValidationFailure(e.error, ExceptionUtils.getCompleteMessage(e));
++                    final boolean finished;
++                    mLock.lock();
++                    try {
++                        finished = mDestroyed || mDataLoaderState != DATA_LOADER_STATE_PENDING;
++                        if (!finished) {
++                            mDataLoaderState = DATA_LOADER_STATE_FAILED;
++                        }
++                    } finally {
++                        mLock.unlock();
++                    }
++                    if (!finished) {
++                        dispatchSessionValidationFailure(e.error,
++                                ExceptionUtils.getCompleteMessage(e));
++                    } else if (status == IDataLoaderStatusListener.DATA_LOADER_UNRECOVERABLE
++                            && systemDataLoader) {
++                        onSystemDataLoaderUnrecoverable();
++                    } else {
++                        Slog.w(TAG, "Ignoring DataLoader exception after session finished "
++                                + "(sessionId=" + sessionId + ", status=" + status + ")", e);
++                    }
+                 } catch (RemoteException e) {
+                     // In case of streaming failure we don't want to fail or commit the session.
+                     // Just return from this method and allow caller to commit again.
+@@ -6330,7 +6449,7 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+             final IStorageHealthListener healthListener = new IStorageHealthListener.Stub() {
+                 @Override
+                 public void onHealthStatus(int storageId, int status) {
+-                    if (mDestroyed || mDataLoaderFinished) {
++                    if (mDestroyed || mDataLoaderState != DATA_LOADER_STATE_PENDING) {
+                         return;
+                     }
+ 
+@@ -6346,7 +6465,15 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+                             // fallthrough
+                         case IStorageHealthListener.HEALTH_STATUS_UNHEALTHY:
+                             // Even ADB installation can't wait for missing pages for too long.
+-                            mDataLoaderFinished = true;
++                            mLock.lock();
++                            try {
++                                if (mDestroyed || mDataLoaderState != DATA_LOADER_STATE_PENDING) {
++                                    return;
++                                }
++                                mDataLoaderState = DATA_LOADER_STATE_FAILED;
++                            } finally {
++                                mLock.unlock();
++                            }
+                             dispatchSessionValidationFailure(INSTALL_FAILED_MEDIA_UNAVAILABLE,
+                                     "Image is missing pages required for installation.");
+                             break;
+@@ -7038,6 +7165,7 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+         mLock.lock();
+         try {
+             mSealed = true;
++            mDataLoaderState = DATA_LOADER_STATE_DESTROYED;
+             if (!params.isStaged) {
+                 mDestroyed = true;
+             }
+@@ -7048,6 +7176,7 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+             for (FileBridge bridge : mBridges) {
+                 bridge.forceClose();
+             }
++            cancelActiveReverseCopyWritesLocked();
+             incrementalFileStorages = mIncrementalFileStorages;
+             mIncrementalFileStorages = null;
+         } finally {
+@@ -7123,6 +7252,7 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+         pw.printPair("mDestroyed", mDestroyed);
+         pw.printPair("mFds", mFds.size());
+         pw.printPair("mBridges", mBridges.size());
++        pw.printPair("mActiveReverseCopySignals", mActiveReverseCopySignals.size());
+         pw.printPair("mFinalStatus", mFinalStatus);
+         pw.printPair("mFinalMessage", mFinalMessage);
+         pw.printPair("params.isMultiPackage", params.isMultiPackage);
+diff --git a/services/tests/PackageManagerServiceTests/server/src/com/android/server/pm/PackageInstallerSessionTest.kt b/services/tests/PackageManagerServiceTests/server/src/com/android/server/pm/PackageInstallerSessionTest.kt
+index 9070d23fecc35a6ce9f13b9be39bc7be1ca7fca0..a67f0b5e2e1c6198ab7962d075e53569ece65edb 100644
+--- a/services/tests/PackageManagerServiceTests/server/src/com/android/server/pm/PackageInstallerSessionTest.kt
++++ b/services/tests/PackageManagerServiceTests/server/src/com/android/server/pm/PackageInstallerSessionTest.kt
+@@ -15,7 +15,9 @@
+  */
+ package com.android.server.pm
+ 
++import android.content.ComponentName
+ import android.content.Context
++import android.content.pm.DataLoaderParams
+ import android.content.pm.Flags
+ import android.content.pm.PackageInstaller
+ import android.content.pm.PackageInstaller.DEVELOPER_VERIFICATION_POLICY_BLOCK_FAIL_CLOSED
+@@ -439,6 +441,30 @@ class PackageInstallerSessionTest {
+         }
+     }
+ 
++    @Test
++    fun doWriteInternal_dataLoaderFinished_rejectsWriteAndClosesIncomingDescriptor() {
++        val session = createSession()
++        session.params.dataLoaderParams = DataLoaderParams.forStreaming(
++            ComponentName("com.example.loader", "com.example.loader.Loader"), ""
++        )
++        PackageInstallerSession::class.java.getDeclaredField("mDataLoaderState")
++            .apply { isAccessible = true }.setInt(session, 1 /* DATA_LOADER_STATE_READY */)
++        val incoming = ParcelFileDescriptor.open(
++            mTemporaryFolder.newFile("payload"), ParcelFileDescriptor.MODE_READ_ONLY
++        )
++        val descriptor = incoming.fileDescriptor
++        try {
++            val e = assertThrows(SecurityException::class.java) {
++                session.doWriteInternal("base.apk", 0, 1, incoming)
++            }
++            assertThat(e).hasMessageThat().contains("DataLoader is finished")
++            assertThat(descriptor.valid()).isFalse()
++            assertThat(File(mTmpDir, "base.apk").exists()).isFalse()
++        } finally {
++            incoming.close()
++        }
++    }
++
+     @Test
+     fun openWrite_clientCanWriteSyncAndResumeAtOffset() {
+         val client = PackageInstaller.Session(createSession(

@@ -1,0 +1,76 @@
+diff --git a/services/core/java/com/android/server/TelephonyRegistry.java b/services/core/java/com/android/server/TelephonyRegistry.java
+index 149cdbf06216d24183487a0355a968d5208fd1a8..58fb3ae07d0c812e99edc54689cac555d737e80b 100644
+--- a/services/core/java/com/android/server/TelephonyRegistry.java
++++ b/services/core/java/com/android/server/TelephonyRegistry.java
+@@ -319,6 +319,13 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
+             return Binder.withCleanCallingIdentity(() -> CompatChanges.isChangeEnabled(
+                     DISPLAY_INFO_NR_ADVANCED_SUPPORTED, packageName, userHandle));
+         }
++
++        /**
++         * @return Whether this is a debuggable build.
++         */
++        public boolean isDebuggableBuild() {
++            return Build.IS_DEBUGGABLE;
++        }
+     }
+ 
+     private final Context mContext;
+@@ -4404,7 +4411,10 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
+                 pw.println("mDataEnabledReason=" + mDataEnabledReason[i]);
+                 pw.println("mAllowedNetworkTypeReason=" + mAllowedNetworkTypeReason[i]);
+                 pw.println("mAllowedNetworkTypeValue=" + mAllowedNetworkTypeValue[i]);
+-                pw.println("mPhysicalChannelConfigs=" + mPhysicalChannelConfigs.get(i));
++                pw.println("mPhysicalChannelConfigs="
++                        + (mConfigurationProvider.isDebuggableBuild()
++                                ? mPhysicalChannelConfigs.get(i)
++                                : getLocationSanitizedConfigs(mPhysicalChannelConfigs.get(i))));
+                 pw.println("mLinkCapacityEstimateList=" + mLinkCapacityEstimateLists.get(i));
+                 pw.println("mECBMReason=" + mECBMReason[i]);
+                 pw.println("mECBMDuration=" + mECBMDuration[i]);
+diff --git a/telephony/java/android/telephony/PhysicalChannelConfig.java b/telephony/java/android/telephony/PhysicalChannelConfig.java
+index f714d12212f6931980ea9e2b9c6f76b613d3199f..96bf6006dc8e511771f7cf668e962aa4e800ae59 100644
+--- a/telephony/java/android/telephony/PhysicalChannelConfig.java
++++ b/telephony/java/android/telephony/PhysicalChannelConfig.java
+@@ -20,10 +20,13 @@ import android.annotation.Hide;
+ import android.annotation.IntDef;
+ import android.annotation.IntRange;
+ import android.annotation.NonNull;
++import android.os.Build;
+ import android.os.Parcel;
+ import android.os.Parcelable;
+ import android.telephony.Annotation.NetworkType;
+ 
++import com.android.telephony.Rlog;
++
+ import java.lang.annotation.Retention;
+ import java.lang.annotation.RetentionPolicy;
+ import java.util.Arrays;
+@@ -493,6 +496,17 @@ public final class PhysicalChannelConfig implements Parcelable {
+ 
+     @Override
+     public String toString() {
++        return toString(Build.IS_DEBUGGABLE);
++    }
++
++    /**
++     * Returns the string form of this config.
++     *
++     * @param showLocationInfo whether the physical cell id is shown as is
++     */
++    @Hide
++    @NonNull
++    public String toString(boolean showLocationInfo) {
+         return new StringBuilder()
+                 .append("{mConnectionStatus=")
+                 .append(getConnectionStatusString())
+@@ -511,7 +525,8 @@ public final class PhysicalChannelConfig implements Parcelable {
+                 .append(",mContextIds=")
+                 .append(Arrays.toString(mContextIds))
+                 .append(",mPhysicalCellId=")
+-                .append(mPhysicalCellId)
++                .append(mPhysicalCellId == PHYSICAL_CELL_ID_UNKNOWN
++                        ? mPhysicalCellId : Rlog.pii(showLocationInfo, mPhysicalCellId))
+                 .append(",mBand=")
+                 .append(mBand)
+                 .append(",mDownlinkFrequency=")

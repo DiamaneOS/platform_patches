@@ -1,0 +1,74 @@
+diff --git a/src/com/android/server/telecom/PhoneStateBroadcaster.java b/src/com/android/server/telecom/PhoneStateBroadcaster.java
+index ad694be0db722df8343dd5e68ce1b4e236f0260d..2413c12fb8ac5b96ddbfd13161ef4fa7bd30aae2 100644
+--- a/src/com/android/server/telecom/PhoneStateBroadcaster.java
++++ b/src/com/android/server/telecom/PhoneStateBroadcaster.java
+@@ -19,6 +19,7 @@ package com.android.server.telecom;
+ import android.annotation.SuppressLint;
+ import android.content.pm.PackageManager;
+ import android.telecom.Log;
++import android.telecom.PhoneAccount;
+ import android.telephony.PhoneNumberUtils;
+ import android.telephony.SubscriptionInfo;
+ import android.telephony.SubscriptionManager;
+@@ -79,10 +80,23 @@ public final class PhoneStateBroadcaster extends CallsManagerListenerBase {
+         updateStates(call);
+ 
+         if (call.isEmergencyCall() && !call.isIncoming()) {
++            if (isSelfManaged(call)) {
++                Log.w(this, "onCallAdded: not reporting self-managed call as outgoing emergency "
++                        + "call: %s", call);
++                return;
++            }
+             sendOutgoingEmergencyCallEvent(call);
+         }
+     }
+ 
++    private static boolean isSelfManaged(Call call) {
++        if (call.isSelfManaged() || call.isTransactionalCall()) {
++            return true;
++        }
++        PhoneAccount phoneAccount = call.getPhoneAccountFromHandle();
++        return phoneAccount != null && phoneAccount.isSelfManaged();
++    }
++
+     @Override
+     public void onCallRemoved(Call call) {
+         if (call.isExternalCall()) {
+diff --git a/tests/src/com/android/server/telecom/tests/PhoneStateBroadcasterTest.java b/tests/src/com/android/server/telecom/tests/PhoneStateBroadcasterTest.java
+index 5372faf28c12a65f60fd9a3d925c6bf06ff75fd9..730017da909ca4861a1e9bc88e750082ba36b978 100644
+--- a/tests/src/com/android/server/telecom/tests/PhoneStateBroadcasterTest.java
++++ b/tests/src/com/android/server/telecom/tests/PhoneStateBroadcasterTest.java
+@@ -124,4 +124,33 @@ public class PhoneStateBroadcasterTest extends TelecomTestCase {
+                         eq(SubscriptionManager.INVALID_SUBSCRIPTION_ID),
+                         any(EmergencyNumber.class));
+     }
++
++    /**
++     * Tests that a self-managed call to an emergency number is not reported as an outgoing
++     * emergency call.
++     */
++    @Test
++    public void testNoOutgoingEmergencyCallNotificationForSelfManagedCall() {
++        CallsManager cm = mock(CallsManager.class);
++        when(cm.getContext()).thenReturn(mContext);
++        Map<Integer, List<EmergencyNumber>> nums = new ArrayMap<Integer, List<EmergencyNumber>>();
++        nums.put(SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
++                Arrays.asList(new EmergencyNumber("911", "US", null, 0, Collections.EMPTY_LIST,
++                        0, 0)));
++        when(mComponentContextFixture.getTelephonyManager().getEmergencyNumberList())
++                .thenReturn(nums);
++        PhoneStateBroadcaster psb = new PhoneStateBroadcaster(cm,
++                mock(com.android.internal.telephony.flags.FeatureFlags.class));
++
++        Call call = mock(Call.class);
++        when(call.isEmergencyCall()).thenReturn(true);
++        when(call.isSelfManaged()).thenReturn(true);
++        when(call.getHandle()).thenReturn(Uri.parse("tel:911"));
++        when(call.getTargetPhoneAccount()).thenReturn(new PhoneAccountHandle(
++                ComponentName.unflattenFromString("foo/bar"), "90210"));
++
++        psb.onCallAdded(call);
++        verify(mComponentContextFixture.getTelephonyRegistryManager(), never())
++                .notifyOutgoingEmergencyCall(anyInt(), anyInt(), any(EmergencyNumber.class));
++    }
+ }

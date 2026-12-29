@@ -1,0 +1,1436 @@
+diff --git a/src/com/android/server/telecom/InCallController.java b/src/com/android/server/telecom/InCallController.java
+index 1cd1b20c0b363638e60b83b9726c4bd77ea57350..93eb8074d2ea49a185d8acc92fad663779bb5a5c 100644
+--- a/src/com/android/server/telecom/InCallController.java
++++ b/src/com/android/server/telecom/InCallController.java
+@@ -85,7 +85,6 @@ import java.util.concurrent.TimeUnit;
+ import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.stream.Collectors;
+ import java.util.stream.IntStream;
+-import java.util.stream.Stream;
+ 
+ /**
+  * Binds to {@link IInCallService} and provides the service to {@link CallsManager} through which it
+@@ -313,20 +312,45 @@ public class InCallController extends CallsManagerListenerBase implements
+         //does not match what we want to use for bindAsUser
+         private UserHandle mUserHandleToUseForBinding;
+ 
++        // The user this connection was asked to bind as, which does not change after a bind.
++        private final UserHandle mRequestedBindingUser;
++
++        // The user of the call that this connection was last bound for.
++        protected UserHandle mBoundForUser;
++
+         public InCallServiceBindingConnection(InCallServiceInfo info) {
+-            mInCallServiceInfo = info;
+-            mUserHandleToUseForBinding = null;
++            this(info, null /* userHandleToUseForBinding */);
+         }
+ 
+         public InCallServiceBindingConnection(InCallServiceInfo info,
+                 UserHandle userHandleToUseForBinding) {
+             mInCallServiceInfo = info;
++            mRequestedBindingUser = userHandleToUseForBinding;
+             mUserHandleToUseForBinding = userHandleToUseForBinding;
+         }
+ 
++        /**
++         * @return the user this connection was bound for, or the user of its call if it was never
++         * bound.
++         */
++        protected UserHandle getBoundUser() {
++            return mBoundForUser != null ? mBoundForUser : getUserFromCall(mCall);
++        }
++
+         @Override
+         public int connect(Call call) {
+-            UserHandle userFromCall = getUserFromCall(call);
++            UserHandle userFromCall = getBoundUserForCall(call);
++            if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++                Log.w(this, "connect: refusing to bind %s for non-current user %s",
++                        mInCallServiceInfo, userFromCall);
++                return CONNECTION_FAILED;
++            }
++            if (mIsConnected && mBoundForUser != null
++                    && !isUserCurrentOrCurrentProfile(mBoundForUser)) {
++                Log.w(this, "connect: disconnecting stale binding %s for non-current user %s",
++                        mInCallServiceInfo, mBoundForUser);
++                disconnectBinding();
++            }
+ 
+             if (mIsConnected) {
+                 Log.addEvent(call, LogUtils.Events.INFO, "Already connected, ignoring request: "
+@@ -379,15 +403,6 @@ public class InCallController extends CallsManagerListenerBase implements
+                         call.getTargetPhoneAccount());
+             }
+ 
+-            Log.i(this, "Attempting to bind to InCall %s, with %s", mInCallServiceInfo, intent);
+-            if (mInCallServiceInfo.mType == IN_CALL_SERVICE_TYPE_DEFAULT_DIALER_UI ||
+-                mInCallServiceInfo.mType == IN_CALL_SERVICE_TYPE_SYSTEM_UI) {
+-                // Cache this call for dialer ICS as binding is taking time
+-                setPendingCall(call);
+-            }
+-
+-            mIsConnected = true;
+-            mInCallServiceInfo.setBindingStartTime(mClockProxy.elapsedRealtime());
+             boolean isManagedProfile = UserUtil.isManagedProfile(mContext,
+                     userFromCall);
+             // Note that UserHandle.CURRENT fails to capture the work profile, so we need to handle
+@@ -399,22 +414,47 @@ public class InCallController extends CallsManagerListenerBase implements
+             if ((mInCallServiceInfo.mType == IN_CALL_SERVICE_TYPE_NON_UI
+                     || mInCallServiceInfo.mType == IN_CALL_SERVICE_TYPE_CAR_MODE_UI
+                     || mInCallServiceInfo.mType == IN_CALL_SERVICE_TYPE_BLUETOOTH) && (
+-                    mUserHandleToUseForBinding != null)) {
++                    mRequestedBindingUser != null)) {
+                 //guarding change for non-UI/carmode-UI services which may not be present for
+                 // work profile.
+                 //In this case, we use the parent user handle. (This also seems to be more
+                 // accurate that USER_CURRENT since we queried/discovered the packages using the
+                 // parent handle)
+                 if (mInCallServiceInfo.hasCrossUserOrProfilePermission()) {
+-                    userToBind = mUserHandleToUseForBinding;
++                    userToBind = mRequestedBindingUser;
++                } else if (!Objects.equals(mRequestedBindingUser, userFromCall)
++                        && (mInCallServiceInfo.mType != IN_CALL_SERVICE_TYPE_CAR_MODE_UI
++                                || isManagedProfile)) {
++                    Log.w(this, "Aborting bind: service does not have INTERACT_ACROSS_PROFILES or "
++                            + "INTERACT_ACROSS_USERS permission for cross-user component: %s",
++                            mInCallServiceInfo.getComponentName());
++                    mIsConnected = false;
++                    return CONNECTION_FAILED;
+                 } else {
+                     Log.i(this,
+                             "service does not have INTERACT_ACROSS_PROFILES or "
+                                     + "INTERACT_ACROSS_USERS permission");
+                 }
+             }
++            if (userToBind == null || (!userToBind.equals(UserHandle.CURRENT)
++                    && !isUserCurrentOrCurrentProfile(userToBind))) {
++                Log.w(this, "connect: refusing to bind %s for non-current target user %s",
++                        mInCallServiceInfo, userToBind);
++                return CONNECTION_FAILED;
++            }
++
++            Log.i(this, "Attempting to bind to InCall %s, with %s", mInCallServiceInfo, intent);
++            if (mInCallServiceInfo.mType == IN_CALL_SERVICE_TYPE_DEFAULT_DIALER_UI ||
++                mInCallServiceInfo.mType == IN_CALL_SERVICE_TYPE_SYSTEM_UI) {
++                // Cache this call for dialer ICS as binding is taking time
++                setPendingCall(call);
++            }
++
++            mIsConnected = true;
++            mInCallServiceInfo.setBindingStartTime(mClockProxy.elapsedRealtime());
+             // Used for referencing what user we used to bind to the given ICS.
+             mUserHandleToUseForBinding = userToBind;
++            mBoundForUser = userFromCall;
+             Log.i(this, "using user id: %s for binding. User from Call is: %s", userToBind,
+                     userFromCall);
+             if (!mContext.bindServiceAsUser(intent, mServiceConnection,
+@@ -440,8 +480,12 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+         @Override
+         public void disconnect() {
++            disconnectBinding();
++        }
++
++        private void disconnectBinding() {
+             if (mIsConnected) {
+-                UserHandle userFromCall = getUserFromCall(mCall);
++                UserHandle userFromCall = getBoundUser();
+                 mInCallServiceInfo.setDisconnectTime(mClockProxy.elapsedRealtime());
+                 Log.i(InCallController.this, "ICSBC#disconnect: unbinding after %s ms;"
+                                 + "%s. isCrashed: %s", mInCallServiceInfo.mDisconnectTime
+@@ -485,22 +529,31 @@ public class InCallController extends CallsManagerListenerBase implements
+         }
+ 
+         protected void onConnected(IBinder service) {
++            UserHandle userFromCall = getBoundUser();
+             boolean shouldRemainConnected =
+-                    InCallController.this.onConnected(mInCallServiceInfo, service,
+-                            getUserFromCall(mCall));
++                    InCallController.this.onConnected(mInCallServiceInfo, service, userFromCall);
+             if (!shouldRemainConnected) {
+                 // Sometimes we can opt to disconnect for certain reasons, like if the
+                 // InCallService rejected our initialization step, or the calls went away
+                 // in the time it took us to bind to the InCallService. In such cases, we go
+                 // ahead and disconnect ourselves.
+                 disconnect();
++                if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++                    cleanupNonCurrentBinding(this, mInCallServiceInfo, userFromCall);
++                }
+             }
+         }
+ 
+         protected void onDisconnected() {
+             boolean shouldReconnect = mIsConnected;
+-            InCallController.this.onDisconnected(mInCallServiceInfo, getUserFromCall(mCall));
++            UserHandle userFromCall = getBoundUser();
++            InCallController.this.onDisconnected(mInCallServiceInfo, userFromCall);
+             disconnect();  // Unbind explicitly if we get disconnected.
++            if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++                // Do not reconnect to a service of a user that is no longer in the foreground.
++                cleanupNonCurrentBinding(this, mInCallServiceInfo, userFromCall);
++                return;
++            }
+             if (mListener != null) {
+                 mListener.onDisconnect(InCallServiceBindingConnection.this, mCall);
+             }
+@@ -559,6 +612,12 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+         @Override
+         public int connect(Call call) {
++            UserHandle userFromCall = getBoundUserForCall(call);
++            if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++                Log.w(this, "connect: refusing emergency ICS bind for non-current user %s",
++                        userFromCall);
++                return CONNECTION_FAILED;
++            }
+             mIsConnected = true;
+             if (mIsProxying) {
+                 int result = mSubConnection.connect(call);
+@@ -569,7 +628,6 @@ public class InCallController extends CallsManagerListenerBase implements
+                 // Could not connect to child, stop proxying.
+                 mIsProxying = false;
+             }
+-            UserHandle userFromCall = getUserFromCall(call);
+             mEmergencyCallHelper.maybeGrantTemporaryLocationPermission(call,
+                     userFromCall);
+ 
+@@ -592,8 +650,12 @@ public class InCallController extends CallsManagerListenerBase implements
+             if (mIsProxying) {
+                 mSubConnection.disconnect();
+             } else {
++                UserHandle boundUser = getBoundUser();
+                 super.disconnect();
+-                mEmergencyCallHelper.maybeRevokeTemporaryLocationPermission();
++                if (isUserCurrentOrCurrentProfile(boundUser)
++                        || !mCallsManager.isInEmergencyCall()) {
++                    mEmergencyCallHelper.maybeRevokeTemporaryLocationPermission();
++                }
+             }
+             mIsConnected = false;
+         }
+@@ -619,9 +681,10 @@ public class InCallController extends CallsManagerListenerBase implements
+             // Save this here because super.onDisconnected() could force us to explicitly
+             // disconnect() as a cleanup step and that sets mIsConnected to false.
+             boolean shouldReconnect = mIsConnected;
++            UserHandle boundUser = getBoundUser();
+             super.onDisconnected();
+             // We just disconnected.  Check if we are expected to be connected, and reconnect.
+-            if (shouldReconnect && !mIsProxying) {
++            if (shouldReconnect && !mIsProxying && isUserCurrentOrCurrentProfile(boundUser)) {
+                 connect(mCall);  // reconnect
+             }
+         }
+@@ -699,6 +762,8 @@ public class InCallController extends CallsManagerListenerBase implements
+          * @param isCarMode {@code true} if device is in car mode, {@code false} otherwise.
+          */
+         public synchronized void chooseInitialInCallService(boolean isCarMode) {
++            // Without a car mode service there is nothing to switch to.
++            isCarMode = isCarMode && mCarModeConnection != null;
+             Log.i(this, "chooseInitialInCallService: " + mIsCarMode + " => " + isCarMode);
+             if (isCarMode != mIsCarMode) {
+                 mIsCarMode = isCarMode;
+@@ -706,9 +771,9 @@ public class InCallController extends CallsManagerListenerBase implements
+                 if (newConnection != mCurrentConnection) {
+                     if (mIsConnected) {
+                         mCurrentConnection.disconnect();
++                        int result = newConnection.connect(null);
++                        mIsConnected = result == CONNECTION_SUCCEEDED;
+                     }
+-                    int result = newConnection.connect(null);
+-                    mIsConnected = result == CONNECTION_SUCCEEDED;
+                     mCurrentConnection = newConnection;
+                 }
+             }
+@@ -722,6 +787,10 @@ public class InCallController extends CallsManagerListenerBase implements
+          */
+         public synchronized void disableCarMode() {
+             mIsCarMode = false;
++            mCarModeConnection = null;
++            if (Objects.equals(mCurrentConnection, mDialerConnection)) {
++                return;
++            }
+             if (mIsConnected) {
+                 mCurrentConnection.disconnect();
+             }
+@@ -771,7 +840,7 @@ public class InCallController extends CallsManagerListenerBase implements
+         }
+ 
+         @Override
+-        public int connect(Call call) {
++        public synchronized int connect(Call call) {
+             if (mIsConnected) {
+                 Log.i(this, "already connected");
+                 return CONNECTION_SUCCEEDED;
+@@ -781,6 +850,16 @@ public class InCallController extends CallsManagerListenerBase implements
+                     mIsConnected = result == CONNECTION_SUCCEEDED;
+                     return result;
+                 }
++                if (mIsCarMode && mCurrentConnection == mCarModeConnection
++                        && mDialerConnection != null) {
++                    Log.w(this, "Failed to connect to car mode ICS; falling back to dialer");
++                    mIsCarMode = false;
++                    mCarModeConnection = null;
++                    mCurrentConnection = mDialerConnection;
++                    result = mCurrentConnection.connect(call);
++                    mIsConnected = result == CONNECTION_SUCCEEDED;
++                    return result;
++                }
+             }
+ 
+             return CONNECTION_FAILED;
+@@ -895,15 +974,17 @@ public class InCallController extends CallsManagerListenerBase implements
+             pw.decreaseIndent();
+         }
+ 
+-        public void addConnections(List<InCallServiceBindingConnection> newConnections) {
++        void addConnections(List<InCallServiceBindingConnection> newConnections,
++                UserHandle userHandle) {
+             // connect() needs to be called with a Call object. Since we're in the middle of any
+-            // possible number of calls right now, choose an arbitrary one from the ones that
++            // possible number of calls right now, choose one of the user from the ones that
+             // InCallController is tracking.
+-            if (mCallIdMapper.getCalls().isEmpty()) {
+-                Log.w(InCallController.this, "No calls tracked while adding new NonUi incall");
++            Call callToConnectWith = findCallForUser(userHandle);
++            if (callToConnectWith == null) {
++                Log.w(InCallController.this,
++                        "No tracked call for user %s while adding new NonUi incall", userHandle);
+                 return;
+             }
+-            Call callToConnectWith = mCallIdMapper.getCalls().iterator().next();
+             for (InCallServiceBindingConnection newConnection : newConnections) {
+                 // Ensure we track the new sub-connection so that when we later disconnect we will
+                 // be able to disconnect it.
+@@ -1113,12 +1194,14 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+             serviceInfoListForUser
+                     .stream()
+-                    .map(InCallServiceBindingConnection::new)
++                    .map((serviceInfo) -> new InCallServiceBindingConnection(serviceInfo,
++                            userHandle))
+                     .collect(Collectors.toCollection(() -> result));
+ 
+             serviceInfoListForParent
+                     .stream()
+                     .filter((e) -> !(serviceInfoListForUser.contains(e)))
++                    .filter(InCallServiceInfo::hasCrossUserOrProfilePermission)
+                     .map((serviceinfo) -> new InCallServiceBindingConnection(serviceinfo,
+                             parentUserHandle))
+                     .collect(Collectors.toCollection(() -> result));
+@@ -1136,6 +1219,11 @@ public class InCallController extends CallsManagerListenerBase implements
+                         int uid = intent.getIntExtra(Intent.EXTRA_UID, 0);
+                         String changedPackage = intent.getData().getSchemeSpecificPart();
+                         UserHandle userHandle = UserHandle.getUserHandleForUid(uid);
++                        if (!isUserCurrentOrCurrentProfile(userHandle)) {
++                            Log.w(this, "mPackageChangedReceiver: ignoring non-current user %s",
++                                    userHandle);
++                            return;
++                        }
+                         boolean isManagedProfile = um.isManagedProfile(userHandle.getIdentifier());
+ 
+                         /*
+@@ -1157,6 +1245,10 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+                         UserHandle childManagedProfileUser = findChildManagedProfileUser(
+                                 userHandle, um);
++                        if (childManagedProfileUser != null
++                                && !isUserCurrentOrCurrentProfile(childManagedProfileUser)) {
++                            childManagedProfileUser = null;
++                        }
+                         NonUIInCallServiceConnectionCollection connections =
+                                 mNonUIInCallServiceConnections.get(userHandle);
+                         NonUIInCallServiceConnectionCollection childConnections =
+@@ -1167,24 +1259,25 @@ public class InCallController extends CallsManagerListenerBase implements
+                         List<InCallServiceBindingConnection> componentsToBindForChild = null;
+                         // Separate binding for BT logic.
+                         boolean isBluetoothPkg = isBluetoothPackage(changedPackage);
+-                        Call callToConnectWith = mCallIdMapper.getCalls().isEmpty()
+-                                ? null
+-                                : mCallIdMapper.getCalls().iterator().next();
+ 
+                         // Bind to BT service if there's an available call. When the flag isn't
+                         // enabled, the service will be included as part of
+                         // getNonUiInCallServiceBindingConnectionList.
+-                        if (isBluetoothPkg && callToConnectWith != null) {
++                        if (isBluetoothPkg) {
+                             // mNonUIInCallServiceConnections will always contain a key for
+                             // userHandle and/or the child user if there is an ongoing call with
+                             // that user, regardless if there aren't any non-UI ICS bound.
+-                            if (connections != null) {
+-                                bindToBTService(callToConnectWith, userHandle);
++                            Call userCall =
++                                    connections == null ? null : findCallForUser(userHandle);
++                            if (userCall != null) {
++                                bindToBTService(userCall, userHandle);
+                             }
+-                            if (childConnections != null) {
++                            Call childCall = childConnections == null ? null
++                                    : findCallForUser(childManagedProfileUser);
++                            if (childCall != null) {
+                                 // This will try to use the ICS found in the parent if one isn't
+                                 // available for the child.
+-                                bindToBTService(callToConnectWith, childManagedProfileUser);
++                                bindToBTService(childCall, childManagedProfileUser);
+                             }
+                         }
+ 
+@@ -1207,11 +1300,12 @@ public class InCallController extends CallsManagerListenerBase implements
+                                 userHandle.getIdentifier());
+ 
+                         if (connections != null && !componentsToBindForUser.isEmpty()) {
+-                            connections.addConnections(componentsToBindForUser);
++                            connections.addConnections(componentsToBindForUser, userHandle);
+                         }
+ 
+                         if (childConnections != null && !componentsToBindForChild.isEmpty()) {
+-                            childConnections.addConnections(componentsToBindForChild);
++                            childConnections.addConnections(componentsToBindForChild,
++                                    childManagedProfileUser);
+                         }
+                         // If the current car mode app become enabled from disabled, update
+                         // the connection to binding
+@@ -1289,6 +1383,9 @@ public class InCallController extends CallsManagerListenerBase implements
+     private final Handler mHandler = new Handler(Looper.getMainLooper());
+     private final Map<UserHandle, CarSwappingInCallServiceConnection>
+             mInCallServiceConnections = new ConcurrentHashMap<>();
++    // The user whose in-call services were bound for a call. It stays the same while the call is
++    // tracked, even if the current user changes.
++    private final Map<Call, UserHandle> mCallToBoundUser = new ConcurrentHashMap<>();
+     private final Map<UserHandle, NonUIInCallServiceConnectionCollection>
+             mNonUIInCallServiceConnections = new ConcurrentHashMap<>();
+     private final Map<UserHandle, InCallServiceBindingConnection> mBTInCallServiceConnections =
+@@ -1340,6 +1437,11 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+     private boolean mDisconnectedToneStartedPlaying = false;
+ 
++    /**
++     * Calls for which the disconnected tone is playing. Guarded by {@link #mLock}.
++     */
++    private final Set<Call> mDisconnectedToneCalls = new ArraySet<>();
++
+     /**
+      * A list of call IDs which are currently using the camera.
+      */
+@@ -1348,7 +1450,8 @@ public class InCallController extends CallsManagerListenerBase implements
+     private ArraySet<String> mAllCarrierPrivilegedApps = new ArraySet<>();
+     private ArraySet<String> mActiveCarrierPrivilegedApps = new ArraySet<>();
+ 
+-    private java.lang.Runnable mCallRemovedRunnable;
++    private final Map<UserHandle, java.lang.Runnable> mCallRemovedRunnables =
++            new ConcurrentHashMap<>();
+ 
+     public InCallController(Context context, TelecomSystem.SyncRoot lock, CallsManager callsManager,
+             SystemStateHelper systemStateHelper, DefaultDialerCache defaultDialerCache,
+@@ -1449,11 +1552,20 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+     @Override
+     public void onCallAdded(Call call) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
++        if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++            Log.w(this, "onCallAdded: skipping tracking/binding for non-current user %s, call %s",
++                    userFromCall, call);
++            if (call != null) {
++                call.setBtIcsFuture(CompletableFuture.completedFuture(false));
++            }
++            return;
++        }
+ 
+         Log.i(this, "onCallAdded: %s", call);
+         // Track the call if we don't already know about it.
+         addCall(call);
++        recordBoundUserForCall(call, userFromCall);
+ 
+         boolean bindingToBtRequired = false;
+         boolean bindingToOtherServicesRequired = false;
+@@ -1542,39 +1654,58 @@ public class InCallController extends CallsManagerListenerBase implements
+     public void onCallRemoved(Call call) {
+         Log.i(this, "onCallRemoved: %s", call);
+         // Instead of checking if there are no active calls, we should check if there any calls with
+-        // the same associated user returned from getUserFromCall. For instance, it's possible to
++        // the same user returned from getBoundUserForCall. For instance, it's possible to
+         // have calls coexist on the personal profile and work profile, in which case, we would only
+         // remove the ICS connection for the user associated with the call to be disconnected.
+-        UserHandle userFromCall = getUserFromCall(call);
+-        Stream<Call> callsAssociatedWithUserFromCall = mCallsManager.getCalls().stream()
+-                .filter((c) -> getUserFromCall(c).equals(userFromCall));
+-        boolean isCallCountZero = callsAssociatedWithUserFromCall.count() == 0;
+-        if (isCallCountZero) {
++        UserHandle trackedUser = call == null ? null : mCallToBoundUser.get(call);
++        UserHandle userFromCall = trackedUser != null ? trackedUser : getUserFromCall(call);
++        boolean mayBeBound = trackedUser != null || isUserCurrentOrCurrentProfile(userFromCall)
++                || hasAnyBindingForUser(userFromCall);
++        if (mayBeBound && !hasCallBoundForUser(userFromCall)) {
+             /* Let's add a 2 second delay before we send unbind to the services to hopefully
+              * give them enough time to process all the pending messages.
+              */
+-            if (mCallRemovedRunnable != null) {
+-                mHandler.removeCallbacks(mCallRemovedRunnable);
+-            }
+-            mCallRemovedRunnable = new Runnable("ICC.oCR", mLock) {
++            java.lang.Runnable[] unbindRef = new java.lang.Runnable[1];
++            java.lang.Runnable unbind = new Runnable("ICC.oCR", mLock) {
+                 @Override
+                 public void loggedRun() {
++                    if (userFromCall != null) {
++                        mCallRemovedRunnables.remove(userFromCall, unbindRef[0]);
++                    }
+                     // Check again to make sure there are no active calls for the associated user.
+-                    Stream<Call> callsAssociatedWithUserFromCall = mCallsManager.getCalls().stream()
+-                            .filter((c) -> getUserFromCall(c).equals(userFromCall));
+-                    boolean isCallCountZero = callsAssociatedWithUserFromCall.count() == 0;
+-                    if (isCallCountZero) {
++                    if (!hasCallBoundForUser(userFromCall)) {
+                         unbindFromServices(userFromCall);
+-                        mEmergencyCallHelper.maybeRevokeTemporaryLocationPermission();
++                        if (!mCallsManager.isInEmergencyCall()) {
++                            mEmergencyCallHelper.maybeRevokeTemporaryLocationPermission();
++                        }
+                     }
+                 }
+             }.prepare();
+-            mHandler.postDelayed(mCallRemovedRunnable,
++            unbindRef[0] = unbind;
++            if (userFromCall != null) {
++                java.lang.Runnable previous = mCallRemovedRunnables.put(userFromCall, unbind);
++                if (previous != null) {
++                    mHandler.removeCallbacks(previous);
++                }
++            }
++            mHandler.postDelayed(unbind,
+                     mTimeoutsAdapter.getCallRemoveUnbindInCallServicesDelay(
+                             mContext, mFeatureFlags));
+         }
+-        call.removeListener(mCallListener);
+-        mCallIdMapper.removeCall(call);
++        if (call != null) {
++            call.removeListener(mCallListener);
++            mCallIdMapper.removeCall(call);
++            synchronized (mLock) {
++                // The Bluetooth service still needs the user until the disconnected tone is done.
++                boolean isUsedByBluetooth = (mBtIcsCallTracker.contains(call)
++                        || mDisconnectedToneCalls.contains(call))
++                        && userFromCall != null
++                        && mBTInCallServiceConnections.containsKey(userFromCall);
++                if (!isUsedByBluetooth) {
++                    mCallToBoundUser.remove(call);
++                }
++            }
++        }
+         if (mCallIdMapper.getCalls().isEmpty()) {
+             mActiveCarrierPrivilegedApps.clear();
+             mAppOpsManager.stopWatchingActive(this);
+@@ -1589,24 +1720,53 @@ public class InCallController extends CallsManagerListenerBase implements
+         synchronized (mLock) {
+             if (isTonePlaying) {
+                 mDisconnectedToneStartedPlaying = true;
+-            } else if (mDisconnectedToneStartedPlaying) {
+-                mDisconnectedToneStartedPlaying = false;
+-                CompletableFuture<Void> future = mDisconnectedToneBtFutures.remove(call.getId());
+-                if (future != null) {
+-                    Log.i(this, "onDisconnectedTonePlaying: completing BT "
+-                            + "disconnected tone future");
+-                    future.complete(null);
++                if (call != null) {
++                    mDisconnectedToneCalls.add(call);
+                 }
+-                // Schedule unbinding of BT ICS.
+-                maybeScheduleBtUnbind(call);
++                return;
++            }
++            boolean wasTracked = call != null && mDisconnectedToneCalls.remove(call);
++            if (!mDisconnectedToneStartedPlaying && !wasTracked
++                    && mDisconnectedToneCalls.isEmpty()) {
++                return;
++            }
++            mDisconnectedToneStartedPlaying = false;
++            if (call != null) {
++                completeDisconnectedToneCleanupLocked(call);
++            }
++            for (Call toneCall : new ArrayList<>(mDisconnectedToneCalls)) {
++                mDisconnectedToneCalls.remove(toneCall);
++                completeDisconnectedToneCleanupLocked(toneCall);
+             }
+         }
+     }
+ 
++    private void completeDisconnectedToneCleanupLocked(Call call) {
++        UserHandle userHandle = getBoundUserForCall(call);
++        CompletableFuture<Void> future = call.getId() == null ? null
++                : mDisconnectedToneBtFutures.remove(call.getId());
++        if (future != null) {
++            Log.i(this, "onDisconnectedTonePlaying: completing BT disconnected tone future");
++            future.complete(null);
++        }
++        // Schedule unbinding of BT ICS.
++        maybeScheduleBtUnbind(call, userHandle);
++    }
++
+     public void maybeScheduleBtUnbind(Call call) {
++        maybeScheduleBtUnbind(call, getBoundUserForCall(call));
++    }
++
++    private void maybeScheduleBtUnbind(Call call, UserHandle userHandle) {
+         synchronized (mLock) {
+             mBtIcsCallTracker.remove(call);
+-            UserHandle userHandle = getUserFromCall(call);
++            if (call != null && !mCallsManager.getCalls().contains(call)) {
++                mCallToBoundUser.remove(call);
++                mDisconnectedToneCalls.remove(call);
++            }
++            if (userHandle == null) {
++                return;
++            }
+             // If we should stay bound because of another call, don't unbind.
+             if (isBtIcsAlreadyBoundForAnotherCall(userHandle)) {
+                 return;
+@@ -1645,13 +1805,19 @@ public class InCallController extends CallsManagerListenerBase implements
+     }
+ 
+     private boolean isBtIcsAlreadyBoundForAnotherCall(UserHandle userToCheck) {
++        if (userToCheck == null) {
++            return false;
++        }
+         // Track the current calls that are being tracked by the BT ICS and determine the
+         // associated users of those calls as well as the users which have been used to bind to
+         // the ICS.
+         Set<UserHandle> usersFromOngoingCalls = new ArraySet<>();
+         Set<UserHandle> usersCurrentlyBound = new ArraySet<>();
+         for (Call pendingCall : mBtIcsCallTracker) {
+-            UserHandle userFromPendingCall = getUserFromCall(pendingCall);
++            UserHandle userFromPendingCall = getBoundUserForCall(pendingCall);
++            if (userFromPendingCall == null) {
++                continue;
++            }
+             final InCallServiceBindingConnection pendingCallConnection =
+                     mBTInCallServiceConnections.get(userFromPendingCall);
+             usersFromOngoingCalls.add(userFromPendingCall);
+@@ -1698,6 +1864,11 @@ public class InCallController extends CallsManagerListenerBase implements
+      * @return A list of components updated to include the call.
+      */
+     private List<ComponentName> maybeAddCallToInCallServices(Call call, UserHandle userFromCall) {
++        if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++            Log.w(this, "maybeAddCallToInCallServices: refusing non-current user %s, call %s",
++                    userFromCall, call);
++            return Collections.emptyList();
++        }
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         List<ComponentName> componentsUpdated = new ArrayList<>();
+@@ -1725,8 +1896,9 @@ public class InCallController extends CallsManagerListenerBase implements
+             IInCallService inCallService = entry.getValue();
+ 
+             // Only send the RTT call if it's a UI in-call service
+-            boolean includeRttCall = info.equals(mInCallServiceConnections.
+-                    get(userFromCall).getInfo());
++            CarSwappingInCallServiceConnection connection =
++                    mInCallServiceConnections.get(userFromCall);
++            boolean includeRttCall = connection != null && info.equals(connection.getInfo());
+ 
+             ParcelableCall parcelableCall = ParcelableCallUtils.toParcelableCall(call,
+                     true /* includeVideoProvider */, mCallsManager.getPhoneAccountRegistrar(),
+@@ -1811,7 +1983,12 @@ public class InCallController extends CallsManagerListenerBase implements
+     public void onExternalCallChanged(Call call, boolean isExternalCall) {
+         Log.i(this, "onExternalCallChanged: %s -> %b", call, isExternalCall);
+ 
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
++        if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++            Log.w(this, "onExternalCallChanged: ignoring non-current user %s, call %s",
++                    userFromCall, call);
++            return;
++        }
+ 
+         if (!isExternalCall) {
+             // The call was external but it is no longer external.  We must now add it to any
+@@ -1842,7 +2019,7 @@ public class InCallController extends CallsManagerListenerBase implements
+         if (android.telecom.flags.Flags.localVoicemail()) {
+             if (oldState == CallState.ANSWERED_FOR_LOCAL_VOICEMAIL
+                     && newState == CallState.LOCAL_VOICEMAIL) {
+-                UserHandle userFromCall = getUserFromCall(call);
++                UserHandle userFromCall = getBoundUserForCall(call);
+                 // The call is being handled by a local VM service, so remove it from the ICS.
+                 List<ComponentName> removedFrom = maybeRemoveCallFromInCallServices(call,
+                         userFromCall,
+@@ -1856,7 +2033,7 @@ public class InCallController extends CallsManagerListenerBase implements
+                     && newState == CallState.ACTIVE) {
+                 Log.i(this, "onCallStateChanged: %s moved from local VM to active, adding",
+                         call.getId());
+-                UserHandle userFromCall = getUserFromCall(call);
++                UserHandle userFromCall = getBoundUserForCall(call);
+                 // The call went active once more, so add it to the ICS.
+                 maybeAddCallToInCallServices(call, userFromCall);
+                 return;
+@@ -1973,7 +2150,7 @@ public class InCallController extends CallsManagerListenerBase implements
+     }
+ 
+     void onPostDialWait(Call call, String remaining) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         Map<InCallServiceInfo, IInCallService> userServices =
+@@ -2076,8 +2253,8 @@ public class InCallController extends CallsManagerListenerBase implements
+             if (currentUser.isSystem()) {
+                 UserManager um = mContext.getSystemService(UserManager.class);
+                 UserHandle workProfileUser = findChildManagedProfileUser(currentUser, um);
+-                boolean hasWorkCalls = mCallsManager.getCalls().stream()
+-                        .filter((c) -> getUserFromCall(c).equals(workProfileUser)).count() > 0;
++                boolean hasWorkCalls =
++                        workProfileUser != null && hasCallBoundForUser(workProfileUser);
+                 callingUser = hasWorkCalls ? workProfileUser : currentUser;
+             } else {
+                 callingUser = currentUser;
+@@ -2125,7 +2302,7 @@ public class InCallController extends CallsManagerListenerBase implements
+     }
+ 
+     private void notifyConnectionEvent(Call call, String event, Bundle extras) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         // In the case that we receive a disconnect failed event, ensure that the call state is
+@@ -2167,7 +2344,7 @@ public class InCallController extends CallsManagerListenerBase implements
+     }
+ 
+     private void notifyRttInitiationFailure(Call call, int reason) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         Map<InCallServiceInfo, IInCallService> userServices = serviceMap.get(userFromCall);
+@@ -2190,7 +2367,7 @@ public class InCallController extends CallsManagerListenerBase implements
+     }
+ 
+     private void notifyRemoteRttRequest(Call call, int requestId) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         Map<InCallServiceInfo, IInCallService> userServices = serviceMap.get(userFromCall);
+@@ -2213,7 +2390,7 @@ public class InCallController extends CallsManagerListenerBase implements
+     }
+ 
+     private void notifyHandoverFailed(Call call, int error) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         Map<InCallServiceInfo, IInCallService> userServices =
+@@ -2229,7 +2406,7 @@ public class InCallController extends CallsManagerListenerBase implements
+     }
+ 
+     private void notifyHandoverComplete(Call call) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         Map<InCallServiceInfo, IInCallService> userServices =
+@@ -2250,13 +2427,6 @@ public class InCallController extends CallsManagerListenerBase implements
+     public void unbindFromServices(UserHandle userHandle) {
+         Log.i(this, "Unbinding from services for user %s", userHandle);
+ 
+-        // ⚠️ Receiver is registered on the mAllUsersContext; need to unregister from that
+-        // Context.
+-        // Only unregister if there is already a receiver registered.
+-        if (mPackageChangedReceiverRegistered.compareAndExchange(true, false)) {
+-            Log.i(this, "unbindFromServices: unregister pkg changed receiver.");
+-            mAllUsersContext.unregisterReceiver(mPackageChangedReceiver);
+-        }
+         CarSwappingInCallServiceConnection connection =
+                 mInCallServiceConnections.remove(userHandle);
+         if (connection != null) {
+@@ -2267,12 +2437,123 @@ public class InCallController extends CallsManagerListenerBase implements
+         if (nonUIConnections != null) {
+             nonUIConnections.disconnect();
+         }
++        unregisterPackageChangedReceiverIfIdle();
+         getCombinedInCallServiceMap().remove(userHandle);
+         // Note that the BT ICS will be repopulated as part of the combined map if the
+         // BT ICS is still bound (disconnected tone hasn't finished playing).
+         updateCombinedInCallServiceMap(userHandle);
+     }
+ 
++    private void unregisterPackageChangedReceiverIfIdle() {
++        // ⚠️ Receiver is registered on the mAllUsersContext; need to unregister from that
++        // Context.
++        // Only unregister if no user has bound services and there is already a receiver registered.
++        if (mInCallServiceConnections.isEmpty() && mNonUIInCallServiceConnections.isEmpty()
++                && mPackageChangedReceiverRegistered.compareAndExchange(true, false)) {
++            Log.i(this, "unregisterPackageChangedReceiverIfIdle: unregister pkg changed "
++                    + "receiver.");
++            mAllUsersContext.unregisterReceiver(mPackageChangedReceiver);
++        }
++    }
++
++    /**
++     * Removes the state of a binding whose user is no longer the current user or one of its
++     * profiles.
++     */
++    private void cleanupNonCurrentBinding(InCallServiceBindingConnection binding,
++            InCallServiceInfo info, UserHandle userHandle) {
++        if (userHandle == null || info == null) {
++            return;
++        }
++        synchronized (mLock) {
++            int type = info.getType();
++            if (type == IN_CALL_SERVICE_TYPE_BLUETOOTH) {
++                if (mBTInCallServiceConnections.remove(userHandle, binding)) {
++                    CompletableFuture<Boolean> future = mBtBindingFuture.remove(userHandle);
++                    if (future != null && !future.isDone()) {
++                        future.complete(false);
++                    }
++                    mBTInCallServices.remove(userHandle);
++                    updateCombinedInCallServiceMap(userHandle);
++                }
++                return;
++            }
++            if (type == IN_CALL_SERVICE_TYPE_NON_UI || type == IN_CALL_SERVICE_TYPE_COMPANION) {
++                removeNonUiConnectionsIfDisconnected(userHandle);
++                removeServiceInfoLocked(userHandle, info);
++                unregisterPackageChangedReceiverIfIdle();
++                return;
++            }
++
++            UserHandle uiUser = userHandle;
++            CarSwappingInCallServiceConnection uiConnection =
++                    mInCallServiceConnections.get(userHandle);
++            if (!isActiveUiBinding(uiConnection, binding)) {
++                uiUser = null;
++                for (Map.Entry<UserHandle, CarSwappingInCallServiceConnection> entry :
++                        mInCallServiceConnections.entrySet()) {
++                    if (isActiveUiBinding(entry.getValue(), binding)) {
++                        uiUser = entry.getKey();
++                        break;
++                    }
++                }
++                if (uiUser == null) {
++                    // Another connection took over, so only drop the service if it is not in use.
++                    if (uiConnection == null || !Objects.equals(uiConnection.getInfo(), info)) {
++                        removeServiceInfoLocked(userHandle, info);
++                    }
++                    unregisterPackageChangedReceiverIfIdle();
++                    return;
++                }
++                uiConnection = mInCallServiceConnections.get(uiUser);
++            }
++            mInCallServiceConnections.remove(uiUser, uiConnection);
++            uiConnection.disconnect();
++            removeNonUiConnectionsIfDisconnected(uiUser);
++            if (mInCallServiceConnections.isEmpty() && mBindingFuture != null
++                    && !mBindingFuture.isDone()) {
++                mBindingFuture.complete(false);
++            }
++            removeServiceInfoLocked(uiUser, info);
++            unregisterPackageChangedReceiverIfIdle();
++        }
++    }
++
++    private void removeNonUiConnectionsIfDisconnected(UserHandle userHandle) {
++        NonUIInCallServiceConnectionCollection connections =
++                mNonUIInCallServiceConnections.get(userHandle);
++        if (connections != null && !connections.isConnected()) {
++            mNonUIInCallServiceConnections.remove(userHandle, connections);
++        }
++    }
++
++    private void removeServiceInfoLocked(UserHandle userHandle, InCallServiceInfo info) {
++        Map<InCallServiceInfo, IInCallService> services = mInCallServices.get(userHandle);
++        if (services != null) {
++            services.remove(info);
++            if (services.isEmpty()) {
++                mInCallServices.remove(userHandle);
++            }
++        }
++        updateCombinedInCallServiceMap(userHandle);
++    }
++
++    private boolean isActiveUiBinding(CarSwappingInCallServiceConnection connection,
++            InCallServiceBindingConnection binding) {
++        if (connection == null) {
++            return false;
++        }
++        InCallServiceConnection current = connection.mCurrentConnection;
++        if (current == binding) {
++            return true;
++        }
++        if (current instanceof EmergencyInCallServiceConnection) {
++            EmergencyInCallServiceConnection emergency = (EmergencyInCallServiceConnection) current;
++            return emergency.mIsProxying && emergency.mSubConnection == binding;
++        }
++        return false;
++    }
++
+     /**
+      * Binds to Bluetooth InCallServices. Method-invoker must check
+      * {@link #isBoundAndConnectedToBTService(UserHandle)} before invoking.
+@@ -2282,12 +2563,26 @@ public class InCallController extends CallsManagerListenerBase implements
+     public void bindToBTService(Call call, UserHandle userHandle) {
+         synchronized (mLock) {
+             UserHandle userToBind = userHandle == null
+-                    ? getUserFromCall(call)
++                    ? getBoundUserForCall(call)
+                     : userHandle;
++            boolean isUserOfCall = call != null && (userHandle == null
++                    || Objects.equals(getBoundUserForCall(call), userToBind));
++            if (!isUserCurrentOrCurrentProfile(userToBind)) {
++                Log.w(this, "bindToBTService: refusing to bind for non-current user %s",
++                        userToBind);
++                if (isUserOfCall) {
++                    call.setBtIcsFuture(CompletableFuture.completedFuture(false));
++                }
++                return;
++            }
+             // If we're already connected, then refrain from binding again.
+             if (isBoundAndConnectedToBTService(userToBind)) {
+                 if (call != null) {
+                     call.setBtIcsFuture(mBtBindingFuture.get(userToBind));
++                    if (isUserOfCall && (mCallsManager.getCalls().contains(call)
++                            || mBtIcsCallTracker.contains(call))) {
++                        recordBoundUserForCall(call, userToBind);
++                    }
+                 }
+                 return;
+             }
+@@ -2314,7 +2609,11 @@ public class InCallController extends CallsManagerListenerBase implements
+                 serviceUnavailableForUser = true;
+                 // Check if the service is available under the parent user instead.
+                 if (parentUser != null) {
+-                    infos = getInCallServiceComponents(parentUser, IN_CALL_SERVICE_TYPE_BLUETOOTH);
++                    infos = getInCallServiceComponents(parentUser, IN_CALL_SERVICE_TYPE_BLUETOOTH)
++                            .stream()
++                            .filter((info) -> info != null
++                                    && info.hasCrossUserOrProfilePermission())
++                            .collect(Collectors.toList());
+                 }
+                 if (infos.size() == 0 || infos.get(0) == null) {
+                     Log.w(this, "No available BT ICS to bind to for user %s or its parent %s.",
+@@ -2336,8 +2635,25 @@ public class InCallController extends CallsManagerListenerBase implements
+             InCallServiceBindingConnection btIcsBindingConnection =
+                     new InCallServiceBindingConnection(infos.get(0),
+                             serviceUnavailableForUser ? parentUser : userToBind);
++            if (isUserOfCall) {
++                recordBoundUserForCall(call, userToBind);
++            }
+             mBTInCallServiceConnections.put(userToBind, btIcsBindingConnection);
+-            btIcsBindingConnection.connect(call);
++            if (btIcsBindingConnection.connect(call)
++                    != InCallServiceConnection.CONNECTION_SUCCEEDED) {
++                mBTInCallServiceConnections.remove(userToBind, btIcsBindingConnection);
++                if (call != null && !mCallsManager.getCalls().contains(call)) {
++                    mCallToBoundUser.remove(call);
++                }
++                CompletableFuture<Boolean> pendingFuture = mBtBindingFuture.put(userToBind,
++                        CompletableFuture.completedFuture(false));
++                if (pendingFuture != null && !pendingFuture.isDone()) {
++                    pendingFuture.complete(false);
++                }
++                if (isUserOfCall) {
++                    call.setBtIcsFuture(CompletableFuture.completedFuture(false));
++                }
++            }
+         }
+     }
+ 
+@@ -2351,7 +2667,12 @@ public class InCallController extends CallsManagerListenerBase implements
+      */
+     @VisibleForTesting
+     public void bindToServices(Call call) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
++        if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++            Log.w(this, "bindToServices: refusing to bind for non-current user %s", userFromCall);
++            return;
++        }
++        recordBoundUserForCall(call, userFromCall);
+         UserManager um = mContext.getSystemService(UserManager.class);
+         UserHandle parentUser = null;
+         if (um != null && userFromCall != null) {
+@@ -2398,7 +2719,10 @@ public class InCallController extends CallsManagerListenerBase implements
+             } else if (carModeComponentInfo == null &&
+                     carModeComponentInfoForParentUser != null &&
+                     !carModeComponentInfoForParentUser.getComponentName().equals(
+-                            mDefaultDialerCache.getSystemDialerComponent())) {
++                            mDefaultDialerCache.getSystemDialerComponent())
++                    && (!UserUtil.isManagedProfile(mContext, userFromCall)
++                            || carModeComponentInfoForParentUser
++                                    .hasCrossUserOrProfilePermission())) {
+                 carModeInCall = new InCallServiceBindingConnection(
+                         carModeComponentInfoForParentUser, parentUser);
+                 Log.i(this, "Using car mode component queried using parent handle");
+@@ -2433,14 +2757,19 @@ public class InCallController extends CallsManagerListenerBase implements
+             mHandler.postDelayed(new Runnable("ICC.cTNUICS", mLock) {
+                 @Override
+                 public void loggedRun() {
++                    if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++                        Log.w(this, "bindToServices: skipping deferred non-UI bind for non-current "
++                                + "user %s", userFromCall);
++                        return;
++                    }
+                     if (call == null) {
+                         Log.i(this, "bindToServices: Connecting non-UI InCallServices now "
+                                 + "(early binding).");
+-                        connectToNonUiInCallServices(null);
++                        connectToNonUiInCallServices(null, userFromCall);
+                     } else if (call.getState() != CallState.DISCONNECTED
+                             && call.getState() != CallState.DISCONNECTING) {
+                         Log.i(this, "bindToServices: Connecting non-UI InCallServices now.");
+-                        connectToNonUiInCallServices(call);
++                        connectToNonUiInCallServices(call, userFromCall);
+                     } else {
+                         Log.i(this, "bindToServices: Call %s was disconnected before deferred "
+                                 + "non-UI binding.", call);
+@@ -2467,12 +2796,15 @@ public class InCallController extends CallsManagerListenerBase implements
+         }
+     }
+ 
+-    private void updateNonUiInCallServices(Call call) {
+-        UserHandle userFromCall = getUserFromCall(call);
++    private void updateNonUiInCallServices(UserHandle userFromCall) {
+         if (userFromCall == null) {
+             Log.w(this, "updateNonUiInCallServices: userFromCall is null");
+             return;
+         }
++        if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++            Log.w(this, "updateNonUiInCallServices: refusing non-current user %s", userFromCall);
++            return;
++        }
+ 
+         UserManager um = mContext.getSystemService(UserManager.class);
+         UserHandle parentUser = null;
+@@ -2506,6 +2838,9 @@ public class InCallController extends CallsManagerListenerBase implements
+                 //skip dups
+                 Log.i(this, "skipped duplicate component found using parent user: "
+                         + serviceInfo.getComponentName());
++            } else if (!serviceInfo.hasCrossUserOrProfilePermission()) {
++                Log.i(this, "skipped parent user component lacking cross-profile permission: "
++                        + serviceInfo.getComponentName());
+             } else {
+                 nonUIInCalls.add(new InCallServiceBindingConnection(serviceInfo, parentUser));
+                 Log.i(this,
+@@ -2529,16 +2864,20 @@ public class InCallController extends CallsManagerListenerBase implements
+                 nonUIInCalls));
+     }
+ 
+-    private void connectToNonUiInCallServices(Call call) {
+-        UserHandle userFromCall = getUserFromCall(call);
++    private void connectToNonUiInCallServices(Call call, UserHandle userFromCall) {
+         if (userFromCall == null) {
+             Log.w(this, "connectToNonUiInCallServices: userFromCall is null");
+             return;
+         }
++        if (!isUserCurrentOrCurrentProfile(userFromCall)) {
++            Log.w(this, "connectToNonUiInCallServices: refusing non-current user %s",
++                    userFromCall);
++            return;
++        }
+         NonUIInCallServiceConnectionCollection connections =
+                 mNonUIInCallServiceConnections.get(userFromCall);
+         if (connections == null) {
+-            updateNonUiInCallServices(call);
++            updateNonUiInCallServices(userFromCall);
+             connections = mNonUIInCallServiceConnections.get(userFromCall);
+         }
+         if (connections != null) {
+@@ -2838,7 +3177,11 @@ public class InCallController extends CallsManagerListenerBase implements
+         // The connected UI is not the system UI, so lets check if we should switch them
+         // if there exists an emergency number.
+         if (mCallsManager.isInEmergencyCall()) {
+-            mInCallServiceConnections.get(userHandle).setHasEmergency(true);
++            CarSwappingInCallServiceConnection connection =
++                    mInCallServiceConnections.get(userHandle);
++            if (connection != null) {
++                connection.setHasEmergency(true);
++            }
+         }
+     }
+ 
+@@ -2852,6 +3195,11 @@ public class InCallController extends CallsManagerListenerBase implements
+      * @return True if we successfully connected.
+      */
+     private boolean onConnected(InCallServiceInfo info, IBinder service, UserHandle userHandle) {
++        if (!isUserCurrentOrCurrentProfile(userHandle)) {
++            Log.w(this, "onConnected: refusing %s for non-current user %s",
++                    info.getComponentName(), userHandle);
++            return false;
++        }
+         Log.i(this, "onConnected to %s", info.getComponentName());
+ 
+         if (info.getType() == IN_CALL_SERVICE_TYPE_CAR_MODE_UI
+@@ -2903,7 +3251,7 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+         // Upon successful connection, send the state of the world to the service.
+         List<Call> calls = orderCallsWithChildrenFirst(mCallsManager.getCalls().stream().filter(
+-                call -> getUserFromCall(call).equals(userHandle))
++                call -> Objects.equals(getBoundUserForCall(call), userHandle))
+                 .collect(Collectors.toUnmodifiableList()));
+         if (calls.isEmpty() &&
+             (info.mType == IN_CALL_SERVICE_TYPE_DEFAULT_DIALER_UI ||
+@@ -2962,7 +3310,7 @@ public class InCallController extends CallsManagerListenerBase implements
+                 call.getCallSessionMetrics().setLastAppConnectionEvent(event);
+             }
+ 
+-            UserHandle userFromCall = getUserFromCall(call);
++            UserHandle userFromCall = getBoundUserForCall(call);
+             // Only send the RTT call if it's a UI in-call service
+             boolean includeRttCall = false;
+             CarSwappingInCallServiceConnection connection =
+@@ -3046,7 +3394,7 @@ public class InCallController extends CallsManagerListenerBase implements
+ 
+     public void onCallEndpointRequested(String requestingPackageName, CallEndpoint callEndpoint,
+             Call call) {
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         Map<InCallServiceInfo, IInCallService> userServices =
+@@ -3121,7 +3469,7 @@ public class InCallController extends CallsManagerListenerBase implements
+             Log.i(this, "updateCall: skip call=%s as it is local VM", call.getId());
+             return;
+         }
+-        UserHandle userFromCall = getUserFromCall(call);
++        UserHandle userFromCall = getBoundUserForCall(call);
+         Map<UserHandle, Map<InCallController.InCallServiceInfo, IInCallService>> serviceMap =
+                 getCombinedInCallServiceMap();
+         Map<InCallServiceInfo, IInCallService> userServices =
+@@ -3503,9 +3851,14 @@ public class InCallController extends CallsManagerListenerBase implements
+                         currentUser);
+             }
+             if (inCallServiceConnectionForChildUser != null) {
+-                inCallServiceConnectionForChildUser.changeCarModeApp(
+-                        mCarModeTracker.getCurrentCarModePackage(),
+-                        currentUser);
++                // The car mode app runs as the parent user, so it needs to be allowed to see calls
++                // of the profile.
++                InCallServiceInfo carModeInfo = getCurrentCarModeComponent(currentUser);
++                if (carModeInfo != null && carModeInfo.hasCrossUserOrProfilePermission()) {
++                    inCallServiceConnectionForChildUser.changeCarModeApp(
++                            mCarModeTracker.getCurrentCarModePackage(),
++                            currentUser);
++                }
+             }
+         } else {
+             if (inCallServiceConnectionForCurrentUser != null
+@@ -3710,38 +4063,128 @@ public class InCallController extends CallsManagerListenerBase implements
+         } else {
+             UserHandle userFromCall = call.getAssociatedUser();
+ 
++            // Emergency call should never be blocked, so if the user associated with the target
++            // phone account handle user is in quiet mode, use the current user for the ecall.
++            // Note, that this only applies to incoming calls that are received on assigned
++            // sims (i.e. work sim), where the associated user would be the target phone account
++            // handle user. Calls of apps that manage their own calls stay with their user.
++            boolean isManagedEmergencyCall = (call.isEmergencyCall() || call.isInECBM())
++                    && !call.isSelfManaged() && !call.isTransactionalCall();
++            if (!isManagedEmergencyCall) {
++                return userFromCall;
++            }
++
+             UserHandle currentUser = mCallsManager.getCurrentUserHandle() != null
+                 ? mCallsManager.getCurrentUserHandle() : UserHandle.CURRENT;
+-
+-            UserManager userManager = mContext.createContextAsUser(currentUser, 0)
+-                            .getSystemService(UserManager.class);
+             boolean isCurrentUserAdmin = true;
+             boolean isQuietModeEnabled = false;
+-            if (userManager != null) {
+-                try {
++            try {
++                Context currentUserContext = mContext.createContextAsUser(currentUser, 0);
++                UserManager userManager = currentUserContext == null ? null
++                        : currentUserContext.getSystemService(UserManager.class);
++                if (userManager != null) {
+                     isCurrentUserAdmin = userManager.isAdminUser();
+-                    isQuietModeEnabled = userManager.isQuietModeEnabled(userFromCall);
+-                } catch (Exception e) {
+-                    Log.w(this, "getUserFromCall: Exception querying userManager: %s", e);
++                    isQuietModeEnabled = userFromCall != null
++                            && userManager.isQuietModeEnabled(userFromCall);
+                 }
++            } catch (Exception e) {
++                Log.w(this, "getUserFromCall: Exception querying userManager: %s", e);
++                isCurrentUserAdmin = false;
+             }
+ 
+-            // Emergency call should never be blocked, so if the user associated with the target
+-            // phone account handle user is in quiet mode, use the current user for the ecall.
+-            // Note, that this only applies to incoming calls that are received on assigned
+-            // sims (i.e. work sim), where the associated user would be the target phone account
+-            // handle user.
+-            if ((call.isEmergencyCall() || call.isInECBM())
+-                    && (isQuietModeEnabled
+-                    // We should also account for secondary/guest users where the profile may not
+-                    // necessarily be paused.
+-                    || !isCurrentUserAdmin)) {
+-                return mCallsManager.getCurrentUserHandle();
++            // We should also account for secondary/guest users where the profile may not
++            // necessarily be paused.
++            if (isQuietModeEnabled || !isCurrentUserAdmin
++                    || !isUserCurrentOrCurrentProfile(userFromCall)) {
++                return currentUser;
+             }
+             return userFromCall;
+         }
+     }
+ 
++    /**
++     * @return the user whose in-call services were bound for the call, or the user of the call if
++     * none were bound yet.
++     */
++    private UserHandle getBoundUserForCall(Call call) {
++        UserHandle boundUser = call == null ? null : mCallToBoundUser.get(call);
++        return boundUser != null ? boundUser : getUserFromCall(call);
++    }
++
++    private void recordBoundUserForCall(Call call, UserHandle userHandle) {
++        if (call != null && userHandle != null) {
++            mCallToBoundUser.putIfAbsent(call, userHandle);
++        }
++    }
++
++    private boolean hasCallBoundForUser(UserHandle userHandle) {
++        return mCallsManager.getCalls().stream()
++                .anyMatch((c) -> Objects.equals(getBoundUserForCall(c), userHandle));
++    }
++
++    /**
++     * @return {@code true} if the user is the current user or one of its profiles. Only in-call
++     * services of these users may be bound.
++     */
++    private boolean isUserCurrentOrCurrentProfile(UserHandle userHandle) {
++        return CallsManager.isSameUserOrProfileGroup(mContext, userHandle,
++                mCallsManager.getCurrentUserHandle());
++    }
++
++    private boolean hasAnyBindingForUser(UserHandle userHandle) {
++        if (userHandle == null) {
++            return false;
++        }
++        synchronized (mLock) {
++            Map<InCallServiceInfo, IInCallService> services = mInCallServices.get(userHandle);
++            return mInCallServiceConnections.containsKey(userHandle)
++                    || mNonUIInCallServiceConnections.containsKey(userHandle)
++                    || mBTInCallServiceConnections.containsKey(userHandle)
++                    || (services != null && !services.isEmpty())
++                    || mBTInCallServices.containsKey(userHandle);
++        }
++    }
++
++    /**
++     * Finds a tracked call of the given user. Managed calls are preferred, followed by self-managed
++     * calls that in-call services can see.
++     */
++    private Call findCallForUser(UserHandle userHandle) {
++        if (userHandle == null || !isUserCurrentOrCurrentProfile(userHandle)) {
++            return null;
++        }
++        Call visibleSelfManagedCall = null;
++        Call otherCall = null;
++        for (Call call : mCallIdMapper.getCalls()) {
++            if (call == null || !Objects.equals(getBoundUserForCall(call), userHandle)) {
++                continue;
++            }
++            if (!call.isSelfManaged()) {
++                return call;
++            }
++            if (call.visibleToInCallService()) {
++                if (visibleSelfManagedCall == null) {
++                    visibleSelfManagedCall = call;
++                }
++            } else if (otherCall == null) {
++                otherCall = call;
++            }
++        }
++        return visibleSelfManagedCall != null ? visibleSelfManagedCall : otherCall;
++    }
++
++    @VisibleForTesting
++    public boolean isCallBoundUserTrackedForTesting(Call call) {
++        return call != null && mCallToBoundUser.containsKey(call);
++    }
++
++    @VisibleForTesting
++    public boolean isDisconnectedToneCallTrackedForTesting(Call call) {
++        synchronized (mLock) {
++            return call != null && mDisconnectedToneCalls.contains(call);
++        }
++    }
++
+     /**
+      * Useful for debugging purposes and called on the command line via
+      * an "adb shell telecom command".
+diff --git a/tests/src/com/android/server/telecom/tests/InCallControllerTests.java b/tests/src/com/android/server/telecom/tests/InCallControllerTests.java
+index 6c483079b6ad15158191e49975a671aaf6b71541..77e60b1399611d87a987d95715133e9a819ffb04 100644
+--- a/tests/src/com/android/server/telecom/tests/InCallControllerTests.java
++++ b/tests/src/com/android/server/telecom/tests/InCallControllerTests.java
+@@ -364,6 +364,9 @@ public class InCallControllerTests extends TelecomTestCase {
+         // Mock user info to allow binding on user stored in the phone account (mUserHandle).
+         when(mFeatureFlags.telecomResolveHiddenDependencies()).thenReturn(true);
+         when(mMockCurrentUserManager.isManagedProfile()).thenReturn(true);
++        // Users are in the same profile group unless a test changes it.
++        when(mMockUserManager.isSameProfileGroup(any(UserHandle.class), any(UserHandle.class)))
++                .thenReturn(true);
+     }
+ 
+     @Override
+@@ -2758,4 +2761,159 @@ public class InCallControllerTests extends TelecomTestCase {
+         // Verify anomaly is NOT reported
+         verify(mAnomalyReporter, never()).reportAnomaly(any(), any());
+     }
++
++    /**
++     * Verify that no in-call service is bound for a call of a user that is neither the current user
++     * nor one of its profiles.
++     */
++    @Test
++    public void testOnCallAdded_userOutsideCurrentProfileGroup_doesNotBind() {
++        setupMocks(false /* isExternalCall */);
++        setupMockPackageManager(true /* default */, true /* system */, false /* external calls */);
++        when(mMockCall.getAssociatedUser()).thenReturn(DUMMY_USER_HANDLE);
++        when(mMockUserManager.isSameProfileGroup(any(UserHandle.class), any(UserHandle.class)))
++                .thenReturn(false);
++
++        mInCallController.onCallAdded(mMockCall);
++        mInCallController.bindToServices(mMockCall);
++        mInCallController.bindToBTService(mMockCall, null);
++        waitForHandlerActionDelayed(mInCallController.getHandler(), TEST_TIMEOUT, 400);
++
++        verify(mMockContext, never()).bindServiceAsUser(any(Intent.class),
++                any(ServiceConnection.class), anyInt(), any(UserHandle.class));
++        assertTrue(mInCallController.getInCallServiceConnections().isEmpty());
++        assertFalse(mInCallController.isCallBoundUserTrackedForTesting(mMockCall));
++    }
++
++    /**
++     * Verify that an emergency call of an app that manages its own calls stays with its user, so it
++     * is not shown to the current user.
++     */
++    @Test
++    public void testBindToServices_selfManagedEmergencyCallOfOtherUser_doesNotBind() {
++        setupMocks(false /* isExternalCall */, true /* isSelfManagedCall */);
++        setupMockPackageManager(true /* default */, true /* system */, false /* external calls */,
++                true /* selfManagedInDefaultDialer */, true /* selfManagedInCarModeDialer */);
++        when(mMockCall.getAssociatedUser()).thenReturn(DUMMY_USER_HANDLE);
++        when(mMockCall.isEmergencyCall()).thenReturn(true);
++        when(mMockUserManager.isSameProfileGroup(any(UserHandle.class), any(UserHandle.class)))
++                .thenReturn(false);
++
++        mInCallController.bindToServices(mMockCall);
++
++        verify(mMockContext, never()).bindServiceAsUser(any(Intent.class),
++                any(ServiceConnection.class), anyInt(), any(UserHandle.class));
++    }
++
++    /**
++     * Verify that a service which connects after the current user changed gets no calls and is
++     * unbound.
++     */
++    @Test
++    public void testOnServiceConnected_afterUserSwitch_unbinds() throws Exception {
++        setupMocks(false /* isExternalCall */);
++        setupMockPackageManager(true /* default */, true /* system */, false /* external calls */);
++        ArgumentCaptor<ServiceConnection> serviceConnectionCaptor =
++                ArgumentCaptor.forClass(ServiceConnection.class);
++        mInCallController.bindToServices(mMockCall);
++        verify(mMockContext).bindServiceAsUser(any(Intent.class),
++                serviceConnectionCaptor.capture(), anyInt(), any(UserHandle.class));
++
++        when(mMockCallsManager.getCurrentUserHandle()).thenReturn(DUMMY_USER_HANDLE);
++        when(mMockUserManager.isSameProfileGroup(any(UserHandle.class), any(UserHandle.class)))
++                .thenReturn(false);
++        IBinder mockBinder = mock(IBinder.class);
++        IInCallService mockInCallService = mock(IInCallService.class);
++        when(mockBinder.queryLocalInterface(anyString())).thenReturn(mockInCallService);
++        serviceConnectionCaptor.getValue().onServiceConnected(
++                new ComponentName(DEF_PKG, DEF_CLASS), mockBinder);
++        waitForHandlerAction(mInCallController.getHandler(), TEST_TIMEOUT);
++
++        verify(mockInCallService, never()).setInCallAdapter(any());
++        verify(mockInCallService, never()).addCall(any(ParcelableCall.class));
++        verify(mMockContext).unbindService(serviceConnectionCaptor.getValue());
++        assertNull(mInCallController.getInCallServiceConnections().get(mUserHandle));
++    }
++
++    /**
++     * Verify that the services bound for a call are unbound when the call ends after the current
++     * user changed.
++     */
++    @Test
++    public void testOnCallRemoved_afterUserSwitch_unbindsServicesOfBoundUser() throws Exception {
++        setupMocks(false /* isExternalCall */);
++        setupMockPackageManager(true /* default */, true /* system */, false /* external calls */);
++        mInCallController.onCallAdded(mMockCall);
++        assertTrue(mInCallController.isCallBoundUserTrackedForTesting(mMockCall));
++        assertTrue(mInCallController.getInCallServiceConnections().containsKey(mUserHandle));
++
++        when(mMockCallsManager.getCurrentUserHandle()).thenReturn(DUMMY_USER_HANDLE);
++        when(mMockUserManager.isSameProfileGroup(any(UserHandle.class), any(UserHandle.class)))
++                .thenReturn(false);
++        when(mMockCallsManager.getCalls()).thenReturn(Collections.emptyList());
++        mInCallController.onCallRemoved(mMockCall);
++        waitForHandlerAction(new Handler(Looper.getMainLooper()), TEST_TIMEOUT);
++
++        assertFalse(mInCallController.isCallBoundUserTrackedForTesting(mMockCall));
++        assertNull(mInCallController.getInCallServiceConnections().get(mUserHandle));
++    }
++
++    /**
++     * Verify that the end of the disconnected tone cleans up all calls it was played for.
++     */
++    @Test
++    public void testOnDisconnectedTonePlaying_stopWithoutCall_cleansUpTrackedCalls() {
++        setupMocks(false /* isExternalCall */);
++
++        mInCallController.onDisconnectedTonePlaying(mMockCall, true /* isTonePlaying */);
++        assertTrue(mInCallController.isDisconnectedToneCallTrackedForTesting(mMockCall));
++
++        mInCallController.onDisconnectedTonePlaying(null, false /* isTonePlaying */);
++        assertFalse(mInCallController.isDisconnectedToneCallTrackedForTesting(mMockCall));
++    }
++
++    /**
++     * Verify that the Bluetooth service of the parent user is used for a call of the profile.
++     */
++    @Test
++    public void testBindToBTService_parentServiceWithCrossProfilePermission_binds() {
++        setupMocksForProfileTest();
++        setupBluetoothServiceOfParentOnly();
++
++        mInCallController.bindToBTService(mMockChildUserCall, null);
++
++        verify(mMockContext).bindServiceAsUser(any(Intent.class), any(ServiceConnection.class),
++                anyInt(), eq(mParentUserHandle));
++    }
++
++    /**
++     * Verify that a Bluetooth service of the parent user that may not interact with other profiles
++     * is not bound for a call of the profile.
++     */
++    @Test
++    public void testBindToBTService_parentServiceWithoutCrossProfilePermission_doesNotBind() {
++        setupMocksForProfileTest();
++        setupBluetoothServiceOfParentOnly();
++        when(mMockPackageManager.checkPermission(Manifest.permission.INTERACT_ACROSS_PROFILES,
++                BT_PKG)).thenReturn(PackageManager.PERMISSION_DENIED);
++        when(mMockPackageManager.checkPermission(Manifest.permission.INTERACT_ACROSS_USERS,
++                BT_PKG)).thenReturn(PackageManager.PERMISSION_DENIED);
++        when(mMockAppOpsManager.checkOpNoThrow(
++                eq(AppOpsManager.permissionToOp(Manifest.permission.INTERACT_ACROSS_PROFILES)),
++                eq(BT_UID), eq(BT_PKG))).thenReturn(AppOpsManager.MODE_IGNORED);
++
++        mInCallController.bindToBTService(mMockChildUserCall, null);
++
++        verify(mMockContext, never()).bindServiceAsUser(any(Intent.class),
++                any(ServiceConnection.class), anyInt(), any(UserHandle.class));
++    }
++
++    private void setupBluetoothServiceOfParentOnly() {
++        // The service does not take self-managed calls.
++        when(mMockChildUserCall.isSelfManaged()).thenReturn(false);
++        // The first query is for the profile of the call, the second one for its parent.
++        when(mMockPackageManager.queryIntentServices(any(Intent.class), anyInt()))
++                .thenReturn(Collections.emptyList())
++                .thenReturn(Collections.singletonList(getBluetoothResolveinfo()));
++    }
+ }

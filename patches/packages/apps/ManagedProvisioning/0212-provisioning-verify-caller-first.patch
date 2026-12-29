@@ -1,0 +1,57 @@
+diff --git a/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityController.java b/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityController.java
+index 722609ed5fbc2552db3a7aec74d40a8b50aadf8d..27bb10c813928c31f181ae3653901e6c9abe0d3f 100644
+--- a/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityController.java
++++ b/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityController.java
+@@ -409,6 +409,11 @@ public class PreProvisioningActivityController {
+ 
+         ProvisioningParams params = mViewModel.getParams();
+ 
++        // Verify the caller before anything acts on the parameters of its intent.
++        if (!verifyActionAndCaller(intent, callingPackage)) {
++            return;
++        }
++
+         mProvisioningAnalyticsTracker.logProvisioningExtras(mContext, intent);
+         mProvisioningAnalyticsTracker.logEntryPoint(mContext, intent, mSettingsFacade);
+ 
+@@ -496,9 +501,6 @@ public class PreProvisioningActivityController {
+             return false;
+         }
+ 
+-        if (!verifyActionAndCaller(managedProvisioningIntent, callingPackage)) {
+-            return false;
+-        }
+         // Check whether provisioning is allowed for the current action. This check needs to happen
+         // before any actions that might affect the state of the device.
+         // Note that checkDevicePolicyPreconditions takes care of calling
+diff --git a/tests/instrumentation/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityControllerTest.java b/tests/instrumentation/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityControllerTest.java
+index 3493f2c6329d818904973bfc5e531943fde6b804..8ca8a43e042ed8c30a3fe6144ed7a6c29ef0d21e 100644
+--- a/tests/instrumentation/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityControllerTest.java
++++ b/tests/instrumentation/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityControllerTest.java
+@@ -845,7 +845,7 @@ public class PreProvisioningActivityControllerTest {
+         // WHEN initiating provisioning
+         mController.initiateProvisioning(mIntent, null);
+         // THEN error is shown
+-        verify(mUi).onParamsValidated(any());
++        verify(mUi, never()).onParamsValidated(any());
+         verify(mUi).showErrorAndClose(eq(R.string.cant_set_up_device),
+                 eq(R.string.contact_your_admin_for_help), any(String.class));
+         verifyNoMoreInteractions(mUi);
+@@ -859,7 +859,7 @@ public class PreProvisioningActivityControllerTest {
+         // WHEN initiating provisioning
+         mController.initiateProvisioning(mIntent, "com.android.invalid.dpc");
+         // THEN error is shown
+-        verify(mUi).onParamsValidated(any());
++        verify(mUi, never()).onParamsValidated(any());
+         verify(mUi).showErrorAndClose(eq(R.string.cant_set_up_device),
+                 eq(R.string.contact_your_admin_for_help), any(String.class));
+         verifyNoMoreInteractions(mUi);
+@@ -1002,7 +1002,7 @@ public class PreProvisioningActivityControllerTest {
+         // WHEN initiating managed profile provisioning
+         mController.initiateProvisioning(mIntent, TEST_BOGUS_PACKAGE);
+         // THEN show an error dialog and do not continue
+-        verify(mUi).onParamsValidated(any());
++        verify(mUi, never()).onParamsValidated(any());
+         verify(mUi).showErrorAndClose(eq(R.string.cant_set_up_device),
+                 eq(R.string.contact_your_admin_for_help), any());
+         verifyNoMoreInteractions(mUi);

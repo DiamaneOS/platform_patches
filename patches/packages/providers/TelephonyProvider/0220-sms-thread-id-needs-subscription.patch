@@ -1,0 +1,42 @@
+diff --git a/src/com/android/providers/telephony/MmsSmsProvider.java b/src/com/android/providers/telephony/MmsSmsProvider.java
+index d9290a8e29f471546866760bbafdf1d08aa270f6..4ccf23f2400d9e6f0715ad0c8b0af57e0525c64b 100644
+--- a/src/com/android/providers/telephony/MmsSmsProvider.java
++++ b/src/com/android/providers/telephony/MmsSmsProvider.java
+@@ -625,6 +625,10 @@ public class MmsSmsProvider extends ContentProvider {
+                         pduTable, canReadRestrictedMessages, otpFilter);
+                 break;
+             case URI_THREAD_ID:
++                if (selectionBySubIds == null) {
++                    // No subscriptions associated with user, return empty cursor.
++                    return emptyCursor;
++                }
+                 List<String> recipients = uri.getQueryParameters("recipient");
+ 
+                 cursor = getThreadId(recipients, canReadRestrictedMessages);
+diff --git a/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java b/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java
+index 46a28958ba5e9a4914da9278d3312dfd8da0819e..fc79f98f77bfc0c4e8863fd9ee629277f0de3a4e 100644
+--- a/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java
++++ b/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java
+@@ -258,6 +258,22 @@ public class MmsSmsProviderTest {
+         }
+     }
+ 
++    @Test
++    public void testGetThreadId_noSubscriptionForUser_returnsEmptyCursor() {
++        when(mSubscriptionManager.getSubscriptionInfoListAssociatedWithUser(any(UserHandle.class)))
++                .thenReturn(new ArrayList<>());
++        // Not the user of the provider, so messages without a subscription are left out too.
++        doReturn(UserHandle.of(UserHandle.myUserId() + 1)).when(mContext).getUser();
++        Uri uri = Uri.parse("content://mms-sms/threadID")
++                .buildUpon()
++                .appendQueryParameter("recipient", "12345")
++                .build();
++        try (Cursor cursor = mMmsSmsProvider.query(uri, null, null, null, null)) {
++            assertNotNull(cursor);
++            assertEquals(0, cursor.getCount());
++        }
++    }
++
+     @Test
+     public void testGetThreadIdConcurrently() throws Exception {
+         int threadCount = 10;

@@ -1,0 +1,292 @@
+diff --git a/core/java/android/app/ActivityOptions.java b/core/java/android/app/ActivityOptions.java
+index add9545d341d0bb513219cf4d6cfc820c13d343f..e89309666c8e7b328ded1be373fcab10205ce10e 100644
+--- a/core/java/android/app/ActivityOptions.java
++++ b/core/java/android/app/ActivityOptions.java
+@@ -183,6 +183,15 @@ public class ActivityOptions extends ComponentOptions {
+     @Hide
+     public static final int MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START = 5;
+ 
++    /**
++     * Does not grant the {@link PendingIntent} the background activity start privileges of its
++     * sender. If its creator made no choice and the sender is a system component, the activity can
++     * be started while the creator is visible or in the foreground.
++     * This mode can only be set by the sender of a {@link PendingIntent}.
++     */
++    @Hide
++    public static final int MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR = 6;
++
+     /**
+      * The package name that created the options.
+      */
+@@ -1418,9 +1427,14 @@ public class ActivityOptions extends ComponentOptions {
+             mPendingIntentCreatorBackgroundActivityStartMode =
+                     MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START;
+         } else {
+-            mPendingIntentCreatorBackgroundActivityStartMode = opts.getInt(
++            final int mode = opts.getInt(
+                     KEY_PENDING_INTENT_CREATOR_BACKGROUND_ACTIVITY_START_MODE,
+                     MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED);
++            // The creator of a PendingIntent cannot use a mode meant only for its sender.
++            mPendingIntentCreatorBackgroundActivityStartMode =
++                    mode == MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR
++                            ? MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED
++                            : mode;
+         }
+         mFlexibleLaunchSize = opts.getBoolean(KEY_FLEXIBLE_LAUNCH_SIZE, /* defaultValue = */ false);
+         mDisableStartingWindow = opts.getBoolean(KEY_DISABLE_STARTING_WINDOW);
+@@ -2336,6 +2350,11 @@ public class ActivityOptions extends ComponentOptions {
+     @NonNull
+     public ActivityOptions setPendingIntentCreatorBackgroundActivityStartMode(
+             @BackgroundActivityStartMode int mode) {
++        if (mode == MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR) {
++            throw new IllegalArgumentException(
++                    "MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR is only supported"
++                            + " for PendingIntent senders");
++        }
+         mPendingIntentCreatorBackgroundActivityStartMode = mode;
+         return this;
+     }
+diff --git a/core/java/android/app/ComponentOptions.java b/core/java/android/app/ComponentOptions.java
+index 614ab6036b83466e66c6bedc234253ae9f764f81..390a73f469556aa481a108bbff7373c5492b48d8 100644
+--- a/core/java/android/app/ComponentOptions.java
++++ b/core/java/android/app/ComponentOptions.java
+@@ -21,6 +21,7 @@ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_COMPAT;
++import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE;
+@@ -95,7 +96,8 @@ public class ComponentOptions {
+     @Hide
+     @Deprecated public boolean isPendingIntentBackgroundActivityLaunchAllowed() {
+         // cannot return all detail, so return the value used up to API level 33 for compatibility
+-        return mPendingIntentBalAllowed != MODE_BACKGROUND_ACTIVITY_START_DENIED;
++        return mPendingIntentBalAllowed != MODE_BACKGROUND_ACTIVITY_START_DENIED
++                && mPendingIntentBalAllowed != MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR;
+     }
+ 
+     /**
+@@ -117,6 +119,7 @@ public class ComponentOptions {
+             case MODE_BACKGROUND_ACTIVITY_START_ALLOWED:
+             case MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS:
+             case MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE:
++            case MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR:
+                 mPendingIntentBalAllowed = state;
+                 break;
+             case MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START:
+diff --git a/services/core/java/com/android/server/am/PendingIntentRecord.java b/services/core/java/com/android/server/am/PendingIntentRecord.java
+index 74c75820a773862059a4030345c2b6eb1c0d8096..d9acb7f95a874ec7b3fa89aeab5ae75f4757549e 100644
+--- a/services/core/java/com/android/server/am/PendingIntentRecord.java
++++ b/services/core/java/com/android/server/am/PendingIntentRecord.java
+@@ -22,6 +22,7 @@ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_COMPAT;
++import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED;
+ import static android.os.PowerWhitelistManager.TEMPORARY_ALLOWLIST_TYPE_FOREGROUND_SERVICE_ALLOWED;
+@@ -410,6 +411,7 @@ public final class PendingIntentRecord extends IIntentSender.Stub {
+         switch (options.getInt(ActivityOptions.KEY_PENDING_INTENT_BACKGROUND_ACTIVITY_ALLOWED,
+                 MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED)) {
+             case MODE_BACKGROUND_ACTIVITY_START_DENIED:
++            case MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR:
+                 return BackgroundStartPrivileges.NONE;
+             case MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED:
+                 return getDefaultBackgroundStartPrivileges(callingUid, callingPackage);
+diff --git a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+index fe81e919021b2ddeb7a3a16fb0733f5bc8c5163e..7f044db2a27a91d0e8405017a67c44854f76c40d 100644
+--- a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
++++ b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+@@ -17,6 +17,7 @@
+ package com.android.server.wm;
+ 
+ import static android.Manifest.permission.START_ACTIVITIES_FROM_BACKGROUND;
++import static android.Manifest.permission.STATUS_BAR_SERVICE;
+ import static android.app.ActivityManager.PROCESS_STATE_NONEXISTENT;
+ import static android.app.ActivityManager.PROCESS_STATE_TOP;
+ import static android.app.ActivityOptions.BackgroundActivityStartMode;
+@@ -25,6 +26,7 @@ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_A
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_COMPAT;
++import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED;
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED;
+ import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
+@@ -378,6 +380,8 @@ public class BackgroundActivityStartController {
+                     "MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE";
+             case MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START ->
+                     "MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_SENDER_CAN_START";
++            case MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR ->
++                    "MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR";
+             default -> "MODE_BACKGROUND_ACTIVITY_START_ALLOWED(" + startMode + ")";
+         };
+     }
+@@ -495,6 +499,11 @@ public class BackgroundActivityStartController {
+         final ActivityOptions mCheckedOptions;
+         final String mAutoOptInReason;
+         private final boolean mAutoOptInCaller;
++        /**
++         * A system sender asked to use the visible or foreground state of a creator that made no
++         * choice, instead of its own privileges.
++         */
++        private final boolean mCreatorOptInRequestedBySender;
+         private BalVerdict mResultForCaller;
+         private BalVerdict mResultForRealCaller;
+         private boolean mCallerGracePeriodRateLimited;
+@@ -561,10 +570,19 @@ public class BackgroundActivityStartController {
+                         callingUid, callingPackage, checkedOptions);
+             }
+ 
++            mCreatorOptInRequestedBySender = originatingPendingIntent != null
++                    && realCallerBackgroundActivityStartMode
++                            == MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR
++                    && callerBackgroundActivityStartMode
++                            == MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED
++                    && UserHandle.getAppId(callingUid) != ROOT_UID
++                    && UserHandle.getAppId(callingUid) != SYSTEM_UID
++                    && UserHandle.getAppId(callingUid) != UserHandle.getAppId(realCallingUid)
++                    && canSenderDeferToCreator(realCallingUid, realCallingPid);
++
+             if (mAutoOptInReason != null) {
+                 // grant BAL privileges unless explicitly opted out
+-                mBalAllowedByPiSender = realCallerBackgroundActivityStartMode
+-                        == MODE_BACKGROUND_ACTIVITY_START_DENIED
++                mBalAllowedByPiSender = realCallerExplicitOptOut()
+                         ? BackgroundStartPrivileges.NONE
+                         : BackgroundStartPrivileges.ALLOW_BAL;
+             } else if (UserHandle.getAppId(realCallingUid) == SYSTEM_UID
+@@ -626,6 +644,13 @@ public class BackgroundActivityStartController {
+             }
+         }
+ 
++        private boolean canSenderDeferToCreator(int realCallingUid, int realCallingPid) {
++            return UserHandle.getAppId(realCallingUid) == SYSTEM_UID
++                    || ActivityTaskManagerService.checkPermission(STATUS_BAR_SERVICE,
++                            sanitizePidForPermissionCheck(realCallingUid, realCallingPid),
++                            realCallingUid) == PERMISSION_GRANTED;
++        }
++
+         private BackgroundStartPrivileges getBackgroundStartPrivilegesAllowedByCreator(
+                 int callingUid, String callingPackage, ActivityOptions checkedOptions) {
+             switch (checkedOptions.getPendingIntentCreatorBackgroundActivityStartMode()) {
+@@ -691,6 +716,9 @@ public class BackgroundActivityStartController {
+         }
+ 
+         public boolean callerExplicitOptInOrAutoOptIn() {
++            if (mCreatorOptInRequestedBySender) {
++                return true;
++            }
+             if (mAutoOptInCaller) {
+                 return !callerExplicitOptOut();
+             }
+@@ -709,6 +737,8 @@ public class BackgroundActivityStartController {
+             return mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
+                     != MODE_BACKGROUND_ACTIVITY_START_DENIED
+                     && mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
++                    != MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR
++                    && mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
+                     != MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED
+                     && mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
+                     != MODE_BACKGROUND_ACTIVITY_START_COMPAT;
+@@ -721,7 +751,9 @@ public class BackgroundActivityStartController {
+ 
+         public boolean realCallerExplicitOptOut() {
+             return mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
+-                    == MODE_BACKGROUND_ACTIVITY_START_DENIED;
++                    == MODE_BACKGROUND_ACTIVITY_START_DENIED
++                    || mCheckedOptions.getPendingIntentBackgroundActivityStartMode()
++                    == MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR;
+         }
+ 
+         public boolean callerExplicitOptInOrOut() {
+@@ -802,6 +834,9 @@ public class BackgroundActivityStartController {
+                 sb.append("; realCallerStartMode: ").append(balStartModeToString(
+                         mCheckedOptions.getPendingIntentBackgroundActivityStartMode()));
+             }
++            if (mCreatorOptInRequestedBySender) {
++                sb.append("; creatorOptInRequestedBySender: true");
++            }
+             sb.append("]");
+             return sb.toString();
+         }
+@@ -1616,7 +1651,8 @@ public class BackgroundActivityStartController {
+         }
+         boolean evaluateVisibleOnly =
+                 state.mCheckedOptions.getPendingIntentCreatorBackgroundActivityStartMode()
+-                        == MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE;
++                        == MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
++                        || state.mCreatorOptInRequestedBySender;
+         boolean basedOnRealCaller = false;
+         if (evaluateVisibleOnly) {
+             return evaluateChain(state, basedOnRealCaller, mCheckCallerVisible,
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+index 5c0bc35eb95662341c1834a4b63fbc1011f47233..01f53dddf1aa946a08f5d5aafaa98b76a5852889 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java
+@@ -30,6 +30,7 @@ import static com.android.server.wm.BackgroundActivityStartController.BAL_BLOCK;
+ 
+ import static com.google.common.truth.Truth.assertThat;
+ 
++import static org.junit.Assert.assertThrows;
+ import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.ArgumentMatchers.anyInt;
+ import static org.mockito.ArgumentMatchers.anyString;
+@@ -1156,6 +1157,54 @@ public class BackgroundActivityStartControllerTests {
+                 checkedOptions);
+     }
+ 
++    @Test
++    public void testPendingIntent_systemSenderDefersToCreator_needsVisibleCreator() {
++        ActivityOptions checkedOptions = ActivityOptions.makeBasic()
++                .setPendingIntentBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR);
++        Mockito.when(mService.getBalAppSwitchesState()).thenReturn(
++                ActivityTaskManagerService.APP_SWITCH_ALLOW);
++        // The sender could start the activity, but does not lend that privilege
++        Mockito.when(mVisibleActivityProcessTracker.hasVisibleNotPinnedActivity(
++                Process.SYSTEM_UID)).thenReturn(true);
++        assertThat(startWithSender(Process.SYSTEM_UID, checkedOptions).blocks()).isTrue();
++
++        Mockito.when(mVisibleActivityProcessTracker.hasVisibleNotPinnedActivity(REGULAR_UID_1))
++                .thenReturn(true);
++        BalVerdict verdict = startWithSender(Process.SYSTEM_UID, checkedOptions);
++        assertThat(verdict.getCode()).isEqualTo(BAL_ALLOW_VISIBLE_WINDOW);
++        assertThat(verdict.isBasedOnCaller()).isTrue();
++
++        // Another app cannot opt in for the creator
++        assertThat(startWithSender(REGULAR_UID_2, checkedOptions).blocks()).isTrue();
++
++        // The creator opted out
++        checkedOptions.setPendingIntentCreatorBackgroundActivityStartMode(
++                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED);
++        assertThat(startWithSender(Process.SYSTEM_UID, checkedOptions).blocks()).isTrue();
++    }
++
++    @Test
++    public void testDeferToCreator_isOnlyForSenders() {
++        assertThrows(IllegalArgumentException.class, () -> ActivityOptions.makeBasic()
++                .setPendingIntentCreatorBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR));
++
++        ActivityOptions options = ActivityOptions.makeBasic();
++        options.setPendingIntentBackgroundActivityStartMode(
++                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR);
++        assertThat(options.isPendingIntentBackgroundActivityLaunchAllowed()).isFalse();
++        assertThat(PendingIntentRecord.getBackgroundStartPrivilegesAllowedByCaller(options,
++                REGULAR_UID_1, REGULAR_PACKAGE_1)).isEqualTo(BackgroundStartPrivileges.NONE);
++    }
++
++    private BalVerdict startWithSender(int senderUid, ActivityOptions checkedOptions) {
++        return mController.checkBackgroundActivityStart(REGULAR_UID_1, REGULAR_PID_1,
++                REGULAR_PACKAGE_1, senderUid, REGULAR_PID_2, null /* callerApp */,
++                mPendingIntentRecord, false, null /* resultRecord */, TEST_INTENT,
++                checkedOptions);
++    }
++
+     @Test
+     public void testGracePeriod_startsAreRateLimitedPerUid() {
+         mController.mInGracePeriod = true;

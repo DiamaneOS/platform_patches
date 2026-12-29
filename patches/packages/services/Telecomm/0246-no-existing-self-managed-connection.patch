@@ -1,0 +1,64 @@
+diff --git a/src/com/android/server/telecom/ConnectionServiceWrapper.java b/src/com/android/server/telecom/ConnectionServiceWrapper.java
+index fc6c413c4081c090d3bd632f96278e4efa879192..3d1dd07c73d49951b9179f3ba68a4dc7edef2b07 100644
+--- a/src/com/android/server/telecom/ConnectionServiceWrapper.java
++++ b/src/com/android/server/telecom/ConnectionServiceWrapper.java
+@@ -50,6 +50,7 @@ import android.telecom.Logging.Session;
+ import android.telecom.Logging.Runnable;
+ import android.telecom.ParcelableConference;
+ import android.telecom.ParcelableConnection;
++import android.telecom.PhoneAccount;
+ import android.telecom.PhoneAccountHandle;
+ import android.telecom.QueryLocationException;
+ import android.telecom.StatusHints;
+@@ -1240,6 +1241,13 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+                 synchronized (mLock) {
+                     if (isCallerEligibleToManagePhoneAccount(callingPhoneAccountHandle,
+                             userHandle, callingUid, hasCrossUserAccess)) {
++                        PhoneAccount phoneAccount = mPhoneAccountRegistrar
++                                .getPhoneAccountUnchecked(callingPhoneAccountHandle);
++                        if (phoneAccount != null && phoneAccount.isSelfManaged()) {
++                            Log.w(this, "addExistingConnection: self-managed PhoneAccount cannot "
++                                    + "add existing connection.");
++                            return;
++                        }
+                         logIncoming("addExistingConnection %s %s", callId, connection);
+ 
+                         Bundle connectionExtras = connection.getExtras();
+diff --git a/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java b/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java
+index 296420f2d1fbf952b9f2a19287e400ffacd39354..deaab30e5dc481eb5549fca7fc5b02d4ded42d77 100644
+--- a/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java
++++ b/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java
+@@ -69,6 +69,7 @@ import android.telecom.GatewayInfo;
+ import android.telecom.Logging.Session;
+ import android.telecom.ParcelableConference;
+ import android.telecom.ParcelableConnection;
++import android.telecom.PhoneAccount;
+ import android.telecom.PhoneAccountHandle;
+ import android.telecom.QueryLocationException;
+ import android.telecom.StatusHints;
+@@ -2480,6 +2481,25 @@ public class ConnectionServiceWrapperTest extends TelecomTestCase {
+         verify(mMockCallsManager).createCallForExistingConnection(eq("new_id"), any());
+     }
+ 
++    @Test
++    public void testAdapterAddExistingConnection_SelfManagedAccount() throws RemoteException {
++        PhoneAccountHandle ph = new PhoneAccountHandle(COMPONENT_NAME, "id");
++        ParcelableConnection connection = new ParcelableConnection(
++                ph, Connection.STATE_ACTIVE, 0, 0, 0, Uri.parse("tel:123"), 1, "name", 1,
++                null, 0, false, false, 0, 0, null, null, new ArrayList<>(), null, null,
++                android.telecom.Call.Details.DIRECTION_INCOMING,
++                Connection.VERIFICATION_STATUS_NOT_VERIFIED);
++        when(mMockPhoneAccountRegistrar.getSelfManagedPhoneAccounts(any()))
++                .thenReturn(Collections.singletonList(ph));
++        when(mMockPhoneAccountRegistrar.getPhoneAccountUnchecked(ph)).thenReturn(
++                new PhoneAccount.Builder(ph, "voip")
++                        .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
++                        .build());
++
++        mAdapter.addExistingConnection("new_id", connection, null);
++        verify(mMockCallsManager, never()).createCallForExistingConnection(anyString(), any());
++    }
++
+     @Test
+     public void testAdapterAddConferenceCallFromConnection_NoAccountMatch() throws RemoteException {
+         PhoneAccountHandle ph = mock(PhoneAccountHandle.class);

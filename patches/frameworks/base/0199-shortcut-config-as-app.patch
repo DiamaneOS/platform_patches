@@ -1,0 +1,132 @@
+diff --git a/services/core/java/com/android/server/pm/LauncherAppsService.java b/services/core/java/com/android/server/pm/LauncherAppsService.java
+index 9ab4a7fd5ae5827610f82a380a1004e62bf48142..aea78275a6d649b7f3333432feeb9bcf828ea7da 100644
+--- a/services/core/java/com/android/server/pm/LauncherAppsService.java
++++ b/services/core/java/com/android/server/pm/LauncherAppsService.java
+@@ -1073,37 +1073,51 @@ public class LauncherAppsService extends SystemService {
+         public IntentSender getShortcutConfigActivityIntent(String callingPackage,
+                 ComponentName component, UserHandle user) throws RemoteException {
+             ensureShortcutPermission(callingPackage);
+-            if (!canAccessProfile(user.getIdentifier(), "Cannot check package")) {
++            final int userId = user.getIdentifier();
++            if (!canAccessProfile(userId, "Cannot check package")) {
+                 return null;
+             }
+             Objects.requireNonNull(component);
++            final String packageName = component.getPackageName();
+ 
+             // All right, create the sender.
+             final int callingUid = injectBinderCallingUid();
+-            final long identity = Binder.clearCallingIdentity();
++            final long identity = injectClearCallingIdentity();
+             try {
+                 Intent packageIntent = new Intent(Intent.ACTION_CREATE_SHORTCUT)
+-                        .setPackage(component.getPackageName());
++                        .setPackage(packageName);
+                 List<ResolveInfo> apps =
+                         mPackageManagerInternal.queryIntentActivities(packageIntent,
+                                 packageIntent.resolveTypeIfNeeded(mContext.getContentResolver()),
+                                 PackageManager.MATCH_DIRECT_BOOT_AWARE
+                                         | PackageManager.MATCH_DIRECT_BOOT_UNAWARE,
+-                                callingUid, user.getIdentifier());
++                                callingUid, userId);
+                 // ensure that the component is present in the list
+                 if (!apps.stream().anyMatch(
+                         ri -> component.getClassName().equals(ri.activityInfo.name))) {
+                     return null;
+                 }
+ 
++                final int packageUid = mPackageManagerInternal.getPackageUid(
++                        packageName, 0 /* flags */, userId);
++                if (packageUid == Process.INVALID_UID) {
++                    Slog.w(TAG, "Cannot find UID for shortcut config package " + packageName
++                            + " in user " + userId);
++                    return null;
++                }
++
++                // The activity is started as its own app and not as the system.
+                 Intent intent = new Intent(Intent.ACTION_CREATE_SHORTCUT).setComponent(component);
+-                final PendingIntent pi = PendingIntent.getActivityAsUser(
+-                        mContext, 0, intent, PendingIntent.FLAG_ONE_SHOT
++                final ActivityOptions options = ActivityOptions.makeBasic()
++                        .setPendingIntentCreatorBackgroundActivityStartMode(
++                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED);
++                final PendingIntent pi = mActivityManagerInternal.getPendingIntentActivityAsApp(
++                        0, intent, PendingIntent.FLAG_ONE_SHOT
+                                 | PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT,
+-                        null, user);
++                        options.toBundle(), packageName, packageUid);
+                 return pi == null ? null : pi.getIntentSender();
+             } finally {
+-                Binder.restoreCallingIdentity(identity);
++                injectRestoreCallingIdentity(identity);
+             }
+         }
+ 
+diff --git a/services/tests/servicestests/src/com/android/server/pm/ShortcutManagerTest10.java b/services/tests/servicestests/src/com/android/server/pm/ShortcutManagerTest10.java
+index e120e79f2163c05ba09ecabbb76eb385e5948db9..8d435a98421a3355de645d3fd38d87714eac0ed4 100644
+--- a/services/tests/servicestests/src/com/android/server/pm/ShortcutManagerTest10.java
++++ b/services/tests/servicestests/src/com/android/server/pm/ShortcutManagerTest10.java
+@@ -21,17 +21,27 @@ import static com.android.server.pm.shortcutmanagertest.ShortcutManagerTestUtils
+ import static org.junit.Assert.assertEquals;
+ import static org.junit.Assert.assertFalse;
+ import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
+ import static org.junit.Assert.assertTrue;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyInt;
++import static org.mockito.ArgumentMatchers.anyLong;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.ArgumentMatchers.eq;
+ import static org.mockito.Mockito.doReturn;
+ import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+ 
++import android.app.PendingIntent;
+ import android.content.ComponentName;
+ import android.content.Intent;
+ import android.content.pm.LauncherActivityInfo;
+ import android.content.pm.LauncherApps.PinItemRequest;
+ import android.content.pm.ShortcutInfo;
+ import android.content.pm.ShortcutManager;
++import android.os.Bundle;
++import android.os.Process;
+ import android.platform.test.annotations.Presubmit;
+ 
+ import androidx.test.filters.SmallTest;
+@@ -176,11 +186,35 @@ public class ShortcutManagerTest10 extends BaseShortcutManagerTest {
+     @Test
+     public void testStartConfigActivity_defaultLauncher() {
+         LauncherActivityInfo info = setupMockActivityInfo();
++        String packageName = info.getComponentName().getPackageName();
++        int packageUid = HANDLE_USER_10.getUid(Process.FIRST_APPLICATION_UID + 1);
+         prepareIntentActivities(info.getComponentName());
++        when(mMockPackageManagerInternal.getPackageUid(eq(packageName), anyLong(), eq(USER_10)))
++                .thenReturn(packageUid);
++        PendingIntent pendingIntent = PendingIntent.getActivity(getTestContext(), 0,
++                new Intent().setPackage(packageName), PendingIntent.FLAG_IMMUTABLE);
++        when(mMockActivityManagerInternal.getPendingIntentActivityAsApp(anyInt(),
++                any(Intent.class), anyInt(), any(Bundle.class), anyString(), anyInt()))
++                .thenReturn(pendingIntent);
+         setDefaultLauncher(USER_10, LAUNCHER_1);
+         runWithCaller(LAUNCHER_1, USER_10, () ->
+             assertNotNull(mLauncherApps.getShortcutConfigActivityIntent(info))
+         );
++        // The activity must be started with the identity of its own app.
++        verify(mMockActivityManagerInternal).getPendingIntentActivityAsApp(anyInt(),
++                any(Intent.class), anyInt(), any(Bundle.class), eq(packageName), eq(packageUid));
++    }
++
++    @Test
++    public void testStartConfigActivity_unknownUid() {
++        LauncherActivityInfo info = setupMockActivityInfo();
++        prepareIntentActivities(info.getComponentName());
++        when(mMockPackageManagerInternal.getPackageUid(anyString(), anyLong(), eq(USER_10)))
++                .thenReturn(Process.INVALID_UID);
++        setDefaultLauncher(USER_10, LAUNCHER_1);
++        runWithCaller(LAUNCHER_1, USER_10, () ->
++            assertNull(mLauncherApps.getShortcutConfigActivityIntent(info))
++        );
+     }
+ 
+     @Test

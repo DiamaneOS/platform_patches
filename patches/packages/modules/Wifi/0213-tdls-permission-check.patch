@@ -1,0 +1,470 @@
+diff --git a/service/java/com/android/server/wifi/WifiServiceImpl.java b/service/java/com/android/server/wifi/WifiServiceImpl.java
+index 5d901714a9052ec0c91baa5690b3a03219b24dd8..1fc77dfeb7c30431fb08ceabbac16b72b83da93e 100644
+--- a/service/java/com/android/server/wifi/WifiServiceImpl.java
++++ b/service/java/com/android/server/wifi/WifiServiceImpl.java
+@@ -6346,6 +6346,141 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+         return info;
+     }
+ 
++    private void notifyTdlsResult(IBooleanListener listener, boolean result) {
++        try {
++            listener.onResult(result);
++        } catch (RemoteException e) {
++            Log.e(TAG, e.getMessage(), e);
++        }
++    }
++
++    private void notifyTdlsResult(IIntegerListener listener, int result) {
++        try {
++            listener.onResult(result);
++        } catch (RemoteException e) {
++            Log.e(TAG, e.getMessage(), e);
++        }
++    }
++
++    private void reportTdlsPermissionAnomaly(int uid, String message) {
++        EventLog.writeEvent(0x534e4554, "564095240", uid, message);
++    }
++
++    @NonNull
++    private String[] getCallingPackages(int uid) {
++        final long ident = Binder.clearCallingIdentity();
++        try {
++            final String[] packages = mContext.getPackageManager().getPackagesForUid(uid);
++            return packages == null ? new String[0] : packages;
++        } finally {
++            Binder.restoreCallingIdentity(ident);
++        }
++    }
++
++    /**
++     * Returns the package of the caller that may use the TDLS API, or null when no package of the
++     * caller may use it.
++     *
++     * @param isChange whether the call changes the TDLS state instead of only reading it
++     * @param needsNearbyPermission whether the call also needs the nearby devices permission, or
++     *                              location for apps with a lower target SDK
++     */
++    @Nullable
++    private String resolveAuthorizedTdlsCallerPackage(int pid, int uid, boolean isChange,
++            boolean needsNearbyPermission, String methodName) {
++        if (UserHandle.getAppId(uid) == Process.SYSTEM_UID
++                || mWifiPermissionsUtil.checkNetworkSettingsPermission(uid)
++                || mWifiPermissionsUtil.checkNetworkStackPermission(uid)
++                || mWifiPermissionsUtil.checkMainlineNetworkStackPermission(uid)) {
++            final String[] packages = getCallingPackages(uid);
++            return packages.length > 0 && !TextUtils.isEmpty(packages[0])
++                    ? packages[0] : "<unknown>";
++        }
++
++        final boolean isAllowedUser;
++        final long ident = Binder.clearCallingIdentity();
++        try {
++            isAllowedUser =
++                    mWifiPermissionsUtil.doesUidBelongToCurrentUserOrDeviceOwnerOrController(uid);
++        } finally {
++            Binder.restoreCallingIdentity(ident);
++        }
++        if (!isAllowedUser) {
++            reportTdlsPermissionAnomaly(uid, methodName + ": background user");
++            return null;
++        }
++
++        final String[] packages = getCallingPackages(uid);
++        if (packages.length == 0) {
++            reportTdlsPermissionAnomaly(uid, methodName + ": missing package");
++            return null;
++        }
++
++        final boolean hasPermission;
++        if (isChange) {
++            hasPermission = mContext.checkPermission(Manifest.permission.CHANGE_WIFI_STATE, pid,
++                    uid) == PackageManager.PERMISSION_GRANTED
++                    && mContext.checkPermission(Manifest.permission.INTERNET, pid, uid)
++                    == PackageManager.PERMISSION_GRANTED;
++        } else {
++            hasPermission = mContext.checkPermission(Manifest.permission.ACCESS_WIFI_STATE, pid,
++                    uid) == PackageManager.PERMISSION_GRANTED;
++        }
++        if (!hasPermission) {
++            reportTdlsPermissionAnomaly(uid, methodName + (isChange
++                    ? ": missing CHANGE_WIFI_STATE/INTERNET" : ": missing ACCESS_WIFI_STATE"));
++            return null;
++        }
++
++        final String message = TAG + "#" + methodName;
++        boolean hasPackage = false;
++        boolean isMissingNearbyPermission = false;
++        for (String packageName : packages) {
++            if (TextUtils.isEmpty(packageName)) {
++                continue;
++            }
++            hasPackage = true;
++            if (isChange && mAppOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_CHANGE_WIFI_STATE,
++                    uid, packageName) != AppOpsManager.MODE_ALLOWED) {
++                continue;
++            }
++            if (needsNearbyPermission
++                    && !hasTdlsNearbyPermission(pid, uid, packageName, message)) {
++                isMissingNearbyPermission = true;
++                continue;
++            }
++            if (isChange && mAppOps.noteOpNoThrow(AppOpsManager.OPSTR_CHANGE_WIFI_STATE, uid,
++                    packageName, /* attributionTag */ null, message)
++                    != AppOpsManager.MODE_ALLOWED) {
++                continue;
++            }
++            return packageName;
++        }
++
++        if (!hasPackage) {
++            reportTdlsPermissionAnomaly(uid, methodName + ": missing package");
++        } else if (isMissingNearbyPermission) {
++            reportTdlsPermissionAnomaly(uid, methodName + ": missing nearby/location permission");
++        } else {
++            reportTdlsPermissionAnomaly(uid, methodName + ": CHANGE_WIFI_STATE app-op denied");
++        }
++        return null;
++    }
++
++    private boolean hasTdlsNearbyPermission(int pid, int uid, String packageName, String message) {
++        if (isPlatformOrTargetSdkLessThanT(packageName, uid)) {
++            return mWifiPermissionsUtil.checkCallersLocationPermission(packageName,
++                    /* featureId */ null, uid, /* coarseForTargetSdkLessThanQ */ false, message);
++        }
++        final AttributionSource.Builder attributionSource =
++                new AttributionSource.Builder(uid).setPackageName(packageName);
++        if (SdkLevel.isAtLeastU()) {
++            attributionSource.setPid(pid);
++        }
++        return mWifiPermissionsUtil.checkNearbyDevicesPermission(attributionSource.build(),
++                /* checkForLocation */ false, message);
++    }
++
+     /**
+      * enable TDLS for the local NIC to remote NIC
+      * The APPs don't know the remote MAC address to identify NIC though,
+@@ -6395,7 +6530,11 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+                     Log.w(TAG, "Did not find remoteAddress {" + remoteIpAddress + "} in "
+                             + "/proc/net/arp");
+                 } else {
+-                    enableTdlsWithMacAddress(macAddress, enable);
++                    // The caller was checked in enableTdls().
++                    final String remoteMacAddress = macAddress;
++                    mWifiThreadRunner.post(() ->
++                            mActiveModeWarden.getPrimaryClientModeManager().enableTdls(
++                                    remoteMacAddress, enable), TAG + "#enableTdls");
+                 }
+ 
+             } catch (FileNotFoundException e) {
+@@ -6412,12 +6551,19 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+         if (remoteAddress == null) {
+           throw new IllegalArgumentException("remoteAddress cannot be null");
+         }
+-        mLog.info("enableTdls uid=% enable=%").c(Binder.getCallingUid()).c(enable).flush();
++        final int callingPid = Binder.getCallingPid();
++        final int callingUid = Binder.getCallingUid();
++        final String packageName = resolveAuthorizedTdlsCallerPackage(callingPid, callingUid,
++                /* isChange */ true, /* needsNearbyPermission */ true, "enableTdls");
++        if (packageName == null) {
++            return;
++        }
++        mLog.info("enableTdls uid=% enable=%").c(callingUid).c(enable).flush();
+         TdlsTaskParams params = new TdlsTaskParams();
+         params.mRemoteIpAddress = remoteAddress;
+         params.mEnable = enable;
+         mLastCallerInfoManager.put(WifiManager.API_SET_TDLS_ENABLED, Process.myTid(),
+-                Binder.getCallingUid(), Binder.getCallingPid(), "<unknown>", enable);
++                callingUid, callingPid, packageName, enable);
+         new TdlsTask().execute(params);
+     }
+ 
+@@ -6434,35 +6580,44 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+             throw new NullPointerException("listener should not be null");
+         }
+ 
++        final int callingPid = Binder.getCallingPid();
++        final int callingUid = Binder.getCallingUid();
++        final String packageName = resolveAuthorizedTdlsCallerPackage(callingPid, callingUid,
++                /* isChange */ true, /* needsNearbyPermission */ true,
++                "enableTdlsWithRemoteIpAddress");
++        if (packageName == null) {
++            notifyTdlsResult(listener, false);
++            return;
++        }
+         mLog.info("enableTdlsWithRemoteIpAddress uid=% enable=%")
+-                .c(Binder.getCallingUid()).c(enable).flush();
++                .c(callingUid).c(enable).flush();
+         mLastCallerInfoManager.put(WifiManager.API_SET_TDLS_ENABLED,
+-                Process.myTid(), Binder.getCallingUid(), Binder.getCallingPid(), "<unknown>",
+-                enable);
++                Process.myTid(), callingUid, callingPid, packageName, enable);
+ 
+-        mWifiThreadRunner.post(() -> {
+-            try {
+-                listener.onResult(
+-                        mActiveModeWarden.getPrimaryClientModeManager()
+-                                .enableTdlsWithRemoteIpAddress(remoteAddress, enable));
+-            } catch (RemoteException e) {
+-                Log.e(TAG, e.getMessage(), e);
+-            }
+-        }, TAG + "#enableTdlsWithRemoteIpAddress");
++        mWifiThreadRunner.post(() -> notifyTdlsResult(listener,
++                mActiveModeWarden.getPrimaryClientModeManager()
++                        .enableTdlsWithRemoteIpAddress(remoteAddress, enable)),
++                TAG + "#enableTdlsWithRemoteIpAddress");
+     }
+ 
+     @Override
+     public void enableTdlsWithMacAddress(String remoteMacAddress, boolean enable) {
+-        mLog.info("enableTdlsWithMacAddress uid=% enable=%")
+-                .c(Binder.getCallingUid())
+-                .c(enable)
+-                .flush();
+         if (remoteMacAddress == null) {
+           throw new IllegalArgumentException("remoteMacAddress cannot be null");
+         }
++        final int callingPid = Binder.getCallingPid();
++        final int callingUid = Binder.getCallingUid();
++        final String packageName = resolveAuthorizedTdlsCallerPackage(callingPid, callingUid,
++                /* isChange */ true, /* needsNearbyPermission */ true, "enableTdlsWithMacAddress");
++        if (packageName == null) {
++            return;
++        }
++        mLog.info("enableTdlsWithMacAddress uid=% enable=%")
++                .c(callingUid)
++                .c(enable)
++                .flush();
+         mLastCallerInfoManager.put(WifiManager.API_SET_TDLS_ENABLED_WITH_MAC_ADDRESS,
+-                Process.myTid(), Binder.getCallingUid(), Binder.getCallingPid(), "<unknown>",
+-                enable);
++                Process.myTid(), callingUid, callingPid, packageName, enable);
+         mWifiThreadRunner.post(() ->
+                 mActiveModeWarden.getPrimaryClientModeManager().enableTdls(
+                         remoteMacAddress, enable), TAG + "#enableTdlsWithMacAddress");
+@@ -6481,22 +6636,25 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+             throw new NullPointerException("listener should not be null");
+         }
+ 
++        final int callingPid = Binder.getCallingPid();
++        final int callingUid = Binder.getCallingUid();
++        final String packageName = resolveAuthorizedTdlsCallerPackage(callingPid, callingUid,
++                /* isChange */ true, /* needsNearbyPermission */ true,
++                "enableTdlsWithRemoteMacAddress");
++        if (packageName == null) {
++            notifyTdlsResult(listener, false);
++            return;
++        }
+         mLog.info("enableTdlsWithRemoteMacAddress uid=% enable=%")
+-                .c(Binder.getCallingUid()).c(enable).flush();
++                .c(callingUid).c(enable).flush();
+         mLastCallerInfoManager.put(
+                 WifiManager.API_SET_TDLS_ENABLED_WITH_MAC_ADDRESS,
+-                Process.myTid(), Binder.getCallingUid(), Binder.getCallingPid(), "<unknown>",
+-                enable);
++                Process.myTid(), callingUid, callingPid, packageName, enable);
+ 
+-        mWifiThreadRunner.post(() -> {
+-            try {
+-                listener.onResult(
+-                        mActiveModeWarden.getPrimaryClientModeManager()
+-                                .enableTdls(remoteMacAddress, enable));
+-            } catch (RemoteException e) {
+-                Log.e(TAG, e.getMessage(), e);
+-            }
+-        }, TAG + "#enableTdlsWithRemoteMacAddress");
++        mWifiThreadRunner.post(() -> notifyTdlsResult(listener,
++                mActiveModeWarden.getPrimaryClientModeManager()
++                        .enableTdls(remoteMacAddress, enable)),
++                TAG + "#enableTdlsWithRemoteMacAddress");
+     }
+ 
+     /**
+@@ -6507,15 +6665,16 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+         if (listener == null) {
+             throw new NullPointerException("listener should not be null");
+         }
+-        mWifiThreadRunner.post(() -> {
+-            try {
+-                listener.onResult(
+-                        mActiveModeWarden.getPrimaryClientModeManager()
+-                                .isTdlsOperationCurrentlyAvailable());
+-            } catch (RemoteException e) {
+-                Log.e(TAG, e.getMessage(), e);
+-            }
+-        }, TAG + "#isTdlsOperationCurrentlyAvailable");
++        if (resolveAuthorizedTdlsCallerPackage(Binder.getCallingPid(), Binder.getCallingUid(),
++                /* isChange */ false, /* needsNearbyPermission */ false,
++                "isTdlsOperationCurrentlyAvailable") == null) {
++            notifyTdlsResult(listener, false);
++            return;
++        }
++        mWifiThreadRunner.post(() -> notifyTdlsResult(listener,
++                mActiveModeWarden.getPrimaryClientModeManager()
++                        .isTdlsOperationCurrentlyAvailable()),
++                TAG + "#isTdlsOperationCurrentlyAvailable");
+     }
+ 
+     /**
+@@ -6530,15 +6689,16 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+         if (listener == null) {
+             throw new NullPointerException("listener should not be null");
+         }
+-        mWifiThreadRunner.post(() -> {
+-            try {
+-                listener.onResult(
+-                        mActiveModeWarden.getPrimaryClientModeManager()
+-                                .getMaxSupportedConcurrentTdlsSessions());
+-            } catch (RemoteException e) {
+-                Log.e(TAG, e.getMessage(), e);
+-            }
+-        }, TAG + "#getMaxSupportedConcurrentTdlsSessions");
++        if (resolveAuthorizedTdlsCallerPackage(Binder.getCallingPid(), Binder.getCallingUid(),
++                /* isChange */ false, /* needsNearbyPermission */ false,
++                "getMaxSupportedConcurrentTdlsSessions") == null) {
++            notifyTdlsResult(listener, -1);
++            return;
++        }
++        mWifiThreadRunner.post(() -> notifyTdlsResult(listener,
++                mActiveModeWarden.getPrimaryClientModeManager()
++                        .getMaxSupportedConcurrentTdlsSessions()),
++                TAG + "#getMaxSupportedConcurrentTdlsSessions");
+     }
+ 
+     /**
+@@ -6549,15 +6709,16 @@ public class WifiServiceImpl extends IWifiManager.Stub {
+         if (listener == null) {
+             throw new NullPointerException("listener should not be null");
+         }
+-        mWifiThreadRunner.post(() -> {
+-            try {
+-                listener.onResult(
+-                        mActiveModeWarden.getPrimaryClientModeManager()
+-                                .getNumberOfEnabledTdlsSessions());
+-            } catch (RemoteException e) {
+-                Log.e(TAG, e.getMessage(), e);
+-            }
+-        }, TAG + "#getNumberOfEnabledTdlsSessions");
++        if (resolveAuthorizedTdlsCallerPackage(Binder.getCallingPid(), Binder.getCallingUid(),
++                /* isChange */ false, /* needsNearbyPermission */ true,
++                "getNumberOfEnabledTdlsSessions") == null) {
++            notifyTdlsResult(listener, 0);
++            return;
++        }
++        mWifiThreadRunner.post(() -> notifyTdlsResult(listener,
++                mActiveModeWarden.getPrimaryClientModeManager()
++                        .getNumberOfEnabledTdlsSessions()),
++                TAG + "#getNumberOfEnabledTdlsSessions");
+     }
+ 
+     /**
+diff --git a/service/tests/wifitests/src/com/android/server/wifi/WifiServiceImplTest.java b/service/tests/wifitests/src/com/android/server/wifi/WifiServiceImplTest.java
+index a143f69ca1ed8d13e5adaa4b398dcb17e75698d6..82806130333cebbf6d7887e08df473994b434931 100644
+--- a/service/tests/wifitests/src/com/android/server/wifi/WifiServiceImplTest.java
++++ b/service/tests/wifitests/src/com/android/server/wifi/WifiServiceImplTest.java
+@@ -10605,8 +10605,65 @@ public class WifiServiceImplTest extends WifiBaseTest {
+         verify(mSettingsStore).handleWifiScoringEnabled(true);
+     }
+ 
++    private void setUpTdlsCallerWithoutPrivilegedPermission() {
++        when(mPackageManager.getPackagesForUid(anyInt()))
++                .thenReturn(new String[] {TEST_PACKAGE_NAME});
++        when(mWifiPermissionsUtil.doesUidBelongToCurrentUserOrDeviceOwnerOrController(anyInt()))
++                .thenReturn(true);
++        when(mContext.checkPermission(anyString(), anyInt(), anyInt()))
++                .thenReturn(PackageManager.PERMISSION_GRANTED);
++        when(mAppOpsManager.unsafeCheckOpNoThrow(
++                eq(AppOpsManager.OPSTR_CHANGE_WIFI_STATE), anyInt(), eq(TEST_PACKAGE_NAME)))
++                .thenReturn(AppOpsManager.MODE_ALLOWED);
++        when(mAppOpsManager.noteOpNoThrow(eq(AppOpsManager.OPSTR_CHANGE_WIFI_STATE), anyInt(),
++                eq(TEST_PACKAGE_NAME), any(), anyString())).thenReturn(AppOpsManager.MODE_ALLOWED);
++        // Apps with a target SDK lower than T need the location permission instead.
++        when(mWifiPermissionsUtil.isTargetSdkLessThan(anyString(), anyInt(), anyInt()))
++                .thenReturn(true);
++    }
++
++    @Test
++    public void testEnableTdlsNeedsNearbyOrLocationPermission() throws RemoteException {
++        setUpTdlsCallerWithoutPrivilegedPermission();
++        IBooleanListener listener = mock(IBooleanListener.class);
++        when(mClientModeManager.enableTdls(TEST_BSSID, true)).thenReturn(true);
++
++        when(mWifiPermissionsUtil.checkCallersLocationPermission(
++                any(), any(), anyInt(), anyBoolean(), any())).thenReturn(false);
++        mWifiServiceImpl.enableTdlsWithMacAddress(TEST_BSSID, true);
++        mWifiServiceImpl.enableTdlsWithRemoteMacAddress(TEST_BSSID, true, listener);
++        mLooper.dispatchAll();
++        verify(mClientModeManager, never()).enableTdls(any(), anyBoolean());
++        verify(listener).onResult(false);
++
++        when(mWifiPermissionsUtil.checkCallersLocationPermission(
++                any(), any(), anyInt(), anyBoolean(), any())).thenReturn(true);
++        mWifiServiceImpl.enableTdlsWithRemoteMacAddress(TEST_BSSID, true, listener);
++        mLooper.dispatchAll();
++        verify(mClientModeManager).enableTdls(TEST_BSSID, true);
++        verify(listener).onResult(true);
++    }
++
++    @Test
++    public void testTdlsQueriesFromBackgroundUserReturnDefaults() throws RemoteException {
++        setUpTdlsCallerWithoutPrivilegedPermission();
++        when(mWifiPermissionsUtil.doesUidBelongToCurrentUserOrDeviceOwnerOrController(anyInt()))
++                .thenReturn(false);
++        when(mClientModeManager.isTdlsOperationCurrentlyAvailable()).thenReturn(true);
++        when(mClientModeManager.getNumberOfEnabledTdlsSessions()).thenReturn(3);
++        IBooleanListener booleanListener = mock(IBooleanListener.class);
++        IIntegerListener integerListener = mock(IIntegerListener.class);
++
++        mWifiServiceImpl.isTdlsOperationCurrentlyAvailable(booleanListener);
++        mWifiServiceImpl.getNumberOfEnabledTdlsSessions(integerListener);
++        mLooper.dispatchAll();
++        verify(booleanListener).onResult(false);
++        verify(integerListener).onResult(0);
++    }
++
+     @Test
+     public void testEnabledTdlsWithMacAddress() {
++        when(mWifiPermissionsUtil.checkNetworkSettingsPermission(anyInt())).thenReturn(true);
+         mWifiServiceImpl.enableTdlsWithMacAddress(TEST_BSSID, true);
+         mLooper.dispatchAll();
+         verify(mClientModeManager).enableTdls(TEST_BSSID, true);
+@@ -10620,6 +10677,7 @@ public class WifiServiceImplTest extends WifiBaseTest {
+ 
+     @Test
+     public void testEnabledTdlsWithMacAddressCallback() throws RemoteException {
++        when(mWifiPermissionsUtil.checkNetworkSettingsPermission(anyInt())).thenReturn(true);
+         IBooleanListener listener = mock(IBooleanListener.class);
+         InOrder inOrder = inOrder(listener);
+ 
+@@ -10639,6 +10697,7 @@ public class WifiServiceImplTest extends WifiBaseTest {
+ 
+     @Test
+     public void testEnabledTdlsWithIpAddressCallback() throws RemoteException {
++        when(mWifiPermissionsUtil.checkNetworkSettingsPermission(anyInt())).thenReturn(true);
+         IBooleanListener listener = mock(IBooleanListener.class);
+         InOrder inOrder = inOrder(listener);
+ 
+@@ -10660,6 +10719,7 @@ public class WifiServiceImplTest extends WifiBaseTest {
+ 
+     @Test
+     public void testIsTdlsOperationCurrentlyAvailable() throws RemoteException {
++        when(mWifiPermissionsUtil.checkNetworkSettingsPermission(anyInt())).thenReturn(true);
+         IBooleanListener listener = mock(IBooleanListener.class);
+         InOrder inOrder = inOrder(listener);
+ 
+@@ -10676,6 +10736,7 @@ public class WifiServiceImplTest extends WifiBaseTest {
+ 
+     @Test
+     public void testGetMaxSupportedConcurrentTdlsSessions() throws RemoteException {
++        when(mWifiPermissionsUtil.checkNetworkSettingsPermission(anyInt())).thenReturn(true);
+         assumeTrue(SdkLevel.isAtLeastU());
+         IIntegerListener listener = mock(IIntegerListener.class);
+ 
+@@ -10687,6 +10748,7 @@ public class WifiServiceImplTest extends WifiBaseTest {
+ 
+     @Test
+     public void testGetNumberOfEnabledTdlsSessions() throws RemoteException {
++        when(mWifiPermissionsUtil.checkNetworkSettingsPermission(anyInt())).thenReturn(true);
+         IIntegerListener listener = mock(IIntegerListener.class);
+ 
+         when(mClientModeManager.getNumberOfEnabledTdlsSessions()).thenReturn(3);

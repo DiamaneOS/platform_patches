@@ -1,0 +1,297 @@
+diff --git a/src/com/android/providers/telephony/TelephonyProvider.java b/src/com/android/providers/telephony/TelephonyProvider.java
+index 0130b9d7b53aed4ae5f6aaaa360e1d4259f0ca09..06135871d6958f6b10d0f5e3d59dc79273480b65 100644
+--- a/src/com/android/providers/telephony/TelephonyProvider.java
++++ b/src/com/android/providers/telephony/TelephonyProvider.java
+@@ -99,6 +99,7 @@ import android.database.sqlite.SQLiteDatabase;
+ import android.database.sqlite.SQLiteException;
+ import android.database.sqlite.SQLiteOpenHelper;
+ import android.database.sqlite.SQLiteQueryBuilder;
++import android.database.sqlite.SQLiteTokenizer;
+ import android.net.Uri;
+ import android.os.Binder;
+ import android.os.Bundle;
+@@ -157,7 +158,9 @@ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+ import java.util.Set;
++import java.util.TreeMap;
+ import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.function.Consumer;
+ import java.util.stream.Collectors;
+ import java.util.zip.CRC32;
+ import java.util.zip.CheckedInputStream;
+@@ -4986,8 +4989,14 @@ public class TelephonyProvider extends ContentProvider
+         }
+ 
+         // Only enforce APN reading compat restrictions if querying the carriers table.
+-        if (CARRIERS_TABLE.equals(qb.getTables())) {
+-            enforceLegacyApnReadingPermissionCompat(qb);
++        if (CARRIERS_TABLE.equals(qb.getTables()) && !isApnReadingPermissionChangeEnabled()) {
++            try {
++                enforceLegacyApnReadingPermissionCompat(qb, selection, sort,
++                        hasPermissionForApnTable());
++            } catch (IllegalArgumentException e) {
++                loge("queryInternal: invalid legacy query: " + e);
++                return null;
++            }
+         }
+ 
+         synchronized (this) {
+@@ -5020,7 +5029,8 @@ public class TelephonyProvider extends ContentProvider
+ 
+     private static final Map<String, String> sLegacyProjectionMap;
+     static {
+-        sLegacyProjectionMap = new HashMap<>();
++        // SQLite column names are not case sensitive
++        sLegacyProjectionMap = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+         String[] columns = new String[] {
+                 _ID, NAME, APN, PROXY, PORT, MMSPROXY, MMSPORT, SERVER, USER,
+                 PASSWORD, MMSC, TYPE, NUMERIC, MCC, MNC, AUTH_TYPE, PROTOCOL,
+@@ -5037,12 +5047,67 @@ public class TelephonyProvider extends ContentProvider
+         }
+     }
+ 
+-    private void enforceLegacyApnReadingPermissionCompat(SQLiteQueryBuilder qb) {
+-        if (!isApnReadingPermissionChangeEnabled()) {
+-            // Legacy apps without APN permission are restricted to whitelisted queries.
+-            qb.setStrictGrammar(true);
+-            qb.setStrictColumns(true);
++    // Columns that legacy apps without APN permission can use in a query.
++    private static final Map<String, String> sLegacyRestrictedProjectionMap;
++    static {
++        sLegacyRestrictedProjectionMap = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
++        String[] columns = new String[] {
++                TYPE, MMSC, MMSPROXY, MMSPORT, MVNO_TYPE, MVNO_MATCH_DATA, APN, _ID,
++                EDITED_STATUS, CURRENT
++        };
++        for (String col : columns) {
++            sLegacyRestrictedProjectionMap.put(col, col);
++        }
++    }
++
++    /**
++     * Restricts the query of a legacy app to known columns, or to the columns that need no
++     * permission if the app does not have APN permission.
++     *
++     * @throws IllegalArgumentException if the selection or the sort order of an app without APN
++     *         permission uses another column.
++     */
++    private void enforceLegacyApnReadingPermissionCompat(SQLiteQueryBuilder qb, String selection,
++            String sort, boolean hasApnPermission) {
++        qb.setStrictGrammar(true);
++        qb.setStrictColumns(true);
++        if (hasApnPermission) {
+             qb.setProjectionMap(sLegacyProjectionMap);
++            return;
++        }
++        qb.setProjectionMap(sLegacyRestrictedProjectionMap);
++        rejectUnpairedSurrogates(selection);
++        rejectUnpairedSurrogates(sort);
++        Consumer<String> checker = token -> {
++            if (token == null) {
++                return;
++            }
++            String column = token.toLowerCase(Locale.US);
++            if (sLegacyProjectionMap.containsKey(column)
++                    && !sLegacyRestrictedProjectionMap.containsKey(column)) {
++                throw new IllegalArgumentException("Invalid column token " + token);
++            }
++        };
++        SQLiteTokenizer.tokenize(selection, SQLiteTokenizer.OPTION_NONE, checker);
++        SQLiteTokenizer.tokenize(sort, SQLiteTokenizer.OPTION_NONE, checker);
++    }
++
++    /** Rejects text that changes when it is converted to UTF-8 for SQLite. */
++    private static void rejectUnpairedSurrogates(String sql) {
++        if (sql == null) {
++            return;
++        }
++        final int length = sql.length();
++        for (int i = 0; i < length; i++) {
++            char c = sql.charAt(i);
++            if (Character.isHighSurrogate(c)) {
++                i++;
++                if (i >= length || !Character.isLowSurrogate(sql.charAt(i))) {
++                    throw new IllegalArgumentException("Unpaired high surrogate in SQL");
++                }
++            } else if (Character.isLowSurrogate(c)) {
++                throw new IllegalArgumentException("Unpaired low surrogate in SQL");
++            }
+         }
+     }
+ 
+@@ -5092,13 +5157,26 @@ public class TelephonyProvider extends ContentProvider
+             return null;
+         }
+ 
++        boolean isLegacyRestricted = false;
++        if (CARRIERS_TABLE.equals(qb.getTables()) && !isApnReadingPermissionChangeEnabled()
++                && !hasPermissionForApnTable()) {
++            try {
++                enforceLegacyApnReadingPermissionCompat(qb, selection, sort,
++                        false /* hasApnPermission */);
++            } catch (IllegalArgumentException e) {
++                loge("getSubscriptionMatchingAPNList: invalid legacy query: " + e);
++                return null;
++            }
++            isLegacyRestricted = true;
++        }
++
+         return getSubscriptionMatchingAPNListSynchronized(qb, projectionIn, selection,
+-                selectionArgs, sort, subId);
++                selectionArgs, sort, subId, isLegacyRestricted);
+     }
+ 
+     private synchronized Cursor getSubscriptionMatchingAPNListSynchronized(
+             SQLiteQueryBuilder qb, String[] projectionIn, String selection, String[] selectionArgs,
+-            String sort, int subId) {
++            String sort, int subId, boolean isLegacyRestricted) {
+         Cursor ret;
+         Context context = getContext();
+         final TelephonyManager tm = ((TelephonyManager) context
+@@ -5113,6 +5191,33 @@ public class TelephonyProvider extends ContentProvider
+                 IS_NOT_CARRIER_DELETED + " and " +
+                 IS_NOT_CARRIER_DELETED_BUT_PRESENT_IN_XML);
+ 
++        // All columns by default
++        String[] queryProjection = null;
++        if (CARRIERS_TABLE.equals(qb.getTables()) && isLegacyRestricted) {
++            if (projectionIn == null || projectionIn.length == 0) {
++                loge("getSubscriptionMatchingAPNList: empty projection for legacy query");
++                return null;
++            }
++            // Let the query builder check the caller's part of the query with the restricted
++            // columns first. The columns needed for the matching below are added afterwards.
++            try {
++                Cursor check = qb.query(db, projectionIn, selection, selectionArgs, null, null,
++                        sort, "0" /* limit */, null /* cancellationSignal */);
++                if (check != null) {
++                    check.close();
++                }
++            } catch (SQLException | IllegalArgumentException e) {
++                loge("getSubscriptionMatchingAPNList: invalid legacy query: " + e);
++                return null;
++            }
++            qb.setProjectionMap(sLegacyProjectionMap);
++            String[] matchingColumns = {NUMERIC, MVNO_TYPE, MVNO_MATCH_DATA, CARRIER_ID};
++            queryProjection = Arrays.copyOf(projectionIn,
++                    projectionIn.length + matchingColumns.length);
++            System.arraycopy(matchingColumns, 0, queryProjection, projectionIn.length,
++                    matchingColumns.length);
++        }
++
+         // For query db one time, append all conditions in one selection and separate results after
+         // the query is completed. IMSI has special match rule, so just query the MCC / MNC and
+         // filter the MVNO by ourselves
+@@ -5120,7 +5225,7 @@ public class TelephonyProvider extends ContentProvider
+                 CARRIER_ID + " = '" + carrierId + "'");
+ 
+         try {
+-            ret = qb.query(db, null, selection, selectionArgs, null, null, sort);
++            ret = qb.query(db, queryProjection, selection, selectionArgs, null, null, sort);
+         } catch (SQLException | IllegalArgumentException e) {
+             loge("getSubscriptionMatchingAPNList: got exception when querying: " + e);
+             return null;
+@@ -5966,16 +6071,25 @@ public class TelephonyProvider extends ContentProvider
+     }
+ 
+     private void checkPermissionForApnTable() {
++        if (!hasPermissionForApnTable()) {
++            throw new SecurityException("No permission to access APN settings");
++        }
++    }
++
++    private boolean hasPermissionForApnTable() {
+         int status = getContext().checkCallingOrSelfPermission(
+                 "android.permission.WRITE_APN_SETTINGS");
+         if (status == PackageManager.PERMISSION_GRANTED) {
+-            return;
++            return true;
+         }
+ 
+         PackageManager packageManager = getContext().getPackageManager();
+         packageManager = getContext().createContextAsUser(Binder.getCallingUserHandle(), 0)
+                 .getPackageManager();
+         String[] packages = packageManager.getPackagesForUid(Binder.getCallingUid());
++        if (packages == null) {
++            return false;
++        }
+ 
+         TelephonyManager telephonyManager =
+                 (TelephonyManager) getContext().getSystemService(Context.TELEPHONY_SERVICE);
+@@ -5984,14 +6098,14 @@ public class TelephonyProvider extends ContentProvider
+             for (String pkg : packages) {
+                 if (telephonyManager.checkCarrierPrivilegesForPackageAnyPhone(pkg) ==
+                     TelephonyManager.CARRIER_PRIVILEGE_STATUS_HAS_ACCESS) {
+-                    return;
++                    return true;
+                 }
+             }
+         } finally {
+             Binder.restoreCallingIdentity(token);
+         }
+ 
+-        throw new SecurityException("No permission to access APN settings");
++        return false;
+     }
+ 
+     /**
+diff --git a/tests/src/com/android/providers/telephony/TelephonyProviderTest.java b/tests/src/com/android/providers/telephony/TelephonyProviderTest.java
+index 85f4775bd2f670cfc6ec6b6a4bd69bea3ce54a47..13de9ae0e3c65a4b68298f59d91fdc14383ba177 100644
+--- a/tests/src/com/android/providers/telephony/TelephonyProviderTest.java
++++ b/tests/src/com/android/providers/telephony/TelephonyProviderTest.java
+@@ -2852,4 +2852,54 @@ public class TelephonyProviderTest {
+         cursor.moveToFirst();
+         assertEquals("exampleApnName", cursor.getString(0));
+     }
++
++    private void setUpLegacyAppWithoutApnPermission() {
++        setUpMockContext(true);
++        doReturn(mContext).when(mContext).createContextAsUser(any(), anyInt());
++        doReturn(mockPackageManager).when(mContext).getPackageManager();
++        doReturn(new String[0]).when(mockPackageManager).getPackagesForUid(anyInt());
++
++        mTelephonyProviderTestable.setLegacyApnCompatOverride(true);
++
++        ContentValues contentValues = new ContentValues();
++        contentValues.put(Carriers.APN, "exampleApnName");
++        contentValues.put(Carriers.NAME, "exampleName");
++        contentValues.put(Carriers.PASSWORD, "examplePassword");
++        contentValues.put(Carriers.NUMERIC, TEST_OPERATOR);
++        mContentResolver.insert(Carriers.CONTENT_URI, contentValues);
++
++        mTelephonyProviderTestable.fakeCallingUid(10001);
++        doReturn(PackageManager.PERMISSION_DENIED)
++                .when(mContext).checkCallingOrSelfPermission(Manifest.permission.WRITE_APN_SETTINGS);
++    }
++
++    @Test
++    @SmallTest
++    public void testQueryCarriers_legacyAppOtherColumnInSelectionOrSort_returnsNull() {
++        setUpLegacyAppWithoutApnPermission();
++
++        String[] projection = new String[] { Carriers.APN };
++        for (Uri uri : new Uri[] { Carriers.CONTENT_URI, URL_SIM_APN_LIST }) {
++            assertNull(mContentResolver.query(uri, projection, "password LIKE 'e%'", null, null));
++            assertNull(mContentResolver.query(uri, projection, "PassWord LIKE 'e%'", null, null));
++            assertNull(mContentResolver.query(uri, projection, "\"user\" IS NULL", null, null));
++            assertNull(mContentResolver.query(uri, projection, null, null, "password ASC"));
++            assertNull(mContentResolver.query(uri, projection, "apn != '\ud800'", null, null));
++        }
++    }
++
++    @Test
++    @SmallTest
++    public void testQuerySimApnList_legacyAppAllowedColumns_succeeds() {
++        setUpLegacyAppWithoutApnPermission();
++
++        String[] projection = new String[] { Carriers.APN, Carriers.TYPE };
++        Cursor cursor = mContentResolver.query(URL_SIM_APN_LIST, projection,
++                "apn = 'exampleApnName'", null, "apn ASC");
++        assertNotNull(cursor);
++        assertEquals(1, cursor.getCount());
++        assertEquals(2, cursor.getColumnCount());
++        cursor.moveToFirst();
++        assertEquals("exampleApnName", cursor.getString(0));
++    }
+ }

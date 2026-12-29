@@ -1,0 +1,149 @@
+diff --git a/services/devicepolicy/java/com/android/server/devicepolicy/Owners.java b/services/devicepolicy/java/com/android/server/devicepolicy/Owners.java
+index 2f7648cd18c762970e3f92cc83ff5c96a0ea3027..1c40795ee07dcecdcc948ad6f75077f9c2736b3a 100644
+--- a/services/devicepolicy/java/com/android/server/devicepolicy/Owners.java
++++ b/services/devicepolicy/java/com/android/server/devicepolicy/Owners.java
+@@ -811,6 +811,13 @@ class Owners {
+         }
+     }
+ 
++    @VisibleForTesting
++    void setResetPasswordWithTokenMigratedForTesting(boolean migrated) {
++        synchronized (mData) {
++            mData.mResetPasswordWithTokenMigrated = migrated;
++        }
++    }
++
+     void markMemoryTaggingMigrated() {
+         synchronized (mData) {
+             mData.mMemoryTaggingMigrated = true;
+diff --git a/services/devicepolicy/java/com/android/server/devicepolicy/OwnersData.java b/services/devicepolicy/java/com/android/server/devicepolicy/OwnersData.java
+index 7f60b0cb3dacead25c65afce5da0089d863919ec..9752edb9fdb7f58ff7073bada7173f531fecca36 100644
+--- a/services/devicepolicy/java/com/android/server/devicepolicy/OwnersData.java
++++ b/services/devicepolicy/java/com/android/server/devicepolicy/OwnersData.java
+@@ -378,18 +378,12 @@ class OwnersData {
+                 final TypedXmlPullParser parser = Xml.resolvePullParser(input);
+ 
+                 int type;
+-                int depth = 0;
+                 while ((type = parser.next()) != TypedXmlPullParser.END_DOCUMENT) {
+-                    switch (type) {
+-                        case TypedXmlPullParser.START_TAG:
+-                            depth++;
+-                            break;
+-                        case TypedXmlPullParser.END_TAG:
+-                            depth--;
+-                        // fallthrough
+-                        default:
+-                            continue;
++                    if (type != TypedXmlPullParser.START_TAG) {
++                        continue;
+                     }
++                    // Ask the parser, as readInner() can consume the end tag of its element.
++                    final int depth = parser.getDepth();
+                     // Check the root tag
+                     final String tag = parser.getName();
+                     if (depth == 1) {
+diff --git a/services/devicepolicy/java/com/android/server/devicepolicy/PolicyMigrator.java b/services/devicepolicy/java/com/android/server/devicepolicy/PolicyMigrator.java
+index 1d74e635dc919aba20f6a7199dfc1a916e6ccb46..3fd99bf3fdbafd136ffe019ba8ae78ee4989569d 100644
+--- a/services/devicepolicy/java/com/android/server/devicepolicy/PolicyMigrator.java
++++ b/services/devicepolicy/java/com/android/server/devicepolicy/PolicyMigrator.java
+@@ -298,12 +298,23 @@ public class PolicyMigrator {
+                         int userId = enforcingAdmin.getUserId();
+                         DevicePolicyData policy = mDeviceAdmins.getUserData(userId);
+                         if (policy.mPasswordTokenHandle != 0) {
+-                            Slog.i(LOG_TAG, "Setting RESET_PASSWORD_TOKEN policy");
+-                            mDevicePolicyEngine.setLocalPolicy(
++                            if (mDevicePolicyEngine.getLocalPolicySetByAdmin(
+                                     PolicyDefinition.RESET_PASSWORD_TOKEN,
+                                     enforcingAdmin,
+-                                    new LongPolicyValue(policy.mPasswordTokenHandle),
+-                                    userId);
++                                    userId) == null) {
++                                Slog.i(LOG_TAG, "Setting RESET_PASSWORD_TOKEN policy");
++                                mDevicePolicyEngine.setLocalPolicy(
++                                        PolicyDefinition.RESET_PASSWORD_TOKEN,
++                                        enforcingAdmin,
++                                        new LongPolicyValue(policy.mPasswordTokenHandle),
++                                        userId);
++                            } else {
++                                Slog.i(LOG_TAG,
++                                        "RESET_PASSWORD_TOKEN policy already set, keeping it");
++                            }
++                            // The policy engine holds the handle from here on.
++                            policy.mPasswordTokenHandle = 0;
++                            mDelegate.saveSettingsLocked(userId);
+                         }
+                     });
+         } catch (Exception e) {
+diff --git a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
+index 8c33d3a2dffa253d0bbbdb2432ea12409a6df67e..5a2403d6396985f52a3f2062820320082838a7bc 100644
+--- a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
++++ b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
+@@ -6161,6 +6161,34 @@ public class DevicePolicyManagerTest extends DpmTestBase {
+         mContext.callerPermissions.remove(permission.QUERY_ADMIN_POLICY);
+     }
+ 
++    @Test
++    @EnableFlags(Flags.FLAG_RESET_PASSWORD_WITH_TOKEN_COEXISTENCE)
++    public void testResetPasswordTokenMigration_keepsTokenInPolicyEngine() throws Exception {
++        mContext.binder.callingUid = DpmMockContext.CALLER_SYSTEM_USER_UID;
++        setupDeviceOwner();
++        final long oldHandle = 1000;
++        final long newHandle = 2000;
++        com.android.server.devicepolicy.EnforcingAdmin enforcingAdmin =
++                com.android.server.devicepolicy.EnforcingAdmin.createEnterpriseEnforcingAdmin(
++                        admin1, UserHandle.USER_SYSTEM);
++        getDevicePolicyEngine().setLocalPolicy(
++                PolicyDefinition.RESET_PASSWORD_TOKEN,
++                enforcingAdmin,
++                new LongPolicyValue(newHandle),
++                UserHandle.USER_SYSTEM);
++        DevicePolicyData userData = dpms.mDeviceAdmins.getUserData(UserHandle.USER_SYSTEM);
++        userData.mPasswordTokenHandle = oldHandle;
++        dpms.mDeviceAdmins.getOwners().setResetPasswordWithTokenMigratedForTesting(false);
++
++        new PolicyMigrator(dpms.mMockInjector, getDevicePolicyEngine(), dpms.mDeviceAdmins, dpms)
++                .migratePoliciesToPolicyEngineLocked();
++
++        assertThat(getDevicePolicyEngine().getLocalPolicySetByAdmin(
++                PolicyDefinition.RESET_PASSWORD_TOKEN, enforcingAdmin, UserHandle.USER_SYSTEM))
++                .isEqualTo(newHandle);
++        assertThat(userData.mPasswordTokenHandle).isEqualTo(0);
++    }
++
+     @Test
+     @EnableFlags(Flags.FLAG_POLICY_STREAMLINING_SECURITY_LOGGING_ENABLED)
+     public void testSecurityLoggingMigration_globalDpeToStreamlined() throws Exception {
+diff --git a/services/tests/servicestests/src/com/android/server/devicepolicy/OwnersTest.java b/services/tests/servicestests/src/com/android/server/devicepolicy/OwnersTest.java
+index 8b9876da34cb3a213fdf587124f985d44f2b691a..474424af242164ae046d1dfa62094ecdc534e0a3 100644
+--- a/services/tests/servicestests/src/com/android/server/devicepolicy/OwnersTest.java
++++ b/services/tests/servicestests/src/com/android/server/devicepolicy/OwnersTest.java
+@@ -31,6 +31,7 @@ import static org.mockito.Mockito.doReturn;
+ import static org.mockito.Mockito.reset;
+ import static org.mockito.Mockito.verify;
+ 
++import android.app.admin.SystemUpdatePolicy;
+ import android.app.admin.flags.Flags;
+ import android.content.ComponentName;
+ import android.os.IpcDataCache;
+@@ -127,6 +128,20 @@ public class OwnersTest extends DpmTestBase {
+         assertThat(mDeviceStateCache.isDeviceManaged()).isFalse();
+     }
+ 
++    @Test
++    @EnableFlags(Flags.FLAG_RESET_PASSWORD_WITH_TOKEN_COEXISTENCE)
++    public void loadMigrationState_afterSystemUpdatePolicy() throws Exception {
++        final Owners owners = makeOwners();
++        owners.setSystemUpdatePolicy(SystemUpdatePolicy.createAutomaticInstallPolicy());
++        owners.markResetPasswordWithTokenMigrated();
++
++        final Owners reloadedOwners = makeOwners();
++        reloadedOwners.load();
++
++        assertThat(reloadedOwners.getSystemUpdatePolicy()).isNotNull();
++        assertThat(reloadedOwners.isResetPasswordWithTokenMigrated()).isTrue();
++    }
++
+     @Test
+     public void testDeviceOwnerType() throws Exception {
+         final Owners owners = makeOwners();

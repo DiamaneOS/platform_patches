@@ -1,0 +1,257 @@
+diff --git a/core/java/android/app/Notification.java b/core/java/android/app/Notification.java
+index 0bbeafd320f9ca982887fabf44a35139e9e93929..c8eb116d5faa7bada803d250e20263ae4df3e4db 100644
+--- a/core/java/android/app/Notification.java
++++ b/core/java/android/app/Notification.java
+@@ -1371,13 +1371,6 @@ public class Notification implements Parcelable
+     @Hide
+     private IBinder mAllowlistToken;
+ 
+-    /**
+-     * Must be set by a process to start associating tokens with Notification objects
+-     * coming in to it.  This is set by NotificationManagerService.
+-     */
+-    @Hide
+-    static public IBinder processAllowlistToken;
+-
+     @Hide
+     public static final String EXTRA_CONTAINS_SUMMARIZATION
+             = "android.app.extra.contains_summarization";
+@@ -3143,27 +3136,33 @@ public class Notification implements Parcelable
+      */
+     @SuppressWarnings("unchecked")
+     public Notification(Parcel parcel) {
+-        // IMPORTANT: Add unmarshaling code in readFromParcel as the pending
+-        // intents in extras are always written as the last entry.
+-        readFromParcelImpl(parcel);
+-        // Must be read last!
+-        allPendingIntents = (ArraySet<PendingIntent>) parcel.readArraySet(null);
+-    }
+-
+-    private void readFromParcelImpl(Parcel parcel)
+-    {
+         int version = parcel.readInt();
+ 
+-        mAllowlistToken = parcel.readStrongBinder();
+-        if (mAllowlistToken == null) {
+-            mAllowlistToken = processAllowlistToken;
+-        }
++        final IBinder token = parcel.readStrongBinder();
+         // Propagate this token to all pending intents that are unmarshalled from the parcel,
+-        // or keep the one we're already propagating, if that's the case.
+-        if (!parcel.hasClassCookie(PendingIntent.class)) {
+-            parcel.setClassCookie(PendingIntent.class, mAllowlistToken);
++        // or use the one that is already being propagated, if that's the case.
++        final boolean mustClearCookie = !parcel.hasClassCookie(PendingIntent.class);
++        if (mustClearCookie) {
++            mAllowlistToken = token;
++            parcel.setClassCookie(PendingIntent.class, token);
++        } else {
++            mAllowlistToken = (IBinder) parcel.getClassCookie(PendingIntent.class);
++        }
++        try {
++            // IMPORTANT: Add unmarshaling code in readFromParcel as the pending
++            // intents in extras are always written as the last entry.
++            readFromParcelImpl(parcel);
++            // Must be read last!
++            allPendingIntents = parcel.readArraySet(null, PendingIntent.class);
++        } finally {
++            if (mustClearCookie) {
++                parcel.removeClassCookie(PendingIntent.class, token);
++            }
+         }
++    }
+ 
++    private void readFromParcelImpl(Parcel parcel)
++    {
+         when = parcel.readLong();
+         creationTime = parcel.readLong();
+         if (parcel.readInt() != 0) {
+diff --git a/core/java/android/app/PendingIntent.java b/core/java/android/app/PendingIntent.java
+index b55b2c6e9a92d7445d0d9f0705b364cfd5e1f87d..fc6a2d9db4f970d2fb877904444942e8bb29f7d5 100644
+--- a/core/java/android/app/PendingIntent.java
++++ b/core/java/android/app/PendingIntent.java
+@@ -1121,6 +1121,28 @@ public final class PendingIntent implements Parcelable {
+             @Nullable OnFinished onFinished, @Nullable Handler handler,
+             @Nullable String requiredPermission, @Nullable Bundle options)
+             throws CanceledException {
++        return sendAndReturnResult(context, code, intent, onFinished, handler, requiredPermission,
++                options, mWhitelistToken);
++    }
++
++    /**
++     * Like {@link #send(Bundle)}, but sends with the given allowlist token instead of the token of
++     * this PendingIntent. A {@code null} token gives the receiver no extra privileges.
++     */
++    @Hide
++    public void sendWithAllowlistToken(@Nullable IBinder allowlistToken, @Nullable Bundle options)
++            throws CanceledException {
++        if (sendAndReturnResult(null /* context */, 0 /* code */, null /* intent */,
++                null /* onFinished */, null /* handler */, null /* requiredPermission */,
++                options, allowlistToken) < 0) {
++            throw new CanceledException();
++        }
++    }
++
++    private int sendAndReturnResult(Context context, int code, @Nullable Intent intent,
++            @Nullable OnFinished onFinished, @Nullable Handler handler,
++            @Nullable String requiredPermission, @Nullable Bundle options,
++            @Nullable IBinder allowlistToken) throws CanceledException {
+         try {
+             if (intent != null) {
+                 intent.collectExtraIntentKeys();
+@@ -1142,7 +1164,7 @@ public final class PendingIntent implements Parcelable {
+             final IApplicationThread app = ActivityThread.currentActivityThread()
+                     .getApplicationThread();
+             int result = ActivityManager.getService().sendIntentSender(app,
+-                    mTarget, mWhitelistToken, code, intent, resolvedType,
++                    mTarget, allowlistToken, code, intent, resolvedType,
+                     onFinished != null
+                             ? new FinishedDispatcher(this, onFinished, handler)
+                             : null,
+diff --git a/core/tests/coretests/src/android/app/NotificationTest.java b/core/tests/coretests/src/android/app/NotificationTest.java
+index 984432f3457207895e42b558019217e438b0639d..b5534ae0ae16d52862270cc61495797a8c256064 100644
+--- a/core/tests/coretests/src/android/app/NotificationTest.java
++++ b/core/tests/coretests/src/android/app/NotificationTest.java
+@@ -93,8 +93,10 @@ import android.graphics.Color;
+ import android.graphics.Typeface;
+ import android.graphics.drawable.Icon;
+ import android.net.Uri;
++import android.os.Binder;
+ import android.os.Build;
+ import android.os.Bundle;
++import android.os.IBinder;
+ import android.os.Parcel;
+ import android.os.Parcelable;
+ import android.platform.test.annotations.DisableFlags;
+@@ -3432,6 +3434,30 @@ public class NotificationTest {
+         return p.readParcelable(/* classLoader */ null);
+     }
+ 
++    @Test
++    public void createFromParcel_allowlistTokenStaysInsideNotification() {
++        final IBinder token = new Binder();
++        final Notification n = new Notification.Builder(mContext, "channel")
++                .setContentIntent(createPendingIntent("content"))
++                .build();
++        n.extras.putParcelable("intent", createPendingIntent("extra"));
++        n.overrideAllowlistToken(token);
++        final Parcel p = Parcel.obtain();
++        n.writeToParcel(p, 0);
++        createPendingIntent("after").writeToParcel(p, 0);
++        p.setDataPosition(0);
++
++        final Notification read = Notification.CREATOR.createFromParcel(p);
++        final PendingIntent after = PendingIntent.CREATOR.createFromParcel(p);
++        p.recycle();
++
++        assertThat(read.getAllowlistToken()).isEqualTo(token);
++        assertThat(read.contentIntent.getWhitelistToken()).isEqualTo(token);
++        assertThat(read.extras.getParcelable("intent", PendingIntent.class).getWhitelistToken())
++                .isEqualTo(token);
++        assertThat(after.getWhitelistToken()).isNull();
++    }
++
+     /**
+      * Creates a Notification.Action by mocking initial dependencies and then applying
+      * transformations if they're defined.
+diff --git a/services/core/java/com/android/server/notification/NotificationManagerService.java b/services/core/java/com/android/server/notification/NotificationManagerService.java
+index defb135a40cf539303993be83a8a3eb0e3234e7c..01fd951a9609c8cbab878e2f07fc822c99125441 100644
+--- a/services/core/java/com/android/server/notification/NotificationManagerService.java
++++ b/services/core/java/com/android/server/notification/NotificationManagerService.java
+@@ -3010,8 +3010,6 @@ public class NotificationManagerService extends SystemService {
+         if (com.android.server.flags.Flags.parallelizeOnbootphase()) {
+             setBootPhaseSerial(SystemService.PHASE_SYSTEM_SERVICES_READY);
+         }
+-        Notification.processAllowlistToken = ALLOWLIST_TOKEN;
+-
+     }
+ 
+     // TODO - replace these methods with new fields in the VisibleForTesting constructor
+@@ -13143,7 +13141,7 @@ public class NotificationManagerService extends SystemService {
+                 LocalServices.getService(ActivityManagerInternal.class)
+                         .clearPendingIntentAllowBgActivityStarts(deleteIntent.getTarget(),
+                                 ALLOWLIST_TOKEN);
+-                deleteIntent.send();
++                deleteIntent.sendWithAllowlistToken(ALLOWLIST_TOKEN, null /* options */);
+             } catch (PendingIntent.CanceledException ex) {
+                 // There's no relevant way to recover, and no reason to let this propagate
+                 Slog.w(TAG, "canceled PendingIntent for " + fromPkg, ex);
+diff --git a/services/tests/uiservicestests/src/com/android/server/notification/NotificationManagerServiceTest.java b/services/tests/uiservicestests/src/com/android/server/notification/NotificationManagerServiceTest.java
+index 37ad2b8eed17949bda0d0e1faf7190c6c8dd9c58..881935e6eaf6b066d2728cfd9f10c2f95b5ad0fb 100644
+--- a/services/tests/uiservicestests/src/com/android/server/notification/NotificationManagerServiceTest.java
++++ b/services/tests/uiservicestests/src/com/android/server/notification/NotificationManagerServiceTest.java
+@@ -17910,9 +17910,12 @@ public class NotificationManagerServiceTest extends UiServiceTestCase {
+         Notification sent = new Notification.Builder(mContext, TEST_CHANNEL_ID)
+                 .setContentIntent(createPendingIntent("content"))
+                 .build();
++        sent.overrideAllowlistToken(NotificationManagerService.ALLOWLIST_TOKEN);
+         Notification received = parcelAndUnparcel(sent, Notification.CREATOR);
+         assertThat(received.getAllowlistToken()).isEqualTo(
+                 NotificationManagerService.ALLOWLIST_TOKEN);
++        assertThat(received.contentIntent.getWhitelistToken()).isEqualTo(
++                NotificationManagerService.ALLOWLIST_TOKEN);
+ 
+         mBinderService.enqueueNotificationWithTag(mPkg, mPkg, "tag", 1,
+                 parcelAndUnparcel(received, Notification.CREATOR), mUserId);
+@@ -18002,11 +18005,9 @@ public class NotificationManagerServiceTest extends UiServiceTestCase {
+         parcelSentFromApp.setDataPosition(0);
+         Notification receivedByNms = new Notification(parcelSentFromApp);
+ 
+-        // Verify that all the pendingIntents have the correct token.
+-        assertThat(receivedByNms.contentIntent.getWhitelistToken()).isEqualTo(
+-                NotificationManagerService.ALLOWLIST_TOKEN);
+-        assertThat(receivedByNms.publicVersion.contentIntent.getWhitelistToken()).isEqualTo(
+-                NotificationManagerService.ALLOWLIST_TOKEN);
++        // Verify that all the pendingIntents have the token of the outer notification.
++        assertThat(receivedByNms.contentIntent.getWhitelistToken()).isNull();
++        assertThat(receivedByNms.publicVersion.contentIntent.getWhitelistToken()).isNull();
+     }
+ 
+     /**
+@@ -18205,8 +18206,7 @@ public class NotificationManagerServiceTest extends UiServiceTestCase {
+                 .build();
+         // Binder transition: app -> NMS
+         Notification receivedByNms = parcelAndUnparcel(sentFromApp, Notification.CREATOR);
+-        assertThat(receivedByNms.getAllowlistToken()).isEqualTo(
+-                NotificationManagerService.ALLOWLIST_TOKEN);
++        assertThat(receivedByNms.getAllowlistToken()).isNull();
+         mBinderService.enqueueNotificationWithTag(mPkg, mPkg, "tag", 1,
+                 parcelAndUnparcel(receivedByNms, Notification.CREATOR), mUserId);
+         waitForPost();
+@@ -18214,16 +18214,13 @@ public class NotificationManagerServiceTest extends UiServiceTestCase {
+         Notification posted = mService.mNotificationList.get(0).getNotification();
+         assertThat(posted.getAllowlistToken()).isEqualTo(
+                 NotificationManagerService.ALLOWLIST_TOKEN);
+-        assertThat(posted.contentIntent.getWhitelistToken()).isEqualTo(
+-                NotificationManagerService.ALLOWLIST_TOKEN);
++        assertThat(posted.contentIntent.getWhitelistToken()).isNull();
+ 
+         ParceledListSlice<StatusBarNotification> listSentFromNms =
+                 mBinderService.getAppActiveNotifications(mPkg, mUserId);
+         // Binder transition: NMS -> app. App doesn't have the allowlist token so clear it
+         // (having a different one would produce the same effect; the relevant thing is to not let
+         // out ALLOWLIST_TOKEN).
+-        // Note: for other tests, this is restored by constructing TestableNMS in setup().
+-        Notification.processAllowlistToken = null;
+         ParceledListSlice<StatusBarNotification> listReceivedByApp = parcelAndUnparcel(
+                 listSentFromNms, ParceledListSlice.CREATOR);
+         Notification gottenBackByApp = listReceivedByApp.getList().get(0).getNotification();
+@@ -21355,7 +21352,8 @@ public class NotificationManagerServiceTest extends UiServiceTestCase {
+         mService.mNotificationDelegate.onClearAll(mUid, Binder.getCallingPid(), n.getUserId());
+         waitForIdle();
+ 
+-        verify(deleteIntent).send();
++        verify(deleteIntent).sendWithAllowlistToken(NotificationManagerService.ALLOWLIST_TOKEN,
++                null);
+     }
+ 
+     @Test
+@@ -21372,7 +21370,7 @@ public class NotificationManagerServiceTest extends UiServiceTestCase {
+         mBinderService.cancelAllNotifications(mPkg, mUserId);
+         waitForIdle();
+ 
+-        verify(deleteIntent, never()).send();
++        verify(deleteIntent, never()).sendWithAllowlistToken(any(), any());
+     }
+ 
+     @Test

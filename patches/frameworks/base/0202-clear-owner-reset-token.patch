@@ -1,0 +1,113 @@
+diff --git a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+index 17381479a4f1319faf5b6b691562c39cf4b1f657..8165a7ce8587ca1b3d8b11390019caa843c13cad 100644
+--- a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
++++ b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+@@ -10325,8 +10325,10 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+         toggleBackupServiceActive(UserHandle.USER_SYSTEM, true);
+         setGlobalSettingDeviceOwnerType(DEVICE_OWNER_TYPE_DEFAULT);
+ 
+-        mDevicePolicyEngine.removePoliciesForAdmin(
+-                EnforcingAdmin.createEnterpriseEnforcingAdmin(admin.info.getComponent(), userId));
++        final EnforcingAdmin enforcingAdmin =
++                EnforcingAdmin.createEnterpriseEnforcingAdmin(admin.info.getComponent(), userId);
++        removeEscrowToken(enforcingAdmin, userId);
++        mDevicePolicyEngine.removePoliciesForAdmin(enforcingAdmin);
+     }
+ 
+     private void clearApplicationRestrictions(int userId) {
+@@ -10496,8 +10498,10 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+                 ? userId : getNetworkLoggingAffectedUser();
+         setNetworkLoggingActiveInternal(loggingEnabledUserId, false);
+ 
+-        mDevicePolicyEngine.removePoliciesForAdmin(
+-                EnforcingAdmin.createEnterpriseEnforcingAdmin(admin.info.getComponent(), userId));
++        final EnforcingAdmin enforcingAdmin =
++                EnforcingAdmin.createEnterpriseEnforcingAdmin(admin.info.getComponent(), userId);
++        removeEscrowToken(enforcingAdmin, userId);
++        mDevicePolicyEngine.removePoliciesForAdmin(enforcingAdmin);
+     }
+ 
+     @Override
+@@ -20319,6 +20323,15 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+                 token, userId, /* EscrowTokenStateChangeCallback= */ null));
+     }
+ 
++    /** Removes the escrow token that the admin has set through the policy engine, if any. */
++    private void removeEscrowToken(EnforcingAdmin enforcingAdmin, int userId) {
++        Long tokenHandle = mDevicePolicyEngine.getLocalPolicySetByAdmin(
++                PolicyDefinition.RESET_PASSWORD_TOKEN, enforcingAdmin, userId);
++        if (tokenHandle != null) {
++            resetEscrowToken(tokenHandle, userId);
++        }
++    }
++
+     private boolean resetEscrowToken(long tokenHandle, int userId) {
+         return mInjector.binderWithCleanCallingIdentity(() -> {
+             if (tokenHandle != 0) {
+diff --git a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
+index e73cf8ebde7462ba4a56865a69c048b65a719ea0..8c33d3a2dffa253d0bbbdb2432ea12409a6df67e 100644
+--- a/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
++++ b/services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java
+@@ -121,6 +121,7 @@ import android.app.admin.EnforcingAdmin;
+ import android.app.admin.FactoryResetProtectionPolicy;
+ import android.app.admin.IDeviceProvisioningCallback;
+ import android.app.admin.IntegerPolicyValue;
++import android.app.admin.LongPolicyValue;
+ import android.app.admin.MultiuserManagedDeviceProvisioningParamsTransport;
+ import android.app.admin.NetworkEvent;
+ import android.app.admin.PasswordMetrics;
+@@ -2160,6 +2161,54 @@ public class DevicePolicyManagerTest extends DpmTestBase {
+                 .setActiveAdminApps(null, CALLER_USER_HANDLE);
+     }
+ 
++    @Test
++    @EnableFlags(Flags.FLAG_RESET_PASSWORD_WITH_TOKEN_COEXISTENCE)
++    public void testClearProfileOwner_removesResetPasswordToken() throws Exception {
++        final long handle = 12000;
++        setAsProfileOwner(admin1);
++        getDevicePolicyEngine().setLocalPolicy(
++                PolicyDefinition.RESET_PASSWORD_TOKEN,
++                com.android.server.devicepolicy.EnforcingAdmin.createEnterpriseEnforcingAdmin(
++                        admin1, CALLER_USER_HANDLE),
++                new LongPolicyValue(handle),
++                CALLER_USER_HANDLE);
++
++        mContext.binder.callingUid = DpmMockContext.CALLER_UID;
++        when(getServices().userManager.isUserUnlocked(anyInt())).thenReturn(true);
++        dpm.clearProfileOwner(admin1);
++
++        verify(getServices().lockSettingsInternal).removeEscrowToken(handle, CALLER_USER_HANDLE);
++    }
++
++    @Test
++    @EnableFlags(Flags.FLAG_RESET_PASSWORD_WITH_TOKEN_COEXISTENCE)
++    public void testClearDeviceOwner_removesResetPasswordToken() throws Exception {
++        final long handle = 12000;
++        mContext.callerPermissions.add(permission.MANAGE_DEVICE_ADMINS);
++        mContext.callerPermissions.add(permission.MANAGE_USERS);
++        mContext.callerPermissions.add(permission.MANAGE_PROFILE_AND_DEVICE_OWNERS);
++        mContext.callerPermissions.add(permission.INTERACT_ACROSS_USERS_FULL);
++        mContext.binder.callingUid = DpmMockContext.CALLER_SYSTEM_USER_UID;
++        setUpPackageManagerForAdmin(admin1, DpmMockContext.CALLER_SYSTEM_USER_UID);
++        dpm.setActiveAdmin(admin1, /* replace= */ false);
++        assertThat(dpm.setDeviceOwner(admin1, UserHandle.USER_SYSTEM)).isTrue();
++        getDevicePolicyEngine().setLocalPolicy(
++                PolicyDefinition.RESET_PASSWORD_TOKEN,
++                com.android.server.devicepolicy.EnforcingAdmin.createEnterpriseEnforcingAdmin(
++                        admin1, UserHandle.USER_SYSTEM),
++                new LongPolicyValue(handle),
++                UserHandle.USER_SYSTEM);
++
++        when(getServices().userManager.getUserRestrictions()).thenReturn(new Bundle());
++        when(getServices().userManager.isUserUnlocked(anyInt())).thenReturn(true);
++        getServices()
++                .addTestPackageUid(admin1.getPackageName(), DpmMockContext.CALLER_SYSTEM_USER_UID);
++        dpm.clearDeviceOwnerApp(admin1.getPackageName());
++
++        verify(getServices().lockSettingsInternal)
++                .removeEscrowToken(handle, UserHandle.USER_SYSTEM);
++    }
++
+     @Test
+     public void testSetProfileOwner_failures() throws Exception {
+         // TODO Test more failure cases.  Basically test all chacks in enforceCanSetProfileOwner().

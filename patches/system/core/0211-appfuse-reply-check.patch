@@ -1,0 +1,261 @@
+diff --git a/libappfuse/FuseBridgeLoop.cc b/libappfuse/FuseBridgeLoop.cc
+index 8778148dd0049723901d18f22bedadc17376de62..5dfac4215b18c538517263ec1d768b4521bb0614 100644
+--- a/libappfuse/FuseBridgeLoop.cc
++++ b/libappfuse/FuseBridgeLoop.cc
+@@ -16,8 +16,10 @@
+ 
+ #include "libappfuse/FuseBridgeLoop.h"
+ 
++#include <errno.h>
+ #include <sys/epoll.h>
+ #include <sys/socket.h>
++#include <sys/stat.h>
+ 
+ #include <unordered_map>
+ 
+@@ -63,6 +65,41 @@ void LogResponseError(const std::string& message, const FuseResponse& response)
+                << " header.error=" << response.header.error
+                << " header.unique=" << response.header.unique;
+ }
++
++// Checks that the reply has the form that the kernel expects for |opcode| and that it does not use
++// features which AppFuse does not offer.
++bool IsValidProxyResponse(uint32_t opcode, const FuseResponse& response) {
++    if (response.header.len < sizeof(fuse_out_header)) {
++        return false;
++    }
++    const size_t body_size = response.header.len - sizeof(fuse_out_header);
++
++    if (response.header.error != kFuseSuccess) {
++        // The kernel accepts only these error numbers, and an error has no body.
++        return response.header.error > -512 && response.header.error < 0 && body_size == 0;
++    }
++
++    switch (opcode) {
++        case FUSE_LOOKUP:
++            // AppFuse has only regular files under the mount point.
++            return body_size == sizeof(fuse_entry_out) &&
++                   (response.entry_out.nodeid == 0 || S_ISREG(response.entry_out.attr.mode));
++        case FUSE_GETATTR:
++            return body_size == sizeof(fuse_attr_out);
++        case FUSE_OPEN:
++            return body_size == sizeof(fuse_open_out) && response.open_out.open_flags == 0 &&
++                   response.open_out.backing_id == 0;
++        case FUSE_READ:
++            return body_size <= kFuseMaxRead;
++        case FUSE_WRITE:
++            return body_size == sizeof(fuse_write_out);
++        case FUSE_RELEASE:
++        case FUSE_FSYNC:
++            return body_size == 0;
++        default:
++            return false;
++    }
++}
+ }
+ 
+ class FuseBridgeEntry {
+@@ -141,33 +178,42 @@ class FuseBridgeEntry {
+                 return FuseBridgeState::kWaitToReadProxy;
+         }
+ 
++        const auto it = opcode_map_.find(buffer_.response.header.unique);
++        if (it == opcode_map_.end()) {
++            LogResponseError("Unexpected reply from proxy", buffer_.response);
++            return FuseBridgeState::kClosing;
++        }
++
++        const uint32_t opcode = it->second;
++        if (!IsValidProxyResponse(opcode, buffer_.response)) {
++            LogResponseError("Malformed reply from proxy", buffer_.response);
++            return FuseBridgeState::kClosing;
++        }
++
+         if (!buffer_.response.Write(device_fd_.get())) {
+             LogResponseError("Failed to write a reply from proxy to device", buffer_.response);
+             return FuseBridgeState::kClosing;
+         }
++        opcode_map_.erase(it);
+ 
+-        auto it = opcode_map_.find(buffer_.response.header.unique);
+-        if (it != opcode_map_.end()) {
+-            switch (it->second) {
+-                case FUSE_OPEN:
+-                    if (buffer_.response.header.error == fuse::kFuseSuccess) {
+-                        open_count_++;
+-                    }
+-                    break;
++        switch (opcode) {
++            case FUSE_OPEN:
++                if (buffer_.response.header.error == fuse::kFuseSuccess) {
++                    open_count_++;
++                }
++                break;
+ 
+-                case FUSE_RELEASE:
+-                    if (open_count_ > 0) {
+-                        open_count_--;
+-                    } else {
+-                        LOG(WARNING) << "Unexpected FUSE_RELEASE before opening a file.";
+-                        break;
+-                    }
+-                    if (open_count_ == 0) {
+-                        return FuseBridgeState::kClosing;
+-                    }
++            case FUSE_RELEASE:
++                if (open_count_ > 0) {
++                    open_count_--;
++                } else {
++                    LOG(WARNING) << "Unexpected FUSE_RELEASE before opening a file.";
+                     break;
+-            }
+-            opcode_map_.erase(it);
++                }
++                if (open_count_ == 0) {
++                    return FuseBridgeState::kClosing;
++                }
++                break;
+         }
+ 
+         return FuseBridgeState::kWaitToReadEither;
+@@ -197,9 +243,7 @@ class FuseBridgeEntry {
+             case FUSE_WRITE:
+             case FUSE_RELEASE:
+             case FUSE_FSYNC:
+-                if (opcode == FUSE_OPEN || opcode == FUSE_RELEASE) {
+-                    opcode_map_.emplace(buffer_.request.header.unique, opcode);
+-                }
++                opcode_map_[unique] = opcode;
+                 return WriteToProxy();
+ 
+             case FUSE_INIT:
+@@ -248,8 +292,8 @@ class FuseBridgeEntry {
+     FuseBridgeEntryEvent last_device_events_;
+     FuseBridgeEntryEvent last_proxy_events_;
+ 
+-    // Remember map between unique and opcode in fuse_in_header so that we can
+-    // refer the opcode later.
++    // Remember map between unique and opcode in fuse_in_header of the requests that wait for a
++    // reply, so that the reply can be checked against the request.
+     std::unordered_map<uint64_t, uint32_t> opcode_map_;
+ 
+     int open_count_;
+diff --git a/libappfuse/tests/FuseBridgeLoopTest.cc b/libappfuse/tests/FuseBridgeLoopTest.cc
+index 4bd9e840b4f412f22066c7882d27bf61c3de73da..66a8c85e78f4cd6844d1589c6e51aa40ba95260d 100644
+--- a/libappfuse/tests/FuseBridgeLoopTest.cc
++++ b/libappfuse/tests/FuseBridgeLoopTest.cc
+@@ -16,7 +16,9 @@
+ 
+ #include "libappfuse/FuseBridgeLoop.h"
+ 
++#include <errno.h>
+ #include <sys/socket.h>
++#include <sys/stat.h>
+ 
+ #include <sstream>
+ #include <thread>
+@@ -75,9 +77,23 @@ class FuseBridgeLoopTest : public ::testing::Test {
+     EXPECT_EQ(-ENOSYS, response_.header.error);
+   }
+ 
+-  void CheckProxy(uint32_t opcode) {
+-    SCOPED_TRACE((std::ostringstream() << "opcode: " << opcode).str());
++  static size_t GetReplyBodySize(uint32_t opcode) {
++    switch (opcode) {
++      case FUSE_LOOKUP:
++        return sizeof(fuse_entry_out);
++      case FUSE_GETATTR:
++        return sizeof(fuse_attr_out);
++      case FUSE_OPEN:
++        return sizeof(fuse_open_out);
++      case FUSE_WRITE:
++        return sizeof(fuse_write_out);
++      default:
++        return 0;
++    }
++  }
+ 
++  // Sends a request from the device to the proxy and prepares a valid reply in |response_|.
++  void SendProxyRequest(uint32_t opcode) {
+     memset(&request_, 0, sizeof(FuseRequest));
+     request_.header.opcode = opcode;
+     request_.header.unique = opcode; // Use opcode as unique.
+@@ -90,9 +106,26 @@ class FuseBridgeLoopTest : public ::testing::Test {
+     EXPECT_EQ(opcode, request_.header.unique);
+ 
+     memset(&response_, 0, sizeof(FuseResponse));
+-    response_.header.len = sizeof(fuse_out_header);
++    response_.header.len = sizeof(fuse_out_header) + GetReplyBodySize(opcode);
+     response_.header.unique = opcode;  // Use opcode as unique.
+     response_.header.error = kFuseSuccess;
++    if (opcode == FUSE_LOOKUP) {
++      response_.entry_out.nodeid = 2;
++      response_.entry_out.attr.mode = S_IFREG | 0777;
++    }
++  }
++
++  // Sends |response_| from the proxy and checks that the loop closes without passing it on.
++  void CheckReplyRejected() {
++    ASSERT_TRUE(response_.Write(proxy_sockets_[1].get()));
++    EXPECT_FALSE(response_.Read(dev_sockets_[0].get()));
++    Close();
++  }
++
++  void CheckProxy(uint32_t opcode) {
++    SCOPED_TRACE((std::ostringstream() << "opcode: " << opcode).str());
++
++    ASSERT_NO_FATAL_FAILURE(SendProxyRequest(opcode));
+     ASSERT_TRUE(response_.Write(proxy_sockets_[1].get()));
+ 
+     memset(&response_, 0, sizeof(FuseResponse));
+@@ -210,5 +243,50 @@ TEST_F(FuseBridgeLoopTest, Proxy) {
+   Close();
+ }
+ 
++TEST_F(FuseBridgeLoopTest, ProxyError) {
++  ASSERT_NO_FATAL_FAILURE(SendProxyRequest(FUSE_LOOKUP));
++  response_.Reset(0, -ENOENT, FUSE_LOOKUP);
++  ASSERT_TRUE(response_.Write(proxy_sockets_[1].get()));
++
++  memset(&response_, 0, sizeof(FuseResponse));
++  ASSERT_TRUE(response_.Read(dev_sockets_[0].get()));
++  EXPECT_EQ(-ENOENT, response_.header.error);
++}
++
++TEST_F(FuseBridgeLoopTest, ProxyReplyWithoutRequest) {
++  response_.Reset(0, kFuseSuccess, 1u);
++  CheckReplyRejected();
++}
++
++TEST_F(FuseBridgeLoopTest, ProxyReplyTwice) {
++  CheckProxy(FUSE_FSYNC);
++  response_.Reset(0, kFuseSuccess, FUSE_FSYNC);
++  CheckReplyRejected();
++}
++
++TEST_F(FuseBridgeLoopTest, ProxyReplyWithWrongSize) {
++  ASSERT_NO_FATAL_FAILURE(SendProxyRequest(FUSE_GETATTR));
++  response_.header.len--;
++  CheckReplyRejected();
++}
++
++TEST_F(FuseBridgeLoopTest, ProxyReplyWithPositiveError) {
++  ASSERT_NO_FATAL_FAILURE(SendProxyRequest(FUSE_FSYNC));
++  response_.header.error = 1;
++  CheckReplyRejected();
++}
++
++TEST_F(FuseBridgeLoopTest, ProxyLookupOfDirectory) {
++  ASSERT_NO_FATAL_FAILURE(SendProxyRequest(FUSE_LOOKUP));
++  response_.entry_out.attr.mode = S_IFDIR | 0777;
++  CheckReplyRejected();
++}
++
++TEST_F(FuseBridgeLoopTest, ProxyOpenWithFlags) {
++  ASSERT_NO_FATAL_FAILURE(SendProxyRequest(FUSE_OPEN));
++  response_.open_out.open_flags = FOPEN_DIRECT_IO;
++  CheckReplyRejected();
++}
++
+ }  // namespace fuse
+ }  // namespace android

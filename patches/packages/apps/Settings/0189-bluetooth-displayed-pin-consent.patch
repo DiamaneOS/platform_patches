@@ -1,0 +1,338 @@
+diff --git a/src/com/android/settings/bluetooth/BluetoothPairingDialog.java b/src/com/android/settings/bluetooth/BluetoothPairingDialog.java
+index a7258cb8477a1eb5b2583f71ab6cb3f65d724afe..4c0ceb2f283fa4d4be595684b2759719b2da4c02 100644
+--- a/src/com/android/settings/bluetooth/BluetoothPairingDialog.java
++++ b/src/com/android/settings/bluetooth/BluetoothPairingDialog.java
+@@ -39,6 +39,7 @@ import com.android.settingslib.widget.SettingsThemeHelper;
+  */
+ public class BluetoothPairingDialog extends FragmentActivity {
+     public static final String FRAGMENT_TAG = "bluetooth.pairing.fragment";
++    private static final String PIN_FRAGMENT_TAG = "bluetooth.pairing.pin_fragment";
+ 
+     private BluetoothPairingController mBluetoothPairingController;
+     private boolean mReceiverRegistered = false;
+@@ -84,10 +85,13 @@ public class BluetoothPairingDialog extends FragmentActivity {
+     };
+ 
+     private boolean shouldShowSuccessToast(int bondState) {
+-        return bondState == BluetoothDevice.BOND_BONDED
+-                && mBluetoothPairingController.getDialogType()
+-                        == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
+-                && mBluetoothPairingController.isPasskeyDisplayPairing();
++        if (bondState != BluetoothDevice.BOND_BONDED) {
++            return false;
++        }
++        int dialogType = mBluetoothPairingController.getDialogType();
++        return dialogType == BluetoothPairingController.DISPLAY_PIN_DIALOG
++                || (dialogType == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
++                        && mBluetoothPairingController.isPasskeyDisplayPairing());
+     }
+ 
+     /**
+@@ -127,6 +131,22 @@ public class BluetoothPairingDialog extends FragmentActivity {
+         BluetoothPairingDialogFragment bluetoothFragment =
+             (BluetoothPairingDialogFragment) getSupportFragmentManager().
+                     findFragmentByTag(FRAGMENT_TAG);
++        BluetoothPairingPinDialogFragment pinFragment =
++                (BluetoothPairingPinDialogFragment) getSupportFragmentManager()
++                        .findFragmentByTag(PIN_FRAGMENT_TAG);
++        // the request was already accepted, so keep showing the pin after a configuration change
++        if (pinFragment != null) {
++            pinFragment.setPairingController(mBluetoothPairingController);
++            pinFragment.setPairingDialogActivity(this);
++            if (bluetoothFragment != null) {
++                getSupportFragmentManager().beginTransaction()
++                        .remove(bluetoothFragment)
++                        .commitNow();
++            }
++            registerPairingReceiver();
++            closeSystemDialogs();
++            return;
++        }
+         // dismiss the fragment if it is already used
+         if (bluetoothFragment != null && (bluetoothFragment.isPairingControllerSet()
+             || bluetoothFragment.isPairingDialogActivitySet())) {
+@@ -144,16 +164,27 @@ public class BluetoothPairingDialog extends FragmentActivity {
+         if (!fragmentFound) {
+             bluetoothFragment.show(getSupportFragmentManager(), FRAGMENT_TAG);
+         }
+-        /*
+-         * Leave this registered through pause/resume since we still want to
+-         * finish the activity in the background if pairing is canceled.
+-         */
++        registerPairingReceiver();
++        closeSystemDialogs();
++    }
++
++    /**
++     * Leave this registered through pause/resume since we still want to
++     * finish the activity in the background if pairing is canceled.
++     */
++    private void registerPairingReceiver() {
+         registerReceiver(mReceiver, new IntentFilter(BluetoothDevice.ACTION_PAIRING_CANCEL));
+         registerReceiver(mReceiver, new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED));
+         registerReceiver(mReceiver, new IntentFilter(BluetoothDevice.ACTION_KEY_MISSING));
+         mReceiverRegistered = true;
++    }
+ 
+-        closeSystemDialogs();
++    /** Shows the pin after the user accepted the pairing request. */
++    void showPinDisplayDialog() {
++        BluetoothPairingPinDialogFragment pinFragment = new BluetoothPairingPinDialogFragment();
++        pinFragment.setPairingController(mBluetoothPairingController);
++        pinFragment.setPairingDialogActivity(this);
++        pinFragment.show(getSupportFragmentManager(), PIN_FRAGMENT_TAG);
+     }
+ 
+     @Override
+diff --git a/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java b/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java
+index e927f0342b2dc23142941203d2a2709f193d56e5..2080bafb3960f6a8d5b5e6e4c9eedf5807d3b84a 100644
+--- a/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java
++++ b/src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java
+@@ -110,11 +110,9 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+             return;
+         }
+         int dialogType = mPairingController.getDialogType();
+-        if (dialogType != BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
+-                && dialogType != BluetoothPairingController.DISPLAY_PIN_DIALOG) {
++        if (dialogType != BluetoothPairingController.DISPLAY_PASSKEY_DIALOG) {
+             mPairingController.onCancel();
+-        } else if (dialogType == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG
+-                && mPairingController.isPasskeyDisplayPairing()
++        } else if (mPairingController.isPasskeyDisplayPairing()
+                 && mPairingController.isBonding()) {
+             // The other device can complete a displayed passkey on its own. Cancel only a
+             // request that is still pending, never a pairing that has already finished.
+@@ -261,7 +259,7 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+                 dialog = createDisplayPasskeyDialog();
+                 break;
+             case BluetoothPairingController.DISPLAY_PIN_DIALOG:
+-                dialog = createDisplayPinDialog();
++                dialog = createDisplayPinConsentDialog();
+                 break;
+             default:
+                 dialog = null;
+@@ -419,19 +417,21 @@ public class BluetoothPairingDialogFragment extends InstrumentedDialogFragment i
+     }
+ 
+     /**
+-     * Creates a dialog that informs users of a pairing request and shows them the pin of the
+-     * device.
++     * Creates a dialog that asks users to accept a pairing request. The pin is only shown and sent
++     * after that, see {@link BluetoothPairingPinDialogFragment}.
+      */
+-    private AlertDialog createDisplayPinDialog() {
++    private AlertDialog createDisplayPinConsentDialog() {
+         mBuilder.setTitle(
+                 getString(R.string.bluetooth_pairing_request, mPairingController.getDeviceName()));
+-        mBuilder.setView(createView());
+-        AlertDialog dialog = mBuilder.create();
+-
+-        // Tell the controller the dialog has been created.
+-        mPairingController.onPinDialogDisplayed();
+-
+-        return dialog;
++        mBuilder.setPositiveButton(com.android.settingslib.R.string.bluetooth_pairing_accept,
++                (dialog, which) -> {
++                    mPositiveClicked = true;
++                    dismiss();
++                    mPairingDialogActivity.showPinDisplayDialog();
++                });
++        mBuilder.setNegativeButton(com.android.settingslib.R.string.bluetooth_pairing_decline,
++                (dialog, which) -> onDeclineButtonClicked());
++        return mBuilder.create();
+     }
+ 
+     /**
+diff --git a/src/com/android/settings/bluetooth/BluetoothPairingPinDialogFragment.kt b/src/com/android/settings/bluetooth/BluetoothPairingPinDialogFragment.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a53b189ae2bc68468aaf4bd7c8b591cf8b0123b
+--- /dev/null
++++ b/src/com/android/settings/bluetooth/BluetoothPairingPinDialogFragment.kt
+@@ -0,0 +1,98 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.bluetooth
++
++import android.app.Dialog
++import android.app.settings.SettingsEnums
++import android.content.DialogInterface
++import android.os.Bundle
++import android.view.View
++import android.widget.Button
++import android.widget.TextView
++import androidx.appcompat.app.AlertDialog
++import com.android.settings.R
++import com.android.settings.core.instrumentation.InstrumentedDialogFragment
++
++/** Shows the PIN that the user has to type on the other device after accepting the pairing. */
++class BluetoothPairingPinDialogFragment : InstrumentedDialogFragment() {
++    private var pairingController: BluetoothPairingController? = null
++    private var pairingDialogActivity: BluetoothPairingDialog? = null
++
++    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
++        val controller =
++            checkNotNull(pairingController) {
++                "Must call setPairingController() before showing dialog"
++            }
++        checkNotNull(pairingDialogActivity) {
++            "Must call setPairingDialogActivity() before showing dialog"
++        }
++        val dialog =
++            AlertDialog.Builder(requireActivity())
++                .setTitle(R.string.bluetooth_pairing_key_msg)
++                .setView(createPinDisplayView(controller))
++                .create()
++        dialog.setCanceledOnTouchOutside(false)
++        // The PIN was already sent when the dialog is only created again.
++        if (savedInstanceState == null) {
++            controller.onPinDialogDisplayed()
++        }
++        return dialog
++    }
++
++    private fun createPinDisplayView(controller: BluetoothPairingController): View {
++        val view = requireActivity().layoutInflater.inflate(R.layout.bluetooth_pin_confirm, null)
++        view.requireViewById<View>(R.id.phonebook_sharing).visibility = View.GONE
++        view.requireViewById<View>(R.id.pairing_code_message).visibility = View.VISIBLE
++        if (controller.hasPairingContent()) {
++            view.requireViewById<TextView>(R.id.pairing_subhead).apply {
++                text = controller.pairingContent
++                visibility = View.VISIBLE
++            }
++        }
++        view.requireViewById<Button>(R.id.negative_button).apply {
++            visibility = View.VISIBLE
++            setOnClickListener { cancelPairing() }
++        }
++        return view
++    }
++
++    override fun onCancel(dialog: DialogInterface) {
++        super.onCancel(dialog)
++        cancelPairing()
++    }
++
++    private fun cancelPairing() {
++        pairingController?.onCancel()
++        pairingDialogActivity?.dismiss()
++    }
++
++    override fun getMetricsCategory(): Int = SettingsEnums.BLUETOOTH_DIALOG_FRAGMENT
++
++    /** Sets the controller of the pairing. Must be called once before the dialog is shown. */
++    fun setPairingController(controller: BluetoothPairingController) {
++        check(pairingController == null) { "The controller can only be set once." }
++        pairingController = controller
++    }
++
++    /** Sets the activity that shows the dialog. Must be called once before the dialog is shown. */
++    fun setPairingDialogActivity(activity: BluetoothPairingDialog) {
++        check(pairingDialogActivity == null) {
++            "The pairing dialog activity can only be set once"
++        }
++        pairingDialogActivity = activity
++    }
++}
+diff --git a/tests/robotests/src/com/android/settings/bluetooth/BluetoothPairingDialogTest.java b/tests/robotests/src/com/android/settings/bluetooth/BluetoothPairingDialogTest.java
+index d52657143be2b6128840bbf7324e2eb27e477d4a..c001c3d905b49686255b341b18626cd4cc71bfd2 100644
+--- a/tests/robotests/src/com/android/settings/bluetooth/BluetoothPairingDialogTest.java
++++ b/tests/robotests/src/com/android/settings/bluetooth/BluetoothPairingDialogTest.java
+@@ -22,14 +22,17 @@ import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.Mockito.doNothing;
+ import static org.mockito.Mockito.doReturn;
+ import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.spy;
+ import static org.mockito.Mockito.times;
+ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
++import static org.robolectric.Shadows.shadowOf;
+ 
+ import android.bluetooth.BluetoothDevice;
+ import android.content.Context;
+ import android.content.Intent;
++import android.os.Looper;
+ import android.text.SpannableStringBuilder;
+ import android.text.TextUtils;
+ import android.view.View;
+@@ -175,8 +178,47 @@ public class BluetoothPairingDialogTest {
+     }
+ 
+     @Test
+-    public void dialogDisplaysPinOnDisplayPinVariant() {
+-        displayPairingKeyVariantTest(BluetoothPairingController.DISPLAY_PIN_DIALOG);
++    public void displayPinVariant_asksBeforePinIsSent() {
++        when(controller.getDialogType()).thenReturn(BluetoothPairingController.DISPLAY_PIN_DIALOG);
++
++        BluetoothPairingDialogFragment frag = makeFragment();
++        verify(controller, never()).onPinDialogDisplayed();
++
++        frag.getmDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
++        shadowOf(Looper.getMainLooper()).idle();
++
++        verify(dialogActivity).showPinDisplayDialog();
++        verify(controller, never()).onCancel();
++    }
++
++    @Test
++    public void displayPinVariant_decline_cancelsPairing() {
++        when(controller.getDialogType()).thenReturn(BluetoothPairingController.DISPLAY_PIN_DIALOG);
++
++        BluetoothPairingDialogFragment frag = makeFragment();
++        frag.getmDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
++        shadowOf(Looper.getMainLooper()).idle();
++
++        verify(controller).onDialogNegativeClick(any());
++        verify(dialogActivity, never()).showPinDisplayDialog();
++        verify(controller, never()).onPinDialogDisplayed();
++    }
++
++    @Test
++    public void pinDialog_showsAndSendsPin() {
++        when(controller.hasPairingContent()).thenReturn(true);
++        when(controller.getPairingContent()).thenReturn(FILLER);
++        BluetoothPairingPinDialogFragment frag = new BluetoothPairingPinDialogFragment();
++        frag.setPairingController(controller);
++        frag.setPairingDialogActivity(dialogActivity);
++
++        FragmentController.setupFragment(frag, FragmentActivity.class, 0 /* containerViewId */,
++                null /* bundle */);
++
++        TextView pin = frag.getDialog().findViewById(R.id.pairing_subhead);
++        assertThat(pin.getVisibility()).isEqualTo(View.VISIBLE);
++        assertThat(TextUtils.equals(FILLER, pin.getText())).isTrue();
++        verify(controller).onPinDialogDisplayed();
+     }
+ 
+     private void displayPairingKeyVariantTest(int dialogType) {
+@@ -201,13 +243,9 @@ public class BluetoothPairingDialogTest {
+         assertThat(pairingViewContent.getVisibility()).isEqualTo(View.VISIBLE);
+         assertThat(TextUtils.equals(FILLER, pairingViewContent.getText())).isTrue();
+ 
+-        if (dialogType == BluetoothPairingController.DISPLAY_PASSKEY_DIALOG) {
+-            TextView pairingViewCaption = frag.getmDialog().findViewById(R.id.pairing_caption);
+-            assertThat(pairingViewCaption.getVisibility()).isEqualTo(View.VISIBLE);
+-            verify(controller, times(1)).onPasskeyDisplayPairingAccepted();
+-        } else if (dialogType == BluetoothPairingController.DISPLAY_PIN_DIALOG) {
+-            verify(controller, times(1)).onPinDialogDisplayed();
+-        }
++        TextView pairingViewCaption = frag.getmDialog().findViewById(R.id.pairing_caption);
++        assertThat(pairingViewCaption.getVisibility()).isEqualTo(View.VISIBLE);
++        verify(controller, times(1)).onPasskeyDisplayPairingAccepted();
+     }
+ 
+     @Test(expected = IllegalStateException.class)

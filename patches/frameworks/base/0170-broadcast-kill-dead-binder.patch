@@ -1,0 +1,187 @@
+diff --git a/services/core/java/com/android/server/am/BroadcastController.java b/services/core/java/com/android/server/am/BroadcastController.java
+index bc4726eb12e6c8ab0cd33925b7f21b7931ba5e9d..1c9c9a7391c9c58135c133e495fa9568a9c2bd5b 100644
+--- a/services/core/java/com/android/server/am/BroadcastController.java
++++ b/services/core/java/com/android/server/am/BroadcastController.java
+@@ -1794,7 +1794,8 @@ class BroadcastController {
+     }
+ 
+     @GuardedBy("mService")
+-    private void scheduleCanceledResultTo(ProcessRecord resultToApp, IIntentReceiver resultTo,
++    @VisibleForTesting
++    void scheduleCanceledResultTo(ProcessRecord resultToApp, IIntentReceiver resultTo,
+             Intent intent, int userId, BroadcastOptions options, int callingUid,
+             String callingPackage) {
+         if (resultTo == null) {
+@@ -1811,11 +1812,13 @@ class BroadcastController {
+                         shareIdentity ? callingUid : Process.INVALID_UID,
+                         shareIdentity ? callingPackage : null);
+             } catch (RemoteException e) {
+-                final String msg = "Failed to schedule result of " + intent + " via "
+-                        + app + ": " + e;
+-                app.killLocked("Can't schedule resultTo", ApplicationExitInfo.REASON_OTHER,
+-                        ApplicationExitInfo.SUBREASON_UNDELIVERED_BROADCAST, true);
+-                Slog.d(TAG, msg);
++                final boolean kill = BroadcastQueue.shouldKillForDeliveryFailure(thread);
++                if (kill) {
++                    app.killLocked("Can't schedule resultTo", ApplicationExitInfo.REASON_OTHER,
++                            ApplicationExitInfo.SUBREASON_UNDELIVERED_BROADCAST, true);
++                }
++                Slog.w(TAG, "Failed to schedule result of " + intent + " via " + app + ": " + e
++                        + BroadcastQueue.describeKillDecision(kill));
+             }
+         }
+     }
+diff --git a/services/core/java/com/android/server/am/BroadcastQueue.java b/services/core/java/com/android/server/am/BroadcastQueue.java
+index 1f4650eb61be11b5b1f8acdb65aa1bd3960f6581..aa967ad7d9665681b8c5bf14a6416470f7c473f4 100644
+--- a/services/core/java/com/android/server/am/BroadcastQueue.java
++++ b/services/core/java/com/android/server/am/BroadcastQueue.java
+@@ -19,11 +19,13 @@ package com.android.server.am;
+ import android.annotation.NonNull;
+ import android.annotation.Nullable;
+ import android.annotation.UptimeMillisLong;
++import android.app.IApplicationThread;
+ import android.content.ContentResolver;
+ import android.content.Intent;
+ import android.os.Bundle;
+ import android.os.DropBoxManager;
+ import android.os.Handler;
++import android.os.IBinder;
+ import android.os.Trace;
+ import android.util.Slog;
+ import android.util.proto.ProtoOutputStream;
+@@ -68,6 +70,21 @@ public abstract class BroadcastQueue {
+         Slog.v(TAG, msg);
+     }
+ 
++    /**
++     * Returns whether a process should be killed after a broadcast could not be delivered to it.
++     * A failed transaction to a live binder can be caused by the contents of the broadcast, so
++     * only a process with a dead binder is killed.
++     */
++    static boolean shouldKillForDeliveryFailure(@Nullable IApplicationThread thread) {
++        final IBinder binder = thread != null ? thread.asBinder() : null;
++        return binder != null && !binder.isBinderAlive();
++    }
++
++    static @NonNull String describeKillDecision(boolean kill) {
++        return kill ? "; binder dead, killing process"
++                : "; binder still alive, sparing the process";
++    }
++
+     static void checkState(boolean expression, @NonNull String msg) {
+         if (!expression) {
+             Trace.instantForTrack(Trace.TRACE_TAG_ACTIVITY_MANAGER, TAG, msg);
+diff --git a/services/core/java/com/android/server/am/BroadcastQueueImpl.java b/services/core/java/com/android/server/am/BroadcastQueueImpl.java
+index 61180289b7c0ddbb088ff28e9cacf06f9717546b..0ff55f20223568e4495066bb814bb0d7f6b0efeb 100644
+--- a/services/core/java/com/android/server/am/BroadcastQueueImpl.java
++++ b/services/core/java/com/android/server/am/BroadcastQueueImpl.java
+@@ -754,7 +754,11 @@ class BroadcastQueueImpl extends BroadcastQueue {
+             } catch (BroadcastRetryException e) {
+                 finishOrReEnqueueActiveBroadcast(queue);
+                 demoteFromRunningLocked(queue);
+-                throw e;
++                // The app is only torn down if its binder is dead. Otherwise it was attached fine
++                // and the broadcast is retried or dropped.
++                if (shouldKillForDeliveryFailure(app.getOnewayThread())) {
++                    throw e;
++                }
+             }
+ 
+             // We might be willing to kick off another cold start
+@@ -1359,11 +1363,13 @@ class BroadcastQueueImpl extends BroadcastQueue {
+                 }
+                 return true;
+             } catch (RemoteException e) {
+-                final String msg = "Failed to schedule " + r + " to " + receiver
+-                        + " via " + app + ": " + e;
+-                logw(msg);
+-                app.killLocked("Can't deliver broadcast", ApplicationExitInfo.REASON_OTHER,
+-                        ApplicationExitInfo.SUBREASON_UNDELIVERED_BROADCAST, true);
++                final boolean kill = shouldKillForDeliveryFailure(thread);
++                logw("Failed to schedule " + r + " to " + receiver + " via " + app + ": " + e
++                        + describeKillDecision(kill));
++                if (kill) {
++                    app.killLocked("Can't deliver broadcast", ApplicationExitInfo.REASON_OTHER,
++                            ApplicationExitInfo.SUBREASON_UNDELIVERED_BROADCAST, true);
++                }
+                 // If we were trying to deliver a manifest broadcast, throw the error as we need
+                 // to try redelivering the broadcast to this receiver.
+                 if (receiver instanceof ResolveInfo) {
+@@ -1406,10 +1412,13 @@ class BroadcastQueueImpl extends BroadcastQueue {
+                         r.shareIdentity ? r.callingUid : Process.INVALID_UID,
+                         r.shareIdentity ? r.callerPackage : null);
+             } catch (RemoteException e) {
+-                final String msg = "Failed to schedule result of " + r + " via " + app + ": " + e;
+-                logw(msg);
+-                app.killLocked("Can't deliver broadcast", ApplicationExitInfo.REASON_OTHER,
+-                        ApplicationExitInfo.SUBREASON_UNDELIVERED_BROADCAST, true);
++                final boolean kill = shouldKillForDeliveryFailure(thread);
++                logw("Failed to schedule result of " + r + " via " + app + ": " + e
++                        + describeKillDecision(kill));
++                if (kill) {
++                    app.killLocked("Can't deliver broadcast", ApplicationExitInfo.REASON_OTHER,
++                            ApplicationExitInfo.SUBREASON_UNDELIVERED_BROADCAST, true);
++                }
+             }
+         }
+         // Clear so both local and remote references can be GC'ed
+diff --git a/services/tests/mockingservicestests/src/com/android/server/am/BroadcastQueueTest.java b/services/tests/mockingservicestests/src/com/android/server/am/BroadcastQueueTest.java
+index 644874149cd08d9e559b777ac2c8241f99be3fcb..f647484ce6e04573059911146b9bae02708f4bfe 100644
+--- a/services/tests/mockingservicestests/src/com/android/server/am/BroadcastQueueTest.java
++++ b/services/tests/mockingservicestests/src/com/android/server/am/BroadcastQueueTest.java
+@@ -404,7 +404,8 @@ public class BroadcastQueueTest extends BaseBroadcastQueueTest {
+             } else {
+                 thread = mock(ApplicationThreadDeferred.class);
+             }
+-            final IBinder threadBinder = new Binder();
++            // A mocked binder is not alive
++            final IBinder threadBinder = dead ? mock(IBinder.class) : new Binder();
+             doReturn(threadBinder).when(thread).asBinder();
+             r.makeActive(thread, mAms.mProcessStats);
+ 
+@@ -3093,6 +3094,45 @@ public class BroadcastQueueTest extends BaseBroadcastQueueTest {
+                 any(), any(), anyBoolean(), anyBoolean(), anyInt(), anyInt(), anyInt(), any());
+     }
+ 
++    @Test
++    public void testManifestDeliveryFails_liveBinder_doesNotKill() throws Exception {
++        final ProcessRecord app = new ActiveProcBuilder(PACKAGE_GREEN).build();
++        final IApplicationThread thread = app.getOnewayThread();
++        doThrow(new RemoteException("Transaction too large")).when(thread)
++                .scheduleReceiver(any(), any(), any(), anyInt(), any(), any(), anyBoolean(),
++                        anyBoolean(), anyInt(), anyInt(), anyInt(), any());
++
++        final ProcessRecord callerApp = new ActiveProcBuilder(PACKAGE_ORANGE).build();
++        final BroadcastRecord record = makeBroadcastRecord(new Intent(Intent.ACTION_TIME_TICK),
++                callerApp, List.of(makeManifestReceiver(PACKAGE_GREEN, CLASS_GREEN)));
++        enqueueBroadcast(record);
++        waitForIdle();
++
++        assertEquals(BroadcastRecord.DELIVERY_FAILURE, record.getDeliveryState(0));
++        verify(app, never()).killLocked(any(), any(), anyInt(), anyInt(), anyBoolean(),
++                anyBoolean());
++    }
++
++    @Test
++    public void testRegisteredDeliveryFails_liveBinder_doesNotKill() throws Exception {
++        final ProcessRecord app = new ActiveProcBuilder(PACKAGE_GREEN).build();
++        final BroadcastFilter receiver = makeRegisteredReceiver(app);
++        final IApplicationThread thread = app.getOnewayThread();
++        doThrow(new RemoteException("Transaction too large")).when(thread)
++                .scheduleRegisteredReceiver(any(), any(), anyInt(), any(), any(), anyBoolean(),
++                        anyBoolean(), anyBoolean(), anyInt(), anyInt(), anyInt(), any());
++
++        final ProcessRecord callerApp = new ActiveProcBuilder(PACKAGE_ORANGE).build();
++        final BroadcastRecord record = makeBroadcastRecord(new Intent(Intent.ACTION_TIME_TICK),
++                callerApp, List.of(receiver));
++        enqueueBroadcast(record);
++        waitForIdle();
++
++        assertEquals(BroadcastRecord.DELIVERY_FAILURE, record.getDeliveryState(0));
++        verify(app, never()).killLocked(any(), any(), anyInt(), anyInt(), anyBoolean(),
++                anyBoolean());
++    }
++
+     @Test
+     @EnableFlags(Flags.FLAG_DOWNGRADE_SELF_BROADCASTS)
+     public void testSelfBroadcast_Redirected() throws Exception {

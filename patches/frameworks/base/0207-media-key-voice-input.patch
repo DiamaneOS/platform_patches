@@ -1,0 +1,129 @@
+diff --git a/services/core/java/com/android/server/media/MediaSessionService.java b/services/core/java/com/android/server/media/MediaSessionService.java
+index 57f6c2f37ec964e687fca1bf483be90f7d8fa8b7..4e3d9d72a0cd88c2282d1cf059ac8296c603c93a 100644
+--- a/services/core/java/com/android/server/media/MediaSessionService.java
++++ b/services/core/java/com/android/server/media/MediaSessionService.java
+@@ -30,13 +30,13 @@ import android.annotation.NonNull;
+ import android.annotation.Nullable;
+ import android.app.ActivityManager;
+ import android.app.ActivityManagerInternal;
++import android.app.ActivityOptions;
+ import android.app.KeyguardManager;
+ import android.app.Notification;
+ import android.app.NotificationManager;
+ import android.app.PendingIntent;
+ import android.app.usage.UsageStatsManager;
+ import android.app.usage.UsageStatsManagerInternal;
+-import android.content.ActivityNotFoundException;
+ import android.content.BroadcastReceiver;
+ import android.content.ComponentName;
+ import android.content.ContentResolver;
+@@ -102,6 +102,8 @@ import com.android.server.SystemService;
+ import com.android.server.Watchdog;
+ import com.android.server.Watchdog.Monitor;
+ import com.android.server.media.router.MediaRouter2ServiceImpl;
++import com.android.server.wm.ActivityTaskManagerInternal;
++import com.android.server.wm.SafeActivityOptions;
+ 
+ import java.io.FileDescriptor;
+ import java.io.PrintWriter;
+@@ -2999,8 +3001,18 @@ public class MediaSessionService extends SystemService implements Monitor {
+             }
+         }
+ 
+-        private void startVoiceInput(boolean needWakeLock) {
+-            Intent voiceIntent = null;
++        private void startVoiceInputLocked(int callingPid, int callingUid, boolean needWakeLock) {
++            final long token = Binder.clearCallingIdentity();
++            try {
++                startVoiceInputWithClearedIdentityLocked(callingPid, callingUid, needWakeLock);
++            } finally {
++                Binder.restoreCallingIdentity(token);
++            }
++        }
++
++        private void startVoiceInputWithClearedIdentityLocked(int callingPid, int callingUid,
++                boolean needWakeLock) {
++            final Intent voiceIntent;
+             // select which type of search to launch:
+             // - screen on and device unlocked: action is ACTION_WEB_SEARCH
+             // - device locked or screen off: action is
+@@ -3022,14 +3034,42 @@ public class MediaSessionService extends SystemService implements Monitor {
+                 mMediaEventWakeLock.acquire();
+             }
+             try {
+-                if (voiceIntent != null) {
+-                    voiceIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+-                            | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+-                    if (DEBUG) Log.d(TAG, "voiceIntent: " + voiceIntent);
+-                    mContext.startActivityAsUser(voiceIntent, UserHandle.CURRENT);
+-                }
+-            } catch (ActivityNotFoundException e) {
+-                Log.w(TAG, "No activity for search: " + e);
++                voiceIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
++                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
++                        | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
++                        | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
++                if (DEBUG) Log.d(TAG, "voiceIntent: " + voiceIntent);
++
++                // The app that sent the key event is the real caller, so that the activity only
++                // starts from the background if that app may do that.
++                final int realCallingPid =
++                        callingPid > 0 ? callingPid : Process.INVALID_PID;
++                final int callingUserId = UserHandle.getUserId(callingUid);
++                final int targetUserId = mCurrentFullUserRecord.mFullUserId;
++                final boolean isCallerInCurrentUser = callingUserId == targetUserId
++                        || getFullUserRecordLocked(callingUserId) == mCurrentFullUserRecord;
++                final ActivityOptions options = ActivityOptions.makeBasic();
++                options.setPendingIntentCreatorBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED);
++                options.setPendingIntentBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS);
++                final int result = LocalServices.getService(ActivityTaskManagerInternal.class)
++                        .startActivityInPackage(Process.SYSTEM_UID, realCallingPid, callingUid,
++                                mContext.getOpPackageName(), /* callingFeatureId= */ null,
++                                voiceIntent, /* resolvedType= */ null, /* resultTo= */ null,
++                                /* resultWho= */ null, /* requestCode= */ 0, /* startFlags= */ 0,
++                                new SafeActivityOptions(
++                                        options, Process.myPid(), Process.SYSTEM_UID),
++                                targetUserId, /* inTask= */ null,
++                                "MediaSessionService#startVoiceInput",
++                                /* validateIncomingUser= */ !isCallerInCurrentUser,
++                                /* originatingPendingIntent= */ null,
++                                /* allowBalExemptionForSystemProcess= */ false);
++                if (!ActivityManager.isStartResultSuccessful(result)) {
++                    Log.w(TAG, "Error starting voice input: " + result);
++                }
++            } catch (SecurityException e) {
++                Log.w(TAG, "Error starting voice input: " + e.getMessage());
+             } finally {
+                 if (needWakeLock) {
+                     mMediaEventWakeLock.release();
+@@ -3331,7 +3371,7 @@ public class MediaSessionService extends SystemService implements Monitor {
+                     mIsLongPressing = true;
+                 }
+                 if (mIsLongPressing) {
+-                    handleLongPressLocked(keyEvent, needWakeLock, overriddenKeyEvents);
++                    handleLongPressLocked(pid, uid, keyEvent, needWakeLock, overriddenKeyEvents);
+                     return;
+                 }
+ 
+@@ -3462,8 +3502,8 @@ public class MediaSessionService extends SystemService implements Monitor {
+                 mMultiTapKeyCode = 0;
+             }
+ 
+-            private void handleLongPressLocked(KeyEvent keyEvent, boolean needWakeLock,
+-                    int overriddenKeyEvents) {
++            private void handleLongPressLocked(int pid, int uid, KeyEvent keyEvent,
++                    boolean needWakeLock, int overriddenKeyEvents) {
+                 if (mCustomMediaKeyDispatcher != null
+                         && isLongPressOverridden(overriddenKeyEvents)) {
+                     mCustomMediaKeyDispatcher.onLongPress(keyEvent);
+@@ -3489,7 +3529,7 @@ public class MediaSessionService extends SystemService implements Monitor {
+                     } else if (isFirstLongPressKeyEvent(keyEvent)
+                             && isVoiceKey(keyEvent.getKeyCode())) {
+                         // Default implementation
+-                        startVoiceInput(needWakeLock);
++                        startVoiceInputLocked(pid, uid, needWakeLock);
+                         resetLongPressTracking();
+                     }
+                 }

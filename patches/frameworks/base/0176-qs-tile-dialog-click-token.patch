@@ -1,0 +1,670 @@
+diff --git a/core/java/android/service/quicksettings/TileService.java b/core/java/android/service/quicksettings/TileService.java
+index b5e29e9fdc654bc8299e77d7e14fe90bc5bbb77d..b3ddf93b11cdd822ff9be9761dcca9715e887b80 100644
+--- a/core/java/android/service/quicksettings/TileService.java
++++ b/core/java/android/service/quicksettings/TileService.java
+@@ -334,7 +334,8 @@ public class TileService extends Service {
+      * @see #isLocked()
+      */
+     public final void showDialog(Dialog dialog) {
+-        dialog.getWindow().getAttributes().token = mToken;
++        final IBinder token = mToken;
++        dialog.getWindow().getAttributes().token = token;
+         dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_QS_DIALOG);
+         dialog.getWindow().getDecorView().addOnAttachStateChangeListener(
+                 new OnAttachStateChangeListener() {
+@@ -344,6 +345,10 @@ public class TileService extends Service {
+ 
+             @Override
+             public void onViewDetachedFromWindow(View v) {
++                if (token != mToken) {
++                    // The tile was clicked again and the dialog belongs to an earlier click
++                    return;
++                }
+                 try {
+                     mService.onDialogHidden(mTileToken);
+                 } catch (RemoteException e) {
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CloseShadeRightAfterClickTestB339290820.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CloseShadeRightAfterClickTestB339290820.kt
+index 366a47716f5ce67f10a68e74d764b3f73c92ffa4..6507f506324703c12cf5b36800d87ecef72f837c 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CloseShadeRightAfterClickTestB339290820.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CloseShadeRightAfterClickTestB339290820.kt
+@@ -125,7 +125,7 @@ private class FakeCustomTileInterface(tileServices: TileServices) : CustomTileIn
+ 
+     override fun updateTileState(tile: Tile, uid: Int) {}
+ 
+-    override fun onDialogShown() {}
++    override fun onDialogShown(): Boolean = true
+ 
+     override fun onDialogHidden() {}
+ 
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CustomTileTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CustomTileTest.kt
+index 3f6de6dc37f98128edc08974432351068211cd3c..c4caebe8a860d2efca0d7ed18e31287efa7fee60 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CustomTileTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CustomTileTest.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.systemui.qs.external
+ 
++import android.app.ActivityOptions
+ import android.app.IUriGrantsManager
+ import android.app.PendingIntent
+ import android.content.ComponentName
+@@ -27,7 +28,9 @@ import android.graphics.Bitmap
+ import android.graphics.Canvas
+ import android.graphics.drawable.Drawable
+ import android.graphics.drawable.Icon
++import android.os.Bundle
+ import android.os.Handler
++import android.os.IBinder
+ import android.os.Parcel
+ import android.os.UserManager
+ import android.service.quicksettings.IQSTileService
+@@ -50,9 +53,11 @@ import com.android.systemui.qs.logging.QSLogger
+ import com.android.systemui.res.R
+ import com.android.systemui.settings.FakeDisplayTracker
+ import com.android.systemui.util.mockito.any
++import com.android.systemui.util.mockito.argumentCaptor
+ import com.android.systemui.util.mockito.eq
+ import com.android.systemui.util.mockito.nullable
+ import com.android.systemui.util.mockito.whenever
++import com.android.systemui.util.time.FakeSystemClock
+ import com.google.common.truth.Truth.assertThat
+ import java.util.Arrays
+ import org.junit.Assert.assertEquals
+@@ -63,6 +68,7 @@ import org.junit.Assume
+ import org.junit.Before
+ import org.junit.Test
+ import org.junit.runner.RunWith
++import org.mockito.ArgumentMatchers.anyBoolean
+ import org.mockito.ArgumentMatchers.anyInt
+ import org.mockito.ArgumentMatchers.anyString
+ import org.mockito.Mock
+@@ -70,6 +76,7 @@ import org.mockito.Mockito.clearInvocations
+ import org.mockito.Mockito.mock
+ import org.mockito.Mockito.never
+ import org.mockito.Mockito.reset
++import org.mockito.Mockito.times
+ import org.mockito.Mockito.verify
+ import org.mockito.Mockito.`when`
+ import org.mockito.MockitoAnnotations
+@@ -101,6 +108,7 @@ class CustomTileTest : SysuiTestCase() {
+     @Mock private lateinit var ugm: IUriGrantsManager
+ 
+     private var displayTracker = FakeDisplayTracker(mContext)
++    private val systemClock = FakeSystemClock()
+     private lateinit var customTile: CustomTile
+     private lateinit var testableLooper: TestableLooper
+     private val packageName = context.packageName
+@@ -126,6 +134,7 @@ class CustomTileTest : SysuiTestCase() {
+                     tileServices,
+                     displayTracker,
+                     ugm,
++                    systemClock,
+                 )
+             }
+         }
+@@ -384,6 +393,157 @@ class CustomTileTest : SysuiTestCase() {
+             )
+     }
+ 
++    @Test
++    fun startActivityAndCollapse_clickSessionActive_lendsPrivileges() {
++        val pi = activityPendingIntent()
++        click()
++
++        customTile.startActivityAndCollapse(pi)
++
++        verify(activityStarter)
++            .startPendingIntentMaybeDismissingKeyguard(eq(pi), nullable(), nullable())
++    }
++
++    @Test
++    fun startActivityAndCollapse_rightAfterDialogHidden_defersToCreator() {
++        val pi = activityPendingIntent()
++        click()
++        assertTrue(customTile.onDialogShown())
++        customTile.onDialogHidden()
++        systemClock.advanceTime(999)
++
++        customTile.startActivityAndCollapse(pi)
++
++        verifyDeferredToCreator(pi)
++    }
++
++    @Test
++    fun startActivityAndCollapse_longAfterDialogHidden_isDropped() {
++        val pi = activityPendingIntent()
++        click()
++        assertTrue(customTile.onDialogShown())
++        customTile.onDialogHidden()
++        systemClock.advanceTime(1000)
++
++        customTile.startActivityAndCollapse(pi)
++
++        verifyNoActivityStarted()
++    }
++
++    @Test
++    fun startActivityAndCollapse_dialogOpenAfterPanelClosed_defersToCreator() {
++        val pi = activityPendingIntent()
++        startListening()
++        click()
++        assertTrue(customTile.onDialogShown())
++        stopListening()
++
++        customTile.startActivityAndCollapse(pi)
++
++        verifyDeferredToCreator(pi)
++    }
++
++    @Test
++    fun onDialogHidden_withoutDialog_keepsToken() {
++        val pi = activityPendingIntent()
++        click()
++
++        customTile.onDialogHidden()
++        customTile.startActivityAndCollapse(pi)
++
++        verify(activityStarter)
++            .startPendingIntentMaybeDismissingKeyguard(eq(pi), nullable(), nullable())
++        assertTrue(customTile.onDialogShown())
++    }
++
++    @Test
++    fun onDialogShown_withoutClick_isRefused() {
++        assertFalse(customTile.onDialogShown())
++    }
++
++    @Test
++    fun onDialogShown_afterPanelClosed_isRefused() {
++        startListening()
++        click()
++        stopListening()
++
++        assertFalse(customTile.onDialogShown())
++    }
++
++    @Test
++    fun clickAfterPanelClosed_usesNewToken() {
++        startListening()
++        click()
++        assertTrue(customTile.onDialogShown())
++        stopListening()
++        click()
++
++        val tokens = argumentCaptor<IBinder>()
++        verify(tileService, times(2)).onClick(tokens.capture())
++        assertThat(tokens.allValues[1]).isNotSameInstanceAs(tokens.allValues[0])
++    }
++
++    @Test
++    fun secondClickInSameSession_keepsToken() {
++        click()
++        click()
++
++        val tokens = argumentCaptor<IBinder>()
++        verify(tileService, times(2)).onClick(tokens.capture())
++        assertThat(tokens.allValues[1]).isSameInstanceAs(tokens.allValues[0])
++    }
++
++    private fun activityPendingIntent(): PendingIntent {
++        val pi = mock(PendingIntent::class.java)
++        `when`(pi.isActivity).thenReturn(true)
++        return pi
++    }
++
++    private fun click() {
++        customTile.handleClick(null)
++        testableLooper.processAllMessages()
++    }
++
++    private fun startListening() = customTile.handleSetListening(true)
++
++    private fun stopListening() = customTile.handleSetListening(false)
++
++    private fun verifyDeferredToCreator(pi: PendingIntent) {
++        val options = argumentCaptor<Bundle>()
++        verify(activityStarter)
++            .startPendingIntentMaybeDismissingKeyguard(
++                eq(pi),
++                eq(true),
++                nullable(),
++                nullable(),
++                nullable(),
++                options.capture(),
++                nullable(),
++            )
++        assertThat(
++                ActivityOptions.fromBundle(options.value)
++                    .pendingIntentBackgroundActivityStartMode
++            )
++            .isEqualTo(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR)
++        verify(activityStarter, never())
++            .startPendingIntentMaybeDismissingKeyguard(any(), nullable(), nullable())
++    }
++
++    private fun verifyNoActivityStarted() {
++        verify(activityStarter, never())
++            .startPendingIntentMaybeDismissingKeyguard(any(), nullable(), nullable())
++        verify(activityStarter, never())
++            .startPendingIntentMaybeDismissingKeyguard(
++                any(),
++                anyBoolean(),
++                nullable(),
++                nullable(),
++                nullable(),
++                nullable(),
++                nullable(),
++            )
++    }
++
+     @Test
+     fun testActiveTileListensOnceAfterCreated() {
+         `when`(tileServiceManager.isActiveTile).thenReturn(true)
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/external/CustomTile.java b/packages/SystemUI/src/com/android/systemui/qs/external/CustomTile.java
+index e4c6b295cc2fc9e42f9c9f58e4bb308a98864a00..83709c7261992db9445482e3ab77807a82ff296b 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/external/CustomTile.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/external/CustomTile.java
+@@ -18,6 +18,7 @@ package com.android.systemui.qs.external;
+ import de.diamaneos.decode.client.ForeignIcons;
+ import static android.view.WindowManager.LayoutParams.TYPE_QS_DIALOG;
+ 
++import android.app.ActivityOptions;
+ import android.app.IUriGrantsManager;
+ import android.app.PendingIntent;
+ import android.content.ComponentName;
+@@ -47,6 +48,7 @@ import android.view.WindowManagerGlobal;
+ import android.widget.Button;
+ import android.widget.Switch;
+ 
++import androidx.annotation.GuardedBy;
+ import androidx.annotation.Nullable;
+ import androidx.annotation.WorkerThread;
+ 
+@@ -67,6 +69,7 @@ import com.android.systemui.qs.external.TileLifecycleManager.TileChangeListener;
+ import com.android.systemui.qs.logging.QSLogger;
+ import com.android.systemui.qs.tileimpl.QSTileImpl;
+ import com.android.systemui.settings.DisplayTracker;
++import com.android.systemui.util.time.SystemClock;
+ 
+ import dagger.Lazy;
+ import dagger.assisted.Assisted;
+@@ -75,6 +78,7 @@ import dagger.assisted.AssistedInject;
+ 
+ import java.util.Objects;
+ import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicReference;
+ 
+ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+         CustomTileInterface {
+@@ -88,10 +92,16 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+     // So instead we have a period of waiting.
+     private static final long UNBIND_DELAY = 30000;
+ 
++    // The tile can still start an activity for this long after its dialog was hidden.
++    private static final long DIALOG_HIDDEN_GRACE_MS = 1000;
++
+     private final ComponentName mComponent;
+     private final Tile mTile;
+     private final IWindowManager mWindowManager;
+-    private final IBinder mToken = new Binder();
++    private final Object mTokenLock = new Object();
++    // A new token is made for each click session
++    @GuardedBy("mTokenLock")
++    private IBinder mToken = new Binder();
+     private final IQSTileService mService;
+     private final TileServiceManager mServiceManager;
+     private final int mUser;
+@@ -101,14 +111,20 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+     private android.graphics.drawable.Icon mDefaultIcon;
+     @Nullable
+     private CharSequence mDefaultLabel;
+-    @Nullable
+-    private Expandable mExpandableClicked;
++    private final AtomicReference<Expandable> mExpandableClicked = new AtomicReference<>();
+ 
+     private final Context mUserContext;
+ 
+     private boolean mListening;
++    @GuardedBy("mTokenLock")
+     private boolean mIsTokenGranted;
++    @GuardedBy("mTokenLock")
+     private boolean mIsShowingDialog;
++    // Whether the tile was clicked and its panel is still open
++    @GuardedBy("mTokenLock")
++    private boolean mIsClickSessionActive;
++    @GuardedBy("mTokenLock")
++    private long mLastDialogHiddenTimeMs = -1;
+ 
+     private final TileServiceKey mKey;
+ 
+@@ -118,6 +134,7 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+     private int mServiceUid = Process.INVALID_UID;
+ 
+     private final IUriGrantsManager mIUriGrantsManager;
++    private final SystemClock mSystemClock;
+ 
+     @AssistedInject
+     CustomTile(
+@@ -135,7 +152,8 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+             CustomTileStatePersister customTileStatePersister,
+             TileServices tileServices,
+             DisplayTracker displayTracker,
+-            IUriGrantsManager uriGrantsManager
++            IUriGrantsManager uriGrantsManager,
++            SystemClock systemClock
+     ) {
+         super(host.get(), uiEventLogger, backgroundLooper, mainHandler, falsingManager,
+                 metricsLogger, statusBarStateController, activityStarter, qsLogger);
+@@ -152,6 +170,7 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+         mCustomTileStatePersister = customTileStatePersister;
+         mDisplayTracker = displayTracker;
+         mIUriGrantsManager = uriGrantsManager;
++        mSystemClock = systemClock;
+     }
+ 
+     @Override
+@@ -321,18 +340,39 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+     }
+ 
+     @Override
+-    public void onDialogShown() {
+-        mIsShowingDialog = true;
++    public boolean onDialogShown() {
++        synchronized (mTokenLock) {
++            if (!mIsClickSessionActive || !mIsTokenGranted) {
++                return false;
++            }
++            mIsShowingDialog = true;
++            return true;
++        }
+     }
+ 
+     @Override
+     public void onDialogHidden() {
++        synchronized (mTokenLock) {
++            if (mIsShowingDialog && revokeTokenLocked()) {
++                mLastDialogHiddenTimeMs = mSystemClock.elapsedRealtime();
++            }
++        }
++    }
++
++    /** Removes the window token and returns whether there was one. */
++    @GuardedBy("mTokenLock")
++    private boolean revokeTokenLocked() {
+         mIsShowingDialog = false;
++        if (!mIsTokenGranted) {
++            return false;
++        }
+         try {
+             if (DEBUG) Log.d(TAG, "Removing token");
+             mWindowManager.removeWindowToken(mToken, mDisplayTracker.getDefaultDisplayId());
+         } catch (RemoteException e) {
+         }
++        mIsTokenGranted = false;
++        return true;
+     }
+ 
+     @Override
+@@ -350,18 +390,14 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+                     mService.onStartListening();
+                 }
+             } else {
+-                mExpandableClicked = null;
+-                mService.onStopListening();
+-                if (mIsTokenGranted && !mIsShowingDialog) {
+-                    try {
+-                        if (DEBUG) Log.d(TAG, "Removing token");
+-                        mWindowManager.removeWindowToken(mToken,
+-                                mDisplayTracker.getDefaultDisplayId());
+-                    } catch (RemoteException e) {
++                mExpandableClicked.set(null);
++                synchronized (mTokenLock) {
++                    if (!mIsShowingDialog) {
++                        revokeTokenLocked();
+                     }
+-                    mIsTokenGranted = false;
++                    mIsClickSessionActive = false;
+                 }
+-                mIsShowingDialog = false;
++                mService.onStopListening();
+                 mServiceManager.setBindRequested(false);
+             }
+         } catch (RemoteException e) {
+@@ -372,12 +408,10 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+     @Override
+     protected void handleDestroy() {
+         super.handleDestroy();
+-        if (mIsTokenGranted) {
+-            try {
+-                if (DEBUG) Log.d(TAG, "Removing token");
+-                mWindowManager.removeWindowToken(mToken, mDisplayTracker.getDefaultDisplayId());
+-            } catch (RemoteException e) {
+-            }
++        synchronized (mTokenLock) {
++            revokeTokenLocked();
++            mIsClickSessionActive = false;
++            mLastDialogHiddenTimeMs = -1;
+         }
+         mTileServices.freeService(this, mServiceManager);
+     }
+@@ -421,13 +455,27 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+         if (mTile.getState() == Tile.STATE_UNAVAILABLE) {
+             return;
+         }
+-        mExpandableClicked = expandable;
+-        try {
+-            if (DEBUG) Log.d(TAG, "Adding token");
+-            mWindowManager.addWindowToken(mToken, TYPE_QS_DIALOG,
+-                    mDisplayTracker.getDefaultDisplayId(), null /* options */);
+-            mIsTokenGranted = true;
+-        } catch (RemoteException e) {
++        mExpandableClicked.set(expandable);
++        final boolean newSession;
++        final IBinder token;
++        synchronized (mTokenLock) {
++            newSession = !mIsClickSessionActive || !mIsTokenGranted;
++            if (newSession) {
++                revokeTokenLocked();
++                mToken = new Binder();
++                mIsShowingDialog = false;
++                mLastDialogHiddenTimeMs = -1;
++                try {
++                    if (DEBUG) Log.d(TAG, "Adding token");
++                    mWindowManager.addWindowToken(mToken, TYPE_QS_DIALOG,
++                            mDisplayTracker.getDefaultDisplayId(), null /* options */);
++                    mIsTokenGranted = true;
++                } catch (RemoteException e) {
++                    Log.e(TAG, "Failed to add window token", e);
++                }
++            }
++            mIsClickSessionActive = true;
++            token = mToken;
+         }
+         try {
+             if (mServiceManager.isActiveTile()) {
+@@ -438,7 +486,10 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+             if (mTile.getActivityLaunchForClick() != null) {
+                 startActivityAndCollapse(mTile.getActivityLaunchForClick());
+             } else {
+-                mService.onClick(mToken);
++                if (newSession) {
++                    mServiceManager.setShowingDialog(false);
++                }
++                mService.onClick(token);
+             }
+         } catch (RemoteException e) {
+             // Called through wrapper, won't happen here.
+@@ -569,20 +620,46 @@ public class CustomTile extends QSTileImpl<State> implements TileChangeListener,
+     public void startActivityAndCollapse(PendingIntent pendingIntent) {
+         if (!pendingIntent.isActivity()) {
+             Log.i(TAG, "Intent not for activity.");
+-        } else if (!mIsTokenGranted) {
+-            Log.i(TAG, "Launching activity before click");
+-        } else {
+-            Log.i(TAG, "The activity is starting");
+-
+-            ActivityTransitionAnimator.Controller controller =
+-                    mExpandableClicked == null ? null :
+-                            mExpandableClicked.activityTransitionController(
+-                                    InteractionJankMonitor.CUJ_SHADE_APP_LAUNCH_FROM_QS_TILE);
++            return;
++        }
++        final boolean lendBal;
++        synchronized (mTokenLock) {
++            final boolean inDialogGrace = mLastDialogHiddenTimeMs >= 0
++                    && mSystemClock.elapsedRealtime() - mLastDialogHiddenTimeMs
++                            < DIALOG_HIDDEN_GRACE_MS;
++            if (!mIsTokenGranted && !inDialogGrace) {
++                Log.i(TAG, "startActivityAndCollapse: dropped (no active token or dialog grace)");
++                return;
++            }
++            // Outside of a click session the app needs its own reason to start the activity
++            lendBal = mIsTokenGranted && mIsClickSessionActive;
++        }
++        Log.i(TAG, lendBal ? "startActivityAndCollapse: lending BAL"
++                : "startActivityAndCollapse: deferring BAL to creator");
++
++        final Expandable expandable = mExpandableClicked.getAndSet(null);
++        ActivityTransitionAnimator.Controller controller =
++                expandable == null ? null :
++                        expandable.activityTransitionController(
++                                InteractionJankMonitor.CUJ_SHADE_APP_LAUNCH_FROM_QS_TILE);
++        if (lendBal) {
+             mActivityStarter.startPendingIntentMaybeDismissingKeyguard(
+                     pendingIntent,
+                     /* intentSentUiThreadCallback= */ null,
+                     controller
+             );
++        } else {
++            mActivityStarter.startPendingIntentMaybeDismissingKeyguard(
++                    pendingIntent,
++                    /* dismissShade= */ true,
++                    /* intentSentUiThreadCallback= */ null,
++                    controller,
++                    /* fillInIntent= */ null,
++                    ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(
++                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR)
++                            .toBundle(),
++                    /* customMessage= */ null
++            );
+         }
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/external/CustomTileInterface.kt b/packages/SystemUI/src/com/android/systemui/qs/external/CustomTileInterface.kt
+index 9e023205c9fbe4e4509ca6aeedfe7949fe95e1b4..ed7f3ae801de193e911e9bddeb1f30f0e7ff7f1d 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/external/CustomTileInterface.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/external/CustomTileInterface.kt
+@@ -31,7 +31,8 @@ interface CustomTileInterface {
+     fun refreshState()
+     fun updateTileState(tile: Tile, uid: Int)
+ 
+-    fun onDialogShown()
++    /** Returns whether the dialog belongs to the current click on the tile. */
++    fun onDialogShown(): Boolean
+     fun onDialogHidden()
+ 
+     fun startActivityAndCollapse(pendingIntent: PendingIntent)
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/external/TileServices.java b/packages/SystemUI/src/com/android/systemui/qs/external/TileServices.java
+index 35768913f1c6efe41bede6a1506618478a6c4c34..0fa8fb7f9b436285cbf3c777ff68c79d1511fdf4 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/external/TileServices.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/external/TileServices.java
+@@ -290,7 +290,9 @@ public class TileServices extends IQSService.Stub {
+             if (verifyCaller(customTile) == -1) {
+                 return;
+             }
+-            customTile.onDialogShown();
++            if (!customTile.onDialogShown()) {
++                return;
++            }
+             mPanelInteractor.forceCollapsePanels();
+             Objects.requireNonNull(mServices.get(customTile)).setShowingDialog(true);
+         }
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/custom/domain/interactor/CustomTileServiceInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/custom/domain/interactor/CustomTileServiceInteractor.kt
+index 56fd325fe6d265406a8ca0f074333cb987d4fb01..6c79a47998f52558b9531382803100f2d621be32 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/custom/domain/interactor/CustomTileServiceInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/custom/domain/interactor/CustomTileServiceInteractor.kt
+@@ -195,8 +195,9 @@ constructor(
+             mutableCallingAppIds.tryEmit(uid)
+         }
+ 
+-        override fun onDialogShown() {
++        override fun onDialogShown(): Boolean {
+             userActionInteractor.get().setShowingDialog(true)
++            return true
+         }
+ 
+         override fun onDialogHidden() =
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ActivityStarterInternalImpl.kt b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ActivityStarterInternalImpl.kt
+index 6e2035a6cda36658f448d04186f2abd8e688562b..e344be10e59932e28260a32422c54dc7519260e8 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ActivityStarterInternalImpl.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ActivityStarterInternalImpl.kt
+@@ -230,9 +230,14 @@ constructor(
+                 val options = ActivityOptions(optionsBundle)
+                 // TODO b/221255671: restrict this to only be set for notifications
+                 options.isEligibleForLegacyPermissionPrompt = true
+-                options.setPendingIntentBackgroundActivityStartMode(
+-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+-                )
++                if (
++                    options.pendingIntentBackgroundActivityStartMode !=
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR
++                ) {
++                    options.setPendingIntentBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
++                    )
++                }
+ 
+                 intent.sendAndReturnResult(
+                     currentShadeContext,
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LegacyActivityStarterInternalImpl.kt b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LegacyActivityStarterInternalImpl.kt
+index 1da9f645eba8feab03ff109439a216d91d40d083..7fdf011293332ba0239724580bbb5497759bec4c 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LegacyActivityStarterInternalImpl.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LegacyActivityStarterInternalImpl.kt
+@@ -406,9 +406,14 @@ constructor(
+                 val options = ActivityOptions(optionsBundle)
+                 // TODO b/221255671: restrict this to only be set for notifications
+                 options.isEligibleForLegacyPermissionPrompt = true
+-                options.setPendingIntentBackgroundActivityStartMode(
+-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+-                )
++                if (
++                    options.pendingIntentBackgroundActivityStartMode !=
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DEFER_TO_CREATOR
++                ) {
++                    options.setPendingIntentBackgroundActivityStartMode(
++                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
++                    )
++                }
+ 
+                 intent.sendAndReturnResult(
+                     currentShadeContext,
+diff --git a/packages/SystemUI/tests/src/com/android/systemui/qs/external/TileServicesTest.java b/packages/SystemUI/tests/src/com/android/systemui/qs/external/TileServicesTest.java
+index 2cfcbe93bb19e3395f7b8552f08051d36c52d1dd..e64b74fc6af4a41b5b5ac1b132d6be404cc79c97 100644
+--- a/packages/SystemUI/tests/src/com/android/systemui/qs/external/TileServicesTest.java
++++ b/packages/SystemUI/tests/src/com/android/systemui/qs/external/TileServicesTest.java
+@@ -268,10 +268,25 @@ public class TileServicesTest extends SysuiTestCase {
+         when(componentName.getPackageName()).thenReturn(this.getContext().getPackageName());
+         TileServiceManager manager = mTileService.getTileWrapper(tile);
+ 
++        when(tile.onDialogShown()).thenReturn(true);
++
+         mTileService.onShowDialog(manager.getToken());
+         verify(mPanelInteractor).forceCollapsePanels();
+     }
+ 
++    @Test
++    public void testOnShowDialogOfEarlierClickDoesNotCollapsePanel() {
++        CustomTile tile = mock(CustomTile.class);
++        ComponentName componentName = mock(ComponentName.class);
++        when(tile.getComponent()).thenReturn(componentName);
++        when(componentName.getPackageName()).thenReturn(this.getContext().getPackageName());
++        TileServiceManager manager = mTileService.getTileWrapper(tile);
++        when(tile.onDialogShown()).thenReturn(false);
++
++        mTileService.onShowDialog(manager.getToken());
++        verify(mPanelInteractor, never()).forceCollapsePanels();
++    }
++
+     @Test
+     public void tileFreedForCorrectUser_onStartListeningFromRequest() throws RemoteException {
+         verify(mCommandQueue).addCallback(mCallbacksArgumentCaptor.capture());

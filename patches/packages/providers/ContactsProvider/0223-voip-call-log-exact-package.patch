@@ -1,0 +1,30 @@
+diff --git a/src/com/android/providers/contacts/CallLogProvider.java b/src/com/android/providers/contacts/CallLogProvider.java
+index c035a23c66bc37b0eb752e18465cacc2b002551d..02ba3578af1d25da29a1a62c460b8ec5a49658e1 100644
+--- a/src/com/android/providers/contacts/CallLogProvider.java
++++ b/src/com/android/providers/contacts/CallLogProvider.java
+@@ -601,8 +601,15 @@ public class CallLogProvider extends ContentProvider {
+                 if (builder.length() > 0) {
+                     builder.append(" OR ");
+                 }
++                // The component name is either the package name or starts with it and a slash.
++                String prefix = p + "/";
+                 builder.append("(");
+-                builder.append(Calls.PHONE_ACCOUNT_COMPONENT_NAME + " like '" + p + "%'");
++                builder.append(Calls.PHONE_ACCOUNT_COMPONENT_NAME).append(" = ");
++                DatabaseUtils.appendEscapedSQLString(builder, p);
++                builder.append(" OR SUBSTR(").append(Calls.PHONE_ACCOUNT_COMPONENT_NAME)
++                        .append(", 1, ").append(prefix.codePointCount(0, prefix.length()))
++                        .append(") = ");
++                DatabaseUtils.appendEscapedSQLString(builder, prefix);
+                 builder.append(")");
+             }
+         }
+@@ -611,7 +618,7 @@ public class CallLogProvider extends ContentProvider {
+             return null;
+         }
+ 
+-        return CLAUSE_VOIP_LOG + " AND " + builder.toString();
++        return CLAUSE_VOIP_LOG + " AND (" + builder + ")";
+     }
+ 
+     /**

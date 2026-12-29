@@ -1,0 +1,33 @@
+diff --git a/src/com/android/providers/media/photopicker/v2/sqlite/PickerMediaDatabaseUtil.java b/src/com/android/providers/media/photopicker/v2/sqlite/PickerMediaDatabaseUtil.java
+index 5e93429b0f31f02e5497f4d47eeed7eb9bc26867..5992e7c3caac0772130d34d628c215ebc570b22e 100644
+--- a/src/com/android/providers/media/photopicker/v2/sqlite/PickerMediaDatabaseUtil.java
++++ b/src/com/android/providers/media/photopicker/v2/sqlite/PickerMediaDatabaseUtil.java
+@@ -434,6 +434,15 @@ public class PickerMediaDatabaseUtil {
+                             pickerDBResponse.getColumnIndex(
+                                     PickerSQLConstants.MediaResponse.AUTHORITY
+                                             .getProjectedName()));
++                    // Only the current providers can be the authority of the album.
++                    final String albumAuthority =
++                            cloudAuthority != null && cloudAuthority.equals(authority)
++                                    ? cloudAuthority : localAuthority;
++                    if (albumAuthority == null) {
++                        Log.e(TAG, "Cannot get merged album " + albumId
++                                + " without a provider for authority " + authority);
++                        return null;
++                    }
+                     final String[] projectionValue = new String[]{
+                             /* albumId */ albumId,
+                             pickerDBResponse.getString(
+@@ -444,10 +453,10 @@ public class PickerMediaDatabaseUtil {
+                             pickerDBResponse.getString(pickerDBResponse.getColumnIndex(
+                                     PickerSQLConstants.MediaResponse.MEDIA_ID.getProjectedName())),
+                             /* count */ "0", // This value is not used anymore
+-                            authority,
++                            albumAuthority,
+                     };
+                     result.addRow(projectionValue);
+-                    return new AlbumsCursorWrapper(result, authority, localAuthority);
++                    return new AlbumsCursorWrapper(result, albumAuthority, localAuthority);
+                 }
+             }
+ 

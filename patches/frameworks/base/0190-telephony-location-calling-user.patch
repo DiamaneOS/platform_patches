@@ -1,0 +1,47 @@
+diff --git a/telephony/common/android/telephony/LocationAccessPolicy.java b/telephony/common/android/telephony/LocationAccessPolicy.java
+index a16a8c09ee2a10f23803b24ffe0edef901702355..e94bea78755c701c1a753753404de925ef342896 100644
+--- a/telephony/common/android/telephony/LocationAccessPolicy.java
++++ b/telephony/common/android/telephony/LocationAccessPolicy.java
+@@ -30,6 +30,7 @@ import android.os.Binder;
+ import android.os.Build;
+ import android.os.Process;
+ import android.os.UserHandle;
++import android.os.UserManager;
+ import android.util.Log;
+ import android.util.PackageUtils;
+ import android.widget.Toast;
+@@ -37,6 +38,8 @@ import android.widget.Toast;
+ import com.android.internal.telephony.TelephonyPermissions;
+ import com.android.internal.telephony.util.TelephonyUtils;
+ 
++import java.util.Set;
++
+ /**
+  * Helper for performing location access checks.
+  */
+@@ -410,17 +413,18 @@ public final class LocationAccessPolicy {
+     private static boolean isCurrentProfile(@NonNull Context context, int uid) {
+         final long token = Binder.clearCallingIdentity();
+         try {
+-            if (UserHandle.getUserHandleForUid(uid).getIdentifier()
+-                    == ActivityManager.getCurrentUser()) {
++            final UserHandle callingUser = UserHandle.getUserHandleForUid(uid);
++            if (callingUser.getIdentifier() == ActivityManager.getCurrentUser()) {
+                 return true;
+             }
+             ActivityManager activityManager = context.getSystemService(ActivityManager.class);
+-            if (activityManager != null) {
+-                return activityManager.isProfileForeground(
+-                        UserHandle.getUserHandleForUid(ActivityManager.getCurrentUser()));
+-            } else {
+-                return false;
++            if (activityManager != null && activityManager.isProfileForeground(callingUser)) {
++                return true;
+             }
++            UserManager userManager = context.getSystemService(UserManager.class);
++            final Set<UserHandle> visibleUsers =
++                    userManager != null ? userManager.getVisibleUsers() : null;
++            return visibleUsers != null && visibleUsers.contains(callingUser);
+         } finally {
+             Binder.restoreCallingIdentity(token);
+         }

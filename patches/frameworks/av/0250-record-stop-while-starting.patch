@@ -1,0 +1,77 @@
+diff --git a/services/audioflinger/Threads.cpp b/services/audioflinger/Threads.cpp
+index ddd7b233761f5ce8e25843a2ae42b33d36f37277..7a5c7b7535ffe1f0c9cf52ac864035eb40edd22e 100644
+--- a/services/audioflinger/Threads.cpp
++++ b/services/audioflinger/Threads.cpp
+@@ -9486,6 +9486,10 @@ status_t RecordThread::start(IAfRecordTrack* recordTrack,
+                 recordTrack->setState(IAfTrackBase::ACTIVE);
+             } else {
+                 ALOGV("active record track state %d", (int)recordTrack->state());
++                if (recordTrack->state() == IAfTrackBase::STARTING_1) {
++                    // The earlier start() is still running, so let it finish.
++                    mStoppedWhileStarting.erase(recordTrack->portId());
++                }
+             }
+             return status;
+         }
+@@ -9499,6 +9503,7 @@ status_t RecordThread::start(IAfRecordTrack* recordTrack,
+             mutex().unlock();
+             status = AudioSystem::startInput(recordTrack->portId());
+             mutex().lock();
++            const bool stopped = mStoppedWhileStarting.erase(recordTrack->portId()) > 0;
+             if (recordTrack->isInvalid()) {
+                 recordTrack->clearSyncStartEvent();
+                 if (status == NO_ERROR && recordTrack->state() == IAfTrackBase::STARTING_1) {
+@@ -9526,6 +9531,16 @@ status_t RecordThread::start(IAfRecordTrack* recordTrack,
+                 recordTrack->clearSyncStartEvent();
+                 return status;
+             }
++            if (stopped) {
++                ALOGW("%s(%d): stopped while starting", __func__, recordTrack->id());
++                mActiveTracks.remove(recordTrack);
++                recordTrack->setState(IAfTrackBase::PAUSED);
++                recordTrack->clearSyncStartEvent();
++                mutex().unlock();
++                AudioSystem::stopInput(recordTrack->portId());
++                mutex().lock();
++                return INVALID_OPERATION;
++            }
+             sendIoConfigEvent_l(
+                 AUDIO_CLIENT_STARTED, recordTrack->creatorPid(), recordTrack->portId());
+         }
+@@ -9578,6 +9593,13 @@ bool RecordThread::stop(IAfRecordTrack* recordTrack) {
+     if (mActiveTracks.count(recordTrack) == 0 || recordTrack->state() == IAfTrackBase::PAUSING) {
+         return false;
+     }
++    if (recordTrack->state() == IAfTrackBase::STARTING_1) {
++        // start() is in startInput() without the lock. It stops the input when that returns.
++        if (!recordTrack->isInvalid()) {
++            mStoppedWhileStarting.insert(recordTrack->portId());
++        }
++        return false;
++    }
+     // note that threadLoop may still be processing the track at this point [without lock]
+     recordTrack->setState(IAfTrackBase::PAUSING);
+ 
+diff --git a/services/audioflinger/Threads.h b/services/audioflinger/Threads.h
+index 7065a3016a1b55dce1750b55b588079aa7482b1c..ea6b7f9dc7607b05c36e28a1eff1922025be4f37 100644
+--- a/services/audioflinger/Threads.h
++++ b/services/audioflinger/Threads.h
+@@ -40,6 +40,8 @@
+ #include <timing/MonotonicFrameCounter.h>
+ #include <utils/Log.h>
+ 
++#include <set>
++
+ namespace android {
+ 
+ class AsyncCallbackThread;
+@@ -2290,6 +2292,9 @@ private:
+ 
+             audio_utils::condition_variable mStartStopCV;
+ 
++            // Ports of the tracks stopped while start() waits for startInput() without the lock.
++            std::set<audio_port_handle_t> mStoppedWhileStarting GUARDED_BY(mutex());
++
+             // resampler converts input at HAL Hz to output at AudioRecord client Hz
+             void                               *mRsmpInBuffer;  // size = mRsmpInFramesOA
+             size_t                              mRsmpInFrames;  // size of resampler input in frames

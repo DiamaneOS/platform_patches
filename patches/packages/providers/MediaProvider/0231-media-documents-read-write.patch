@@ -1,0 +1,115 @@
+diff --git a/src/com/android/providers/media/MediaDocumentsProvider.java b/src/com/android/providers/media/MediaDocumentsProvider.java
+index 3d53bc473444c7ea099b061f18493b0b1f8594e0..dedfac482b10ec7557d06d73506c433f9d5bab26 100644
+--- a/src/com/android/providers/media/MediaDocumentsProvider.java
++++ b/src/com/android/providers/media/MediaDocumentsProvider.java
+@@ -33,6 +33,8 @@ import android.content.ContentResolver;
+ import android.content.ContentUris;
+ import android.content.ContentValues;
+ import android.content.Context;
++import android.content.Intent;
++import android.content.pm.PackageManager;
+ import android.content.res.AssetFileDescriptor;
+ import android.database.Cursor;
+ import android.database.MatrixCursor;
+@@ -210,6 +212,27 @@ public class MediaDocumentsProvider extends DocumentsProvider {
+         }
+     }
+ 
++    /**
++     * Opening a document for reading and writing needs read access to it. The caller of
++     * {@link #openDocument} is only checked for write access when the mode has a write part.
++     */
++    private void enforceReadAccessForReadWrite(String docId, String mode) {
++        final int modeBits = ParcelFileDescriptor.parseMode(mode);
++        if ((modeBits & ParcelFileDescriptor.MODE_READ_WRITE)
++                != ParcelFileDescriptor.MODE_READ_WRITE
++                || getContext().checkCallingOrSelfPermission(
++                        android.Manifest.permission.MANAGE_DOCUMENTS)
++                        == PackageManager.PERMISSION_GRANTED) {
++            return;
++        }
++        final Uri documentUri = DocumentsContract.buildDocumentUri(AUTHORITY, docId);
++        if (getContext().checkCallingOrSelfUriPermission(documentUri,
++                Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
++            throw new SecurityException("Read access is required to open " + documentUri
++                    + " in mode " + mode);
++        }
++    }
++
+     private static void notifyRootsChanged(Context context) {
+         context.getContentResolver()
+                 .notifyChange(DocumentsContract.buildRootsUri(AUTHORITY), null, false);
+@@ -1185,6 +1208,7 @@ public class MediaDocumentsProvider extends DocumentsProvider {
+     public ParcelFileDescriptor openDocument(String docId, String mode, CancellationSignal signal)
+             throws FileNotFoundException {
+         enforceShellRestrictions();
++        enforceReadAccessForReadWrite(docId, mode);
+         final Uri target = getUriForDocumentId(docId);
+         final int callingUid = Binder.getCallingUid();
+ 
+diff --git a/tests/src/com/android/providers/media/MediaDocumentsProviderTest.java b/tests/src/com/android/providers/media/MediaDocumentsProviderTest.java
+index 79690a5c69685d36812a031e97cf4d60a61d4f55..f3a7748e6421633a06bbfbe5cecd9da3147597bf 100644
+--- a/tests/src/com/android/providers/media/MediaDocumentsProviderTest.java
++++ b/tests/src/com/android/providers/media/MediaDocumentsProviderTest.java
+@@ -25,11 +25,16 @@ import static org.junit.Assert.assertEquals;
+ import static org.junit.Assert.assertFalse;
+ import static org.junit.Assert.assertNotNull;
+ import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertThrows;
+ import static org.junit.Assert.assertTrue;
+ 
+ import android.Manifest;
+ import android.content.ContentResolver;
+ import android.content.Context;
++import android.content.ContextWrapper;
++import android.content.Intent;
++import android.content.pm.PackageManager;
++import android.content.pm.ProviderInfo;
+ import android.database.Cursor;
+ import android.net.Uri;
+ import android.os.Build;
+@@ -44,6 +49,7 @@ import android.provider.DocumentsContract.Document;
+ import android.provider.DocumentsContract.Root;
+ import android.provider.MediaStore;
+ import android.provider.MediaStore.Files.FileColumns;
++import android.test.mock.MockContentResolver;
+ import android.util.Pair;
+ 
+ import androidx.test.InstrumentationRegistry;
+@@ -627,4 +633,36 @@ public class MediaDocumentsProviderTest {
+     private static String getDocIdForIdent(String type, long id) {
+         return type + ":" + id;
+     }
++
++    @Test
++    public void testOpenDocument_readWriteWithoutReadGrant_throwsSecurityException()
++            throws Exception {
++        final Context context = new ContextWrapper(
++                InstrumentationRegistry.getTargetContext()) {
++            @Override
++            public int checkCallingOrSelfPermission(String permission) {
++                return PackageManager.PERMISSION_DENIED;
++            }
++
++            @Override
++            public int checkCallingOrSelfUriPermission(Uri uri, int modeFlags) {
++                return (modeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
++                        ? PackageManager.PERMISSION_DENIED : PackageManager.PERMISSION_GRANTED;
++            }
++
++            @Override
++            public ContentResolver getContentResolver() {
++                // The provider sends a notification from another thread when it is created.
++                return new MockContentResolver(getBaseContext());
++            }
++        };
++        final MediaDocumentsProvider provider = new MediaDocumentsProvider();
++        final ProviderInfo info = new ProviderInfo();
++        info.authority = MediaDocumentsProvider.AUTHORITY;
++        provider.attachInfoForTesting(context, info);
++
++        final SecurityException e = assertThrows(SecurityException.class,
++                () -> provider.openDocument(MediaDocumentsProvider.TYPE_IMAGE + ":1", "rw", null));
++        assertTrue(e.getMessage(), e.getMessage().contains("Read access is required"));
++    }
+ }

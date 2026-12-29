@@ -1,0 +1,201 @@
+diff --git a/libunwindstack/MemoryXz.cpp b/libunwindstack/MemoryXz.cpp
+index 12b566931e33d08d69a536bc17f82f99b2965974..bcab2f3cb86502d1a5d8eda3ce1cf594f340072f 100644
+--- a/libunwindstack/MemoryXz.cpp
++++ b/libunwindstack/MemoryXz.cpp
+@@ -61,11 +61,12 @@ bool MemoryXz::Init() {
+ 
+   // All blocks (except the last one) must have the same power-of-2 size.
+   if (blocks_.size() > 1) {
+-    size_t block_size_log2 = __builtin_ctz(blocks_.front().decompressed_size);
+-    auto correct_size = [=](XzBlock& b) { return b.decompressed_size == (1 << block_size_log2); };
+-    if (std::all_of(blocks_.begin(), std::prev(blocks_.end()), correct_size) &&
+-        blocks_.back().decompressed_size <= (1 << block_size_log2)) {
+-      block_size_log2_ = block_size_log2;
++    const size_t block_size = blocks_.front().decompressed_size;
++    const bool is_power_of_2 = block_size != 0 && (block_size & (block_size - 1)) == 0;
++    auto correct_size = [=](XzBlock& b) { return b.decompressed_size == block_size; };
++    if (is_power_of_2 && std::all_of(blocks_.begin(), std::prev(blocks_.end()), correct_size) &&
++        blocks_.back().decompressed_size <= block_size) {
++      block_size_log2_ = __builtin_ctzll(block_size);
+     } else {
+       // Inconsistent block-sizes.  Decompress and merge everything now.
+       std::unique_ptr<uint8_t[]> data(new uint8_t[size_]);
+@@ -189,27 +190,40 @@ bool MemoryXz::ReadBlocks() {
+   CXzs xzs;
+   Xzs_Construct(&xzs);
+   Int64 end_offset = compressed_size_;
++  bool valid = true;
+   if (Xzs_ReadBackward(&xzs, &callbacks, &end_offset, &callbacks, &alloc) == SZ_OK) {
+     blocks_.reserve(Xzs_GetNumBlocks(&xzs));
+     size_t dst_offset = 0;
+-    for (int s = xzs.num - 1; s >= 0; s--) {
++    for (int s = xzs.num - 1; valid && s >= 0; s--) {
+       const CXzStream& stream = xzs.streams[s];
+       size_t src_offset = stream.startOffset + XZ_STREAM_HEADER_SIZE;
+       for (size_t b = 0; b < stream.numBlocks; b++) {
+         const CXzBlockSizes& block = stream.blocks[b];
++        size_t next_src_offset;
++        size_t compressed_size;
++        if (__builtin_add_overflow(dst_offset, block.unpackSize, &dst_offset) ||
++            dst_offset > kMaxDecompressedSize ||
++            __builtin_add_overflow(block.totalSize, 3, &compressed_size) ||
++            __builtin_add_overflow(src_offset, compressed_size & ~size_t{3}, &next_src_offset)) {
++          valid = false;
++          break;
++        }
+         blocks_.push_back(XzBlock{
+             .decompressed_data = nullptr,  // Lazy allocation and decompression.
+-            .decompressed_size = static_cast<uint32_t>(block.unpackSize),
+-            .compressed_offset = static_cast<uint32_t>(src_offset),
+-            .compressed_size = static_cast<uint32_t>((block.totalSize + 3) & ~3u),
++            .decompressed_size = static_cast<size_t>(block.unpackSize),
++            .compressed_offset = src_offset,
++            .compressed_size = compressed_size & ~size_t{3},
+             .stream_flags = stream.flags,
+         });
+-        dst_offset += blocks_.back().decompressed_size;
+-        src_offset += blocks_.back().compressed_size;
++        src_offset = next_src_offset;
+       }
+     }
+-    size_ = dst_offset;
+-    total_size_ += dst_offset;
++    if (valid) {
++      size_ = dst_offset;
++      total_size_ += dst_offset;
++    } else {
++      blocks_.clear();
++    }
+   }
+   Xzs_Free(&xzs, &alloc);
+   return !blocks_.empty();
+@@ -257,7 +271,7 @@ bool MemoryXz::Decompress(XzBlock* block) {
+   used_ += block->decompressed_size;
+   total_used_ += block->decompressed_size;
+   if (kLogMemoryXzUsage) {
+-    Log::Info("decompressed memory: %zi%% of %ziKB (%zi files), %i%% of %iKB (%s)",
++    Log::Info("decompressed memory: %zi%% of %ziKB (%zi files), %zu%% of %zuKB (%s)",
+               100 * total_used_ / total_size_, total_size_ / 1024, total_open_.load(),
+               100 * used_ / size_, size_ / 1024, name_.c_str());
+   }
+diff --git a/libunwindstack/MemoryXz.h b/libunwindstack/MemoryXz.h
+index 2ca18c38b3643176bbd7673b742c9c87bcef10e0..3bcbe89b4250a3567261cac4f7089cac36806925 100644
+--- a/libunwindstack/MemoryXz.h
++++ b/libunwindstack/MemoryXz.h
+@@ -36,16 +36,18 @@ class MemoryXz : public Memory {
+   // Methods used in tests.
+   size_t MemoryUsage() { return used_; }
+   size_t BlockCount() { return blocks_.size(); }
+-  size_t BlockSize() { return 1 << block_size_log2_; }
++  size_t BlockSize() { return size_t{1} << block_size_log2_; }
+ 
+  private:
+   static constexpr size_t kMaxCompressedSize = 1 << 30;  // 1GB. Arbitrary.
++  // Read() finds a merged block with a shift by 31 bits.
++  static constexpr size_t kMaxDecompressedSize = (size_t{1} << 31) - 1;
+ 
+   struct XzBlock {
+     std::unique_ptr<uint8_t[]> decompressed_data;
+-    uint32_t decompressed_size = 0;
+-    uint32_t compressed_offset = 0;
+-    uint32_t compressed_size = 0;
++    size_t decompressed_size = 0;
++    size_t compressed_offset = 0;
++    size_t compressed_size = 0;
+     uint16_t stream_flags = 0;
+   };
+   bool ReadBlocks();
+@@ -59,9 +61,9 @@ class MemoryXz : public Memory {
+ 
+   // Decompressed output.
+   std::vector<XzBlock> blocks_;
+-  uint32_t used_ = 0;  // Memory usage of the currently decompressed blocks.
+-  uint32_t size_ = 0;  // Decompressed size of all blocks.
+-  uint32_t block_size_log2_ = 31;
++  size_t used_ = 0;  // Memory usage of the currently decompressed blocks.
++  size_t size_ = 0;  // Decompressed size of all blocks.
++  size_t block_size_log2_ = 31;
+ 
+   // Statistics (used only for optional debug log messages).
+   static std::atomic_size_t total_used_;  // Currently decompressed memory (current memory use).
+diff --git a/libunwindstack/tests/MemoryXzTest.cpp b/libunwindstack/tests/MemoryXzTest.cpp
+index 6597240621f384541005a242803807911337ff90..fbfdf1322653a24bb588715c0b0bc9ce2edc849a 100644
+--- a/libunwindstack/tests/MemoryXzTest.cpp
++++ b/libunwindstack/tests/MemoryXzTest.cpp
+@@ -16,6 +16,10 @@
+ 
+ #include <android-base/file.h>
+ 
++#include <7zCrc.h>
++
++#include <string>
++
+ #include <gtest/gtest.h>
+ 
+ #include <MemoryBuffer.h>
+@@ -38,6 +42,40 @@ class MemoryXzTest : public ::testing::Test {
+     return memory;
+   }
+ 
++  // Build a file with one block of 4 bytes and an index that gives it this decompressed size.
++  static std::unique_ptr<MemoryBuffer> CreateFileWithBlockSize(uint64_t decompressed_size) {
++    CrcGenerateTable();
++    auto append_crc = [](std::string* out, const std::string& data) {
++      uint32_t crc = CrcCalc(data.data(), data.size());
++      out->append(reinterpret_cast<const char*>(&crc), sizeof(crc));
++    };
++    const std::string flags(2, '\0');
++
++    std::string index("\0\1\4", 3);  // Marker, number of blocks, compressed size.
++    for (; decompressed_size >= 0x80; decompressed_size >>= 7) {
++      index.push_back(static_cast<char>(decompressed_size | 0x80));
++    }
++    index.push_back(static_cast<char>(decompressed_size));
++    index.resize((index.size() + 3) & ~size_t{3});
++    append_crc(&index, index);
++
++    const uint32_t index_size = index.size() / 4 - 1;
++    const std::string footer =
++        std::string(reinterpret_cast<const char*>(&index_size), sizeof(index_size)) + flags;
++
++    std::string file("\xFD" "7zXZ\0", 6);
++    file += flags;
++    append_crc(&file, flags);
++    file.append(4, '\0');
++    file += index;
++    append_crc(&file, footer);
++    file += footer + "YZ";
++
++    auto memory = std::make_unique<MemoryBuffer>(file.size());
++    memcpy(memory->GetPtr(0), file.data(), file.size());
++    return memory;
++  }
++
+   void VerifyContent(MemoryXz& xz, uint64_t offset, uint64_t size) {
+     EXPECT_EQ(xz.Size(), expected_content_->Size());
+     EXPECT_LE(offset + size, expected_content_->Size());
+@@ -95,6 +133,24 @@ TEST_F(MemoryXzTest, DecompressNonPower) {
+   VerifyContent(xz, 0, expected_content_->Size());
+ }
+ 
++// Test the largest supported decompressed size.
++TEST_F(MemoryXzTest, LargestDecompressedSize) {
++  auto compressed = CreateFileWithBlockSize((1ULL << 31) - 1);
++  MemoryXz xz(compressed.get(), 0, compressed->Size(), "test");
++  EXPECT_TRUE(xz.Init());
++  EXPECT_EQ(xz.Size(), (1ULL << 31) - 1);
++}
++
++// Test sizes that need more than 31 bits.
++TEST_F(MemoryXzTest, DecompressedSizeTooLarge) {
++  for (uint64_t size : {1ULL << 31, (1ULL << 32) + 16}) {
++    auto compressed = CreateFileWithBlockSize(size);
++    MemoryXz xz(compressed.get(), 0, compressed->Size(), "test");
++    EXPECT_FALSE(xz.Init()) << size;
++    EXPECT_EQ(xz.BlockCount(), 0u);
++  }
++}
++
+ // Read first byte of some blocks.
+ TEST_F(MemoryXzTest, ReadFirstByte) {
+   auto compressed = ReadFile("boot_arm.oat.gnu_debugdata.xz");

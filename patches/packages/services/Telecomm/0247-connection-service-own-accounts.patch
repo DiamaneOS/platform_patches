@@ -1,0 +1,330 @@
+diff --git a/src/com/android/server/telecom/ConnectionServiceWrapper.java b/src/com/android/server/telecom/ConnectionServiceWrapper.java
+index 3d1dd07c73d49951b9179f3ba68a4dc7edef2b07..4032d5806cbf1da8061f467e2635bd5fb80ecead 100644
+--- a/src/com/android/server/telecom/ConnectionServiceWrapper.java
++++ b/src/com/android/server/telecom/ConnectionServiceWrapper.java
+@@ -140,13 +140,21 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+                 ParcelableConnection connection, Session.Info sessionInfo) {
+             Log.startSession(sessionInfo, LogUtils.Sessions.CSW_HANDLE_CREATE_CONNECTION_COMPLETE,
+                     mPackageAbbreviation);
++            int callingUid = Binder.getCallingUid();
+             UserHandle callingUserHandle = Binder.getCallingUserHandle();
+             long token = Binder.clearCallingIdentity();
+             try {
++                PhoneAccountHandle reportedHandle =
++                        connection == null ? null : connection.getPhoneAccount();
++                boolean ownsChangedAccount = reportedHandle != null
++                        && doesCallerOwnChangedAccount(reportedHandle, callingUid,
++                                callingUserHandle, callId);
+                 synchronized (mLock) {
+                     logIncoming("handleCreateConnectionComplete %s", callId);
+                     Call call = mCallIdMapper.getCall(callId);
+                     maybeRemoveCleanupFuture(call);
++                    connection = sanitizeConnectionPhoneAccount(connection, call,
++                            callingUserHandle, callingUid, ownsChangedAccount);
+                     // Check status hints image for cross user access
+                     if (connection.getStatusHints() != null) {
+                         Icon icon = connection.getStatusHints().getIcon();
+@@ -180,13 +188,21 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+                 ParcelableConference conference, Session.Info sessionInfo) {
+             Log.startSession(sessionInfo, LogUtils.Sessions.CSW_HANDLE_CREATE_CONNECTION_COMPLETE,
+                     mPackageAbbreviation);
++            int callingUid = Binder.getCallingUid();
+             UserHandle callingUserHandle = Binder.getCallingUserHandle();
+             long token = Binder.clearCallingIdentity();
+             try {
++                PhoneAccountHandle reportedHandle =
++                        conference == null ? null : conference.getPhoneAccount();
++                boolean ownsChangedAccount = reportedHandle != null
++                        && doesCallerOwnChangedAccount(reportedHandle, callingUid,
++                                callingUserHandle, callId);
+                 synchronized (mLock) {
+                     logIncoming("handleCreateConferenceComplete %s", callId);
+                     Call call = mCallIdMapper.getCall(callId);
+                     maybeRemoveCleanupFuture(call);
++                    conference = sanitizeConferencePhoneAccount(conference, call,
++                            callingUserHandle, callingUid, ownsChangedAccount);
+                     // Check status hints image for cross user access
+                     if (conference.getStatusHints() != null) {
+                         Icon icon = conference.getStatusHints().getIcon();
+@@ -658,6 +674,9 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+ 
+             long token = Binder.clearCallingIdentity();
+             try {
++                boolean isAllowedToCreateConference = isCallerAllowedToCreateConference(
++                        parcelableConference.getPhoneAccount(), callingUid, callingUserHandle,
++                        hasCrossUserAccess);
+                 synchronized (mLock) {
+                     if (mCallIdMapper.getCall(callId) != null) {
+                         Log.w(this, "Attempting to add a conference call using an existing " +
+@@ -725,6 +744,18 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+                                 ConnectionServiceWrapper.this);
+                         conferenceCall = alreadyAddedConnection;
+                     } else {
++                        if (!isAllowedToCreateConference) {
++                            Log.w(this, "addConferenceCall: caller uid=%d not allowed to create a "
++                                    + "conference on phoneAccount=%s", callingUid, phAcc);
++                            return;
++                        }
++                        if (callingUid != Process.SYSTEM_UID && !hasCrossUserAccess
++                                && !isCallerEligibleToManagePhoneAccount(phAcc, callingUserHandle,
++                                        callingUid, hasCrossUserAccess)) {
++                            Log.w(this, "addConferenceCall: caller uid=%d not eligible for "
++                                    + "phoneAccount=%s", callingUid, phAcc);
++                            return;
++                        }
+                         // need to create a new Call
+                         Call newConferenceCall = mCallsManager.createConferenceCall(callId,
+                                 phAcc, parcelableConference);
+@@ -800,6 +831,10 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+ 
+             long token = Binder.clearCallingIdentity();
+             try {
++                PhoneAccountHandle reportedHandle = parcelableConference.getPhoneAccount();
++                boolean ownsAccount = reportedHandle != null
++                        && (callingUid == Process.SYSTEM_UID || isCallerAccountOwner(
++                                reportedHandle, callingUid, callingUserHandle));
+                 synchronized (mLock) {
+                     Call existingTelecomCall = mCallIdMapper.getCall(callId);
+                     if (existingTelecomCall == null) {
+@@ -829,8 +864,8 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+                     }
+ 
+                     PhoneAccountHandle phAcc = parcelableConference.getPhoneAccount();
+-                    if (!isCallerEligibleToManagePhoneAccount(phAcc, callingUserHandle,
+-                            callingUid, hasCrossUserAccess)) {
++                    if (!ownsAccount || !isCallerEligibleToManagePhoneAccount(phAcc,
++                            callingUserHandle, callingUid, hasCrossUserAccess)) {
+                         Log.w(this, "addConferenceCallFromConnection: caller not eligible.");
+                         return;
+                     }
+@@ -3191,6 +3226,152 @@ public class ConnectionServiceWrapper extends ServiceBinder implements
+         return false;
+     }
+ 
++    private boolean isCallerPackage(int callingUid, ComponentName componentName) {
++        if (componentName == null || mAppOpsManager == null) {
++            return false;
++        }
++        try {
++            mAppOpsManager.checkPackage(callingUid, componentName.getPackageName());
++            return true;
++        } catch (SecurityException e) {
++            return false;
++        }
++    }
++
++    /**
++     * @return {@code true} if the caller is the SIM call manager of the given SIM account.
++     */
++    private boolean isCallerSimCallManagerForAccount(PhoneAccountHandle phoneAccountHandle,
++            UserHandle userHandle, int callingUid) {
++        PhoneAccount phoneAccount =
++                mPhoneAccountRegistrar.getPhoneAccountUnchecked(phoneAccountHandle);
++        if (phoneAccount == null
++                || !phoneAccount.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) {
++            return false;
++        }
++        int subId = mPhoneAccountRegistrar.getSubscriptionIdForPhoneAccount(phoneAccountHandle);
++        PhoneAccountHandle simCallManager =
++                mPhoneAccountRegistrar.getSimCallManager(subId, userHandle);
++        return simCallManager != null
++                && isCallerPackage(callingUid, simCallManager.getComponentName());
++    }
++
++    /**
++     * @return {@code true} if the account belongs to the package of the caller, or if the caller is
++     * the SIM call manager of the account.
++     */
++    private boolean isCallerAccountOwner(PhoneAccountHandle phoneAccountHandle, int callingUid,
++            UserHandle userHandle) {
++        return isCallerPackage(callingUid, phoneAccountHandle.getComponentName())
++                || isCallerSimCallManagerForAccount(phoneAccountHandle, userHandle, callingUid);
++    }
++
++    private boolean isCallerAllowedToCreateConference(PhoneAccountHandle phoneAccountHandle,
++            int callingUid, UserHandle userHandle, boolean hasCrossUserAccess) {
++        if (callingUid == Process.SYSTEM_UID) {
++            return true;
++        }
++        if (phoneAccountHandle == null) {
++            return hasCrossUserAccess;
++        }
++        return isCallerAccountOwner(phoneAccountHandle, callingUid, userHandle);
++    }
++
++    /**
++     * @return {@code true} if the reported account is not the account of the call and the caller
++     * owns it.
++     */
++    private boolean doesCallerOwnChangedAccount(PhoneAccountHandle reportedHandle, int callingUid,
++            UserHandle userHandle, String callId) {
++        if (callingUid == Process.SYSTEM_UID) {
++            return true;
++        }
++        synchronized (mLock) {
++            Call call = mCallIdMapper.getCall(callId);
++            if (call == null || Objects.equals(reportedHandle, call.getTargetPhoneAccount())) {
++                return false;
++            }
++            return isCallerAccountOwner(reportedHandle, callingUid, userHandle);
++        }
++    }
++
++    private boolean isReportedAccountAllowed(PhoneAccountHandle reportedHandle, Call call,
++            UserHandle userHandle, int callingUid, boolean ownsChangedAccount) {
++        if (reportedHandle == null) {
++            return false;
++        }
++        return Objects.equals(reportedHandle, call.getTargetPhoneAccount())
++                || (ownsChangedAccount && isCallerEligibleToManagePhoneAccount(reportedHandle,
++                        userHandle, callingUid, false /* hasCrossUserAccess */));
++    }
++
++    /**
++     * Keeps the account of the call if the caller may not change it to the reported account.
++     */
++    private ParcelableConnection sanitizeConnectionPhoneAccount(ParcelableConnection connection,
++            Call call, UserHandle userHandle, int callingUid, boolean ownsChangedAccount) {
++        if (connection == null || call == null || isReportedAccountAllowed(
++                connection.getPhoneAccount(), call, userHandle, callingUid, ownsChangedAccount)) {
++            return connection;
++        }
++        PhoneAccountHandle targetHandle = call.getTargetPhoneAccount();
++        Log.w(this, "handleCreateConnectionComplete: caller not eligible to change phone account "
++                + "to %s; resetting to %s", connection.getPhoneAccount(), targetHandle);
++        return new ParcelableConnection(
++                targetHandle,
++                connection.getState(),
++                connection.getConnectionCapabilities(),
++                connection.getConnectionProperties(),
++                connection.getSupportedAudioRoutes(),
++                connection.getHandle(),
++                connection.getHandlePresentation(),
++                connection.getCallerDisplayName(),
++                connection.getCallerDisplayNamePresentation(),
++                connection.getVideoProvider(),
++                connection.getVideoState(),
++                connection.isRingbackRequested(),
++                connection.getIsVoipAudioMode(),
++                connection.getConnectTimeMillis(),
++                connection.getConnectElapsedTimeMillis(),
++                connection.getStatusHints(),
++                connection.getDisconnectCause(),
++                connection.getConferenceableConnectionIds(),
++                connection.getExtras(),
++                connection.getParentCallId(),
++                connection.getCallDirection(),
++                connection.getCallerNumberVerificationStatus());
++    }
++
++    /**
++     * Keeps the account of the call if the caller may not change it to the reported account.
++     */
++    private ParcelableConference sanitizeConferencePhoneAccount(ParcelableConference conference,
++            Call call, UserHandle userHandle, int callingUid, boolean ownsChangedAccount) {
++        if (conference == null || call == null || isReportedAccountAllowed(
++                conference.getPhoneAccount(), call, userHandle, callingUid, ownsChangedAccount)) {
++            return conference;
++        }
++        PhoneAccountHandle targetHandle = call.getTargetPhoneAccount();
++        Log.w(this, "handleCreateConferenceComplete: caller not eligible to change phone account "
++                + "to %s; resetting to %s", conference.getPhoneAccount(), targetHandle);
++        return new ParcelableConference.Builder(targetHandle, conference.getState())
++                .setConnectionCapabilities(conference.getConnectionCapabilities())
++                .setConnectionProperties(conference.getConnectionProperties())
++                .setConnectionIds(conference.getConnectionIds())
++                .setVideoAttributes(conference.getVideoProvider(), conference.getVideoState())
++                .setConnectTimeMillis(conference.getConnectTimeMillis(),
++                        conference.getConnectElapsedTimeMillis())
++                .setStatusHints(conference.getStatusHints())
++                .setExtras(conference.getExtras())
++                .setAddress(conference.getHandle(), conference.getHandlePresentation())
++                .setCallerDisplayName(conference.getCallerDisplayName(),
++                        conference.getCallerDisplayNamePresentation())
++                .setDisconnectCause(conference.getDisconnectCause())
++                .setRingbackRequested(conference.isRingbackRequested())
++                .setCallDirection(conference.getCallDirection())
++                .build();
++    }
++
+     public PhoneAccountHandle verifyCallerEligibleToManageConference(Call alreadyAddedConnection,
+             int callingUid) {
+         PhoneAccountHandle handleToCheck =
+diff --git a/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java b/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java
+index deaab30e5dc481eb5549fca7fc5b02d4ded42d77..00eddde9c6df7302750b75eaf74b25a0162cc594 100644
+--- a/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java
++++ b/tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java
+@@ -2726,7 +2726,8 @@ public class ConnectionServiceWrapperTest extends TelecomTestCase {
+         verify(victimCall, never()).replaceConnectionService(any());
+ 
+         // 5. VERIFY: The checkPackage WAS called (proving the fix is active)
+-        verify(mAppOpsManager).checkPackage(anyInt(), eq(COMPONENT_NAME.getPackageName()));
++        verify(mAppOpsManager, atLeastOnce()).checkPackage(anyInt(),
++                eq(COMPONENT_NAME.getPackageName()));
+     }
+ 
+     @Test
+@@ -2852,4 +2853,63 @@ public class ConnectionServiceWrapperTest extends TelecomTestCase {
+         mAdapter.addConferenceCall("new_conf_id", parcelableConference, null);
+         verify(victimCall).replaceConnectionService(eq(mWrapper));
+     }
++
++    @Test
++    public void testAddConferenceCall_AccountOfOtherPackageBlocked() throws Exception {
++        PhoneAccountHandle otherAccount = setUpAccountOfOtherPackage();
++        ParcelableConference conference = new ParcelableConference.Builder(
++                otherAccount, Connection.STATE_ACTIVE).build();
++
++        mAdapter.addConferenceCall(CONF_CALL_ID, conference, null);
++
++        verify(mMockCallsManager, never()).createConferenceCall(anyString(), any(), any());
++    }
++
++    @Test
++    public void testAddConferenceCallFromConnection_AccountOfOtherPackageBlocked()
++            throws Exception {
++        PhoneAccountHandle otherAccount = setUpAccountOfOtherPackage();
++        ParcelableConference conference = new ParcelableConference.Builder(
++                otherAccount, Connection.STATE_ACTIVE).build();
++
++        mAdapter.addConferenceCallFromConnection(CALL_ID, conference, null);
++
++        verify(mMockCall, never()).setTargetPhoneAccount(any());
++        verify(mMockCall, never()).setConferenceState(anyBoolean());
++    }
++
++    @Test
++    public void testHandleCreateConnectionComplete_KeepsAccountOfCall() throws Exception {
++        PhoneAccountHandle otherAccount = setUpAccountOfOtherPackage();
++        PhoneAccountHandle ownAccount = new PhoneAccountHandle(COMPONENT_NAME, "own");
++        when(mMockCall.getTargetPhoneAccount()).thenReturn(ownAccount);
++        CreateConnectionResponse response = mock(CreateConnectionResponse.class);
++        mWrapper.addPendingResponse(CALL_ID, response);
++        ParcelableConnection connection = new ParcelableConnection(
++                otherAccount, Connection.STATE_ACTIVE, 0, 0, 0,
++                Uri.parse("tel:123"), 1, "name", 1, null, 0, false, false, 100, 0,
++                null, null, new ArrayList<>(), null, null,
++                android.telecom.Call.Details.DIRECTION_INCOMING,
++                Connection.VERIFICATION_STATUS_NOT_VERIFIED);
++
++        mAdapter.handleCreateConnectionComplete(CALL_ID, mock(ConnectionRequest.class),
++                connection, null);
++
++        ArgumentCaptor<ParcelableConnection> captor =
++                ArgumentCaptor.forClass(ParcelableConnection.class);
++        verify(response).handleCreateConnectionSuccess(any(), captor.capture());
++        assertEquals(ownAccount, captor.getValue().getPhoneAccount());
++        assertEquals("name", captor.getValue().getCallerDisplayName());
++    }
++
++    private PhoneAccountHandle setUpAccountOfOtherPackage() {
++        PhoneAccountHandle otherAccount = new PhoneAccountHandle(
++                new ComponentName("other.pkg", "other.cls"), "other");
++        doThrow(new SecurityException()).when(mAppOpsManager)
++                .checkPackage(anyInt(), eq("other.pkg"));
++        when(mMockPhoneAccountRegistrar.getCallCapablePhoneAccounts(any(), anyBoolean(), any(),
++                anyInt(), anyInt(), anyBoolean()))
++                .thenReturn(Collections.singletonList(otherAccount));
++        return otherAccount;
++    }
+ }

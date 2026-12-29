@@ -1,0 +1,146 @@
+diff --git a/services/print/java/com/android/server/print/RemotePrintService.java b/services/print/java/com/android/server/print/RemotePrintService.java
+index e841e77f2fd3a4430376b9c7aa81299d40ed1ce6..2e21080abac2c8f8ab7a48ebc8b4917c13749d7a 100644
+--- a/services/print/java/com/android/server/print/RemotePrintService.java
++++ b/services/print/java/com/android/server/print/RemotePrintService.java
+@@ -50,6 +50,8 @@ import android.util.Slog;
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.util.dump.DualDumpOutputStream;
+ 
++import libcore.io.IoUtils;
++
+ import java.lang.ref.WeakReference;
+ import java.util.ArrayList;
+ import java.util.List;
+@@ -700,11 +702,12 @@ final class RemotePrintService implements DeathRecipient {
+         @Override
+         public PrintJobInfo getPrintJobInfo(PrintJobId printJobId) {
+             RemotePrintService service = mWeakService.get();
+-            if (service != null) {
++            if (service != null && printJobId != null) {
+                 final long identity = Binder.clearCallingIdentity();
+                 try {
+-                    return service.mSpooler.getPrintJobInfo(printJobId,
++                    final PrintJobInfo printJob = service.mSpooler.getPrintJobInfo(printJobId,
+                             PrintManager.APP_ID_ANY);
++                    return isPrintJobOwnedByService(service, printJob) ? printJob : null;
+                 } finally {
+                     Binder.restoreCallingIdentity(identity);
+                 }
+@@ -712,13 +715,32 @@ final class RemotePrintService implements DeathRecipient {
+             return null;
+         }
+ 
++        private boolean isPrintJobOwnedByService(@NonNull RemotePrintService service,
++                @NonNull PrintJobId printJobId) {
++            return isPrintJobOwnedByService(service,
++                    service.mSpooler.getPrintJobInfo(printJobId, PrintManager.APP_ID_ANY));
++        }
++
++        /** A service may only use jobs that were queued to one of its own printers. */
++        private boolean isPrintJobOwnedByService(@NonNull RemotePrintService service,
++                @Nullable PrintJobInfo printJob) {
++            if (printJob == null) {
++                return false;
++            }
++            final PrinterId printerId = printJob.getPrinterId();
++            return printJob.getState() >= PrintJobInfo.STATE_QUEUED
++                    && printerId != null
++                    && service.mComponentName.equals(printerId.getServiceName());
++        }
++
+         @Override
+         public boolean setPrintJobState(PrintJobId printJobId, int state, String error) {
+             RemotePrintService service = mWeakService.get();
+-            if (service != null) {
++            if (service != null && printJobId != null) {
+                 final long identity = Binder.clearCallingIdentity();
+                 try {
+-                    return service.mSpooler.setPrintJobState(printJobId, state, error);
++                    return isPrintJobOwnedByService(service, printJobId)
++                            && service.mSpooler.setPrintJobState(printJobId, state, error);
+                 } finally {
+                     Binder.restoreCallingIdentity(identity);
+                 }
+@@ -729,10 +751,11 @@ final class RemotePrintService implements DeathRecipient {
+         @Override
+         public boolean setPrintJobTag(PrintJobId printJobId, String tag) {
+             RemotePrintService service = mWeakService.get();
+-            if (service != null) {
++            if (service != null && printJobId != null) {
+                 final long identity = Binder.clearCallingIdentity();
+                 try {
+-                    return service.mSpooler.setPrintJobTag(printJobId, tag);
++                    return isPrintJobOwnedByService(service, printJobId)
++                            && service.mSpooler.setPrintJobTag(printJobId, tag);
+                 } finally {
+                     Binder.restoreCallingIdentity(identity);
+                 }
+@@ -743,13 +766,18 @@ final class RemotePrintService implements DeathRecipient {
+         @Override
+         public void writePrintJobData(ParcelFileDescriptor fd, PrintJobId printJobId) {
+             RemotePrintService service = mWeakService.get();
+-            if (service != null) {
+-                final long identity = Binder.clearCallingIdentity();
+-                try {
++            if (service == null || fd == null || printJobId == null) {
++                IoUtils.closeQuietly(fd);
++                return;
++            }
++            final long identity = Binder.clearCallingIdentity();
++            try {
++                if (isPrintJobOwnedByService(service, printJobId)) {
+                     service.mSpooler.writePrintJobData(fd, printJobId);
+-                } finally {
+-                    Binder.restoreCallingIdentity(identity);
+                 }
++            } finally {
++                IoUtils.closeQuietly(fd);
++                Binder.restoreCallingIdentity(identity);
+             }
+         }
+ 
+@@ -757,10 +785,12 @@ final class RemotePrintService implements DeathRecipient {
+         public void setProgress(@NonNull PrintJobId printJobId,
+                 @FloatRange(from=0.0, to=1.0) float progress) {
+             RemotePrintService service = mWeakService.get();
+-            if (service != null) {
++            if (service != null && printJobId != null) {
+                 final long identity = Binder.clearCallingIdentity();
+                 try {
+-                    service.mSpooler.setProgress(printJobId, progress);
++                    if (isPrintJobOwnedByService(service, printJobId)) {
++                        service.mSpooler.setProgress(printJobId, progress);
++                    }
+                 } finally {
+                     Binder.restoreCallingIdentity(identity);
+                 }
+@@ -770,10 +800,12 @@ final class RemotePrintService implements DeathRecipient {
+         @Override
+         public void setStatus(@NonNull PrintJobId printJobId, @Nullable CharSequence status) {
+             RemotePrintService service = mWeakService.get();
+-            if (service != null) {
++            if (service != null && printJobId != null) {
+                 final long identity = Binder.clearCallingIdentity();
+                 try {
+-                    service.mSpooler.setStatus(printJobId, status);
++                    if (isPrintJobOwnedByService(service, printJobId)) {
++                        service.mSpooler.setStatus(printJobId, status);
++                    }
+                 } finally {
+                     Binder.restoreCallingIdentity(identity);
+                 }
+@@ -784,10 +816,12 @@ final class RemotePrintService implements DeathRecipient {
+         public void setStatusRes(@NonNull PrintJobId printJobId, @StringRes int status,
+                 @NonNull CharSequence appPackageName) {
+             RemotePrintService service = mWeakService.get();
+-            if (service != null) {
++            if (service != null && printJobId != null) {
+                 final long identity = Binder.clearCallingIdentity();
+                 try {
+-                    service.mSpooler.setStatus(printJobId, status, appPackageName);
++                    if (isPrintJobOwnedByService(service, printJobId)) {
++                        service.mSpooler.setStatus(printJobId, status, appPackageName);
++                    }
+                 } finally {
+                     Binder.restoreCallingIdentity(identity);
+                 }

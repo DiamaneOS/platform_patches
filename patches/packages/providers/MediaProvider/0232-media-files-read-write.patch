@@ -1,0 +1,119 @@
+diff --git a/src/com/android/providers/media/MediaProvider.java b/src/com/android/providers/media/MediaProvider.java
+index 638d0699f381657b5f266b821d7139becbebd2da..d2e22b9ffc8dcc8fae44df1bdda4ad81513ae37d 100644
+--- a/src/com/android/providers/media/MediaProvider.java
++++ b/src/com/android/providers/media/MediaProvider.java
+@@ -12297,9 +12297,6 @@ public class MediaProvider extends ContentProvider {
+                 throw new UnsupportedOperationException(
+                         "Write is not supported on " + redactedUri.toString());
+             }
+-            // Upgrade 'w' only to 'rw'. This allows us acquire a WR_LOCK when calling
+-            // #shouldOpenWithFuse
+-            modeBits |= ParcelFileDescriptor.MODE_READ_WRITE;
+         }
+ 
+         final boolean hasOwnerPackageName = hasOwnerPackageName(uri);
+@@ -12334,6 +12331,20 @@ public class MediaProvider extends ContentProvider {
+             checkAccess(redactedUri, Bundle.EMPTY, file, false);
+         }
+ 
++        if (forWrite) {
++            if ((modeBits & ParcelFileDescriptor.MODE_READ_ONLY) != 0) {
++                // Write access doesn't imply read access
++                if (!hasReadAccess(uri)) {
++                    throw new SecurityException("Caller " + getCallingPackageOrSelf()
++                            + " has no read access to " + uri);
++                }
++            } else if (!isCallingPackageSelf() && hasReadAccess(uri)) {
++                // Upgrade 'w' only to 'rw' for callers that can read the file. A RD_LOCK can then
++                // be acquired when calling #shouldOpenWithFuse
++                modeBits |= ParcelFileDescriptor.MODE_READ_WRITE;
++            }
++        }
++
+         // We don't check ownership for files with IS_PENDING set by FUSE
+         if (isPending && !isPendingFromFuse(file)) {
+             requireOwnershipForItem(ownerPackageName, uri);
+@@ -12410,37 +12421,37 @@ public class MediaProvider extends ContentProvider {
+                 } catch (FileNotFoundException ignored) {
+                 }
+                 ParcelFileDescriptor lowerFsFd = FileUtils.openSafely(file, modeBits);
+-                // Always acquire a readLock. This allows us make multiple opens via lower
+-                // filesystem
+-                boolean shouldOpenWithFuse = daemon != null
+-                        && daemon.shouldOpenWithFuse(filePath, true /* forRead */,
+-                        lowerFsFd.getFd());
+-
+-                if (shouldOpenWithFuse) {
+-                    // If the file is already opened on the FUSE mount with VFS caching enabled
+-                    // we return an upper filesystem fd (via FUSE) to avoid file corruption
+-                    // resulting from cache inconsistencies between the upper and lower
+-                    // filesystem caches
+-                    pfd = openWithFuse(filePath, uid, mediaCapabilitiesUid, modeBits,
+-                            false /* shouldRedact */, shouldTranscode, transcodeReason);
+-                    try {
+-                        lowerFsFd.close();
+-                    } catch (IOException e) {
+-                        Log.w(TAG, "Failed to close lower filesystem fd " + file.getPath(), e);
+-                    }
+-                } else {
+-                    Log.i(TAG, "Open with lower FS for " + filePath + ". Uid: " + uid);
+-                    if (forWrite) {
+-                        // When opening for write on the lower filesystem, invalidate the VFS dentry
+-                        // so subsequent open/getattr calls will return correctly.
+-                        //
+-                        // A 'dirty' dentry with write back cache enabled can cause the kernel to
+-                        // ignore file attributes or even see stale page cache data when the lower
+-                        // filesystem has been modified outside of the FUSE driver
+-                        invalidateFuseDentry(file);
+-                    }
++                // Acquire a readLock if the file is open for reading, so that multiple opens via
++                // lower filesystem are possible. A write only fd can only take a writeLock.
++                final boolean forRead = (modeBits & ParcelFileDescriptor.MODE_READ_ONLY) != 0;
++                try {
++                    if (daemon != null && daemon.shouldOpenWithFuse(filePath, forRead,
++                            lowerFsFd.getFd())) {
++                        // If the file is already opened on the FUSE mount with VFS caching enabled
++                        // an upper filesystem fd (via FUSE) is returned to avoid file corruption
++                        // resulting from cache inconsistencies between the upper and lower
++                        // filesystem caches
++                        // Close the lower fd first to release its lock
++                        FileUtils.closeQuietly(lowerFsFd);
++                        pfd = openWithFuse(filePath, uid, mediaCapabilitiesUid, modeBits,
++                                false /* shouldRedact */, shouldTranscode, transcodeReason);
++                    } else {
++                        Log.i(TAG, "Open with lower FS for " + filePath + ". Uid: " + uid);
++                        if (forWrite) {
++                            // When opening for write on the lower filesystem, invalidate the VFS
++                            // dentry so subsequent open/getattr calls will return correctly.
++                            //
++                            // A 'dirty' dentry with write back cache enabled can cause the kernel
++                            // to ignore file attributes or even see stale page cache data when the
++                            // lower filesystem has been modified outside of the FUSE driver
++                            invalidateFuseDentry(file);
++                        }
+ 
+-                    pfd = lowerFsFd;
++                        pfd = lowerFsFd;
++                    }
++                } catch (RuntimeException e) {
++                    FileUtils.closeQuietly(lowerFsFd);
++                    throw e;
+                 }
+             }
+ 
+@@ -12459,6 +12470,15 @@ public class MediaProvider extends ContentProvider {
+         }
+     }
+ 
++    private boolean hasReadAccess(@NonNull Uri uri) {
++        try {
++            enforceCallingPermission(uri, Bundle.EMPTY, /* forWrite */ false);
++            return true;
++        } catch (SecurityException e) {
++            return false;
++        }
++    }
++
+     private boolean isRedactionNeededForOpenViaContentResolver(Uri redactedUri,
+             String ownerPackageName, File file, Bundle opts) {
+         // Redacted Uris should always redact information

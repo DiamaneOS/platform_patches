@@ -1,0 +1,56 @@
+diff --git a/core/java/android/os/Parcel.java b/core/java/android/os/Parcel.java
+index 1a87ba2307544f3a0b33de3e36c42a1eb05d5d4a..73f2326740feb517da824cc8f4852d0de67c5309 100644
+--- a/core/java/android/os/Parcel.java
++++ b/core/java/android/os/Parcel.java
+@@ -965,6 +965,9 @@ public final class Parcel {
+                 Log.wtf(TAG, "Expected to remove " + expectedCookie + " (with key=" + clz
+                         + ") but instead removed " + removedCookie);
+             }
++            if (mClassCookies.isEmpty()) {
++                mClassCookies = null;
++            }
+         } else {
+             Log.wtf(TAG, "Expected to remove " + expectedCookie + " (with key=" + clz
+                     + ") but no cookies were present");
+@@ -981,7 +984,9 @@ public final class Parcel {
+ 
+     @Hide
+     public final void adoptClassCookies(Parcel from) {
+-        mClassCookies = from.mClassCookies;
++        // Copy the map, so that later changes to one parcel do not affect the other.
++        mClassCookies = from.mClassCookies == null || from.mClassCookies.isEmpty()
++                ? null : new ArrayMap<>(from.mClassCookies);
+     }
+ 
+     @Hide
+diff --git a/core/tests/coretests/src/android/os/ParcelTest.java b/core/tests/coretests/src/android/os/ParcelTest.java
+index 572a08eae0c0e90cacaff34ad8180a0f29d46fa9..31a6c9238b3d5fd740472d8e01d05ed49385bee0 100644
+--- a/core/tests/coretests/src/android/os/ParcelTest.java
++++ b/core/tests/coretests/src/android/os/ParcelTest.java
+@@ -379,6 +379,26 @@ public class ParcelTest {
+         // assertThat(p.getClassCookie(ParcelTest.class)).isNull();
+     }
+ 
++    @Test
++    public void testClassCookies_adoptCopiesCookies() {
++        Parcel from = Parcel.obtain();
++        Parcel to = Parcel.obtain();
++        from.setClassCookie(ParcelTest.class, "cookie");
++
++        to.adoptClassCookies(from);
++        from.removeClassCookie(ParcelTest.class, "cookie");
++        assertThat(to.getClassCookie(ParcelTest.class)).isEqualTo("cookie");
++
++        to.setClassCookie(Parcel.class, "other_cookie");
++        assertThat(from.hasClassCookie(Parcel.class)).isFalse();
++
++        to.adoptClassCookies(from);
++        assertThat(to.hasClassCookie(ParcelTest.class)).isFalse();
++
++        from.recycle();
++        to.recycle();
++    }
++
+     @Test
+     public void testClassCookies_removeUnexpected() {
+         Parcel p = Parcel.obtain();

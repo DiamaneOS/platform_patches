@@ -1,0 +1,591 @@
+diff --git a/src/com/android/providers/contacts/DbModifierWithNotification.java b/src/com/android/providers/contacts/DbModifierWithNotification.java
+index cf12fe8fb9272bb5f5147af6517bdcf4a090c7dd..f75d32aa4cead58a018109076fcc078d4faa2b97 100644
+--- a/src/com/android/providers/contacts/DbModifierWithNotification.java
++++ b/src/com/android/providers/contacts/DbModifierWithNotification.java
+@@ -35,9 +35,9 @@ import android.provider.CallLog.Calls;
+ import android.provider.VoicemailContract;
+ import android.provider.VoicemailContract.Status;
+ import android.provider.VoicemailContract.Voicemails;
++import android.text.TextUtils;
+ import android.util.ArraySet;
+ 
+-import com.android.common.io.MoreCloseables;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.providers.contacts.CallLogDatabaseHelper.Tables;
+ import com.android.providers.contacts.util.DbQueryUtils;
+@@ -45,6 +45,8 @@ import com.android.providers.contacts.util.DbQueryUtils;
+ import com.google.android.collect.Lists;
+ import com.google.common.collect.Iterables;
+ import java.util.Collection;
++import java.util.Map;
++import java.util.Objects;
+ import java.util.Set;
+ 
+ /**
+@@ -68,6 +70,7 @@ public class DbModifierWithNotification implements DatabaseModifier {
+     private final String mTableName;
+     private final SQLiteDatabase mDb;
+     private final boolean mHasReadVoicemailPermission;
++    private final Map<String, String> mProjectionMap;
+     private final InsertHelper mInsertHelper;
+     private final Context mContext;
+     private final Uri mBaseUri;
+@@ -79,10 +82,6 @@ public class DbModifierWithNotification implements DatabaseModifier {
+ 
+     private static VoicemailNotifier sVoicemailNotifierForTest;
+ 
+-    public DbModifierWithNotification(String tableName, SQLiteDatabase db, Context context) {
+-        this(tableName, db, null, context);
+-    }
+-
+     public DbModifierWithNotification(String tableName, InsertHelper insertHelper,
+             Context context) {
+         this(tableName, null, insertHelper, context);
+@@ -102,9 +101,25 @@ public class DbModifierWithNotification implements DatabaseModifier {
+ 
+     public DbModifierWithNotification(String tableName, SQLiteDatabase db,
+             InsertHelper insertHelper, boolean hasReadVoicemailPermission, Context context) {
++        this(tableName, db, insertHelper, hasReadVoicemailPermission,
++                Tables.VOICEMAIL_STATUS.equals(tableName)
++                        ? VoicemailStatusTable.sStatusProjectionMap
++                        : CallLogProvider.sCallsProjectionMap,
++                context);
++    }
++
++    /**
++     * @param projectionMap the columns that a caller without the permission to read all voicemails
++     *                      can use in a selection
++     */
++    public DbModifierWithNotification(String tableName, SQLiteDatabase db,
++            InsertHelper insertHelper, boolean hasReadVoicemailPermission,
++            Map<String, String> projectionMap, Context context) {
+         mTableName = tableName;
+         mDb = db;
+         mHasReadVoicemailPermission = hasReadVoicemailPermission;
++        mProjectionMap = hasReadVoicemailPermission
++                ? projectionMap : Objects.requireNonNull(projectionMap);
+         mInsertHelper = insertHelper;
+         mContext = context;
+         mBaseUri = mTableName.equals(Tables.VOICEMAIL_STATUS) ?
+@@ -183,50 +198,84 @@ public class DbModifierWithNotification implements DatabaseModifier {
+         }
+     }
+ 
++    private SQLiteQueryBuilder createStrictQueryBuilder() {
++        final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
++        qb.setTables(mTableName);
++        qb.setProjectionMap(mProjectionMap);
++        qb.setStrict(true);
++        if (!mHasReadVoicemailPermission) {
++            qb.setStrictGrammar(true);
++        }
++        return qb;
++    }
++
++    /**
++     * Checks the selection of the caller before it is used in any other statement. Throws the
++     * exception of the query builder if the selection is not valid.
++     */
++    private void validateWhereClause(SQLiteQueryBuilder qb, String whereClause,
++            String[] whereArgs) {
++        if (TextUtils.isEmpty(whereClause)) {
++            return;
++        }
++        final Cursor cursor = qb.query(mDb, new String[] {Calls._ID}, whereClause, whereArgs,
++                null /* groupBy */, null /* having */, null /* sortOrder */, "0" /* limit */);
++        if (cursor != null) {
++            cursor.close();
++        }
++    }
++
+     @Override
+     public int update(Uri uri, String table, ContentValues values, String whereClause,
+             String[] whereArgs) {
+-        Set<String> packagesModified = getModifiedPackages(whereClause, whereArgs);
+-        packagesModified.addAll(getModifiedPackages(values));
+-
+-        boolean isVoicemailContent =
+-                packagesModified.size() != 0 && isUpdatingVoicemailColumns(values);
++        final SQLiteQueryBuilder qb = createStrictQueryBuilder();
++        validateWhereClause(qb, whereClause, whereArgs);
++        final Collection<String> callingPackages = mIsCallsTable ? getCallingPackages() : null;
+ 
++        final Set<String> packagesModified;
++        final boolean isVoicemailContent;
+         boolean hasMarkedRead = false;
+-        if (mIsCallsTable) {
+-            if (values.containsKey(Voicemails.DELETED)
+-                    && !values.getAsBoolean(Voicemails.DELETED)) {
+-                values.put(Calls.LAST_MODIFIED, getTimeMillis());
+-            } else {
+-                updateLastModified(table, whereClause, whereArgs);
+-            }
+-            if (isVoicemailContent) {
+-                if (updateDirtyFlag(values, packagesModified)) {
+-                    if (values.containsKey(Calls.IS_READ)
+-                            && getAsBoolean(values,
+-                            Calls.IS_READ)) {
+-                        // If the server has set the IS_READ, it should also unset the new flag
+-                        if (!values.containsKey(Calls.NEW)) {
+-                            values.put(Calls.NEW, 0);
+-                            hasMarkedRead = true;
++        final int count;
++        mDb.beginTransaction();
++        try {
++            packagesModified = getModifiedPackages(whereClause, whereArgs);
++            packagesModified.addAll(getModifiedPackages(values));
++
++            isVoicemailContent =
++                    packagesModified.size() != 0 && isUpdatingVoicemailColumns(values);
++
++            if (mIsCallsTable) {
++                if (values.containsKey(Voicemails.DELETED)
++                        && !values.getAsBoolean(Voicemails.DELETED)) {
++                    values.put(Calls.LAST_MODIFIED, getTimeMillis());
++                } else {
++                    updateLastModified(whereClause, whereArgs);
++                }
++                if (isVoicemailContent) {
++                    if (updateDirtyFlag(values, packagesModified, callingPackages)) {
++                        if (values.containsKey(Calls.IS_READ)
++                                && getAsBoolean(values,
++                                Calls.IS_READ)) {
++                            // If the server has set the IS_READ, it should also unset the new flag
++                            if (!values.containsKey(Calls.NEW)) {
++                                values.put(Calls.NEW, 0);
++                                hasMarkedRead = true;
++                            }
+                         }
+                     }
+                 }
+             }
+-        }
+-        // updateDirtyFlag might remove the value and leave values empty.
+-        if (values.isEmpty()) {
+-            return 0;
+-        }
++            // updateDirtyFlag might remove the value and leave values empty.
++            if (values.isEmpty()) {
++                mDb.setTransactionSuccessful();
++                return 0;
++            }
+ 
+-        final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
+-        qb.setTables(mTableName);
+-        qb.setProjectionMap(CallLogProvider.sCallsProjectionMap);
+-        qb.setStrict(true);
+-        if (!mHasReadVoicemailPermission) {
+-            qb.setStrictGrammar(true);
++            count = qb.update(mDb, values, whereClause, whereArgs);
++            mDb.setTransactionSuccessful();
++        } finally {
++            mDb.endTransaction();
+         }
+-        int count = qb.update(mDb, values, whereClause, whereArgs);
+ 
+         if (count > 0 && isVoicemailContent || Tables.VOICEMAIL_STATUS.equals(table)) {
+             notifyVoicemailChange(mBaseUri, packagesModified);
+@@ -245,7 +294,8 @@ public class DbModifierWithNotification implements DatabaseModifier {
+         return count;
+     }
+ 
+-    private boolean updateDirtyFlag(ContentValues values, Set<String> packagesModified) {
++    private boolean updateDirtyFlag(ContentValues values, Set<String> packagesModified,
++            Collection<String> callingPackages) {
+         // If a calling package is modifying its own entries, it means that the change came
+         // from the server and thus is synced or "clean". Otherwise, it means that a local
+         // change is being made to the database, so the entries should be marked as "dirty"
+@@ -261,7 +311,7 @@ public class DbModifierWithNotification implements DatabaseModifier {
+                 isDirty = callerSetDirty == 0 ? 0 : 1;
+             }
+         } else {
+-            isDirty = isSelfModifyingOrInternal(packagesModified) ? 0 : 1;
++            isDirty = isSelfModifyingOrInternal(packagesModified, callingPackages) ? 0 : 1;
+         }
+ 
+         values.put(Voicemails.DIRTY, isDirty);
+@@ -277,19 +327,20 @@ public class DbModifierWithNotification implements DatabaseModifier {
+         return false;
+     }
+ 
+-    private void updateLastModified(String table, String whereClause, String[] whereArgs) {
++    private void updateLastModified(String whereClause, String[] whereArgs) {
+         ContentValues values = new ContentValues();
+         values.put(Calls.LAST_MODIFIED, getTimeMillis());
+ 
+-        mDb.update(table, values,
+-                DbQueryUtils.concatenateClauses(NOT_DELETED_SELECTION, whereClause),
+-                whereArgs);
++        final SQLiteQueryBuilder qb = createStrictQueryBuilder();
++        qb.appendWhereStandalone(NOT_DELETED_SELECTION);
++        qb.update(mDb, values, whereClause, whereArgs);
+     }
+ 
+     @Override
+     public int delete(String table, String whereClause, String[] whereArgs) {
+-        Set<String> packagesModified = getModifiedPackages(whereClause, whereArgs);
+-        boolean isVoicemail = packagesModified.size() != 0;
++        final SQLiteQueryBuilder qb = createStrictQueryBuilder();
++        validateWhereClause(qb, whereClause, whereArgs);
++        final Collection<String> callingPackages = mIsCallsTable ? getCallingPackages() : null;
+ 
+         // If a deletion is made by a package that is not the package that inserted the voicemail,
+         // this means that the user deleted the voicemail. However, we do not want to delete it from
+@@ -299,24 +350,27 @@ public class DbModifierWithNotification implements DatabaseModifier {
+         // removing the rows from the table.
+         // If the deletion is being made by the package that inserted the voicemail or by
+         // CP2 (cleanup after uninstall), then we don't need to wait for sync, so just delete it.
++        final Set<String> packagesModified;
++        final boolean isVoicemail;
+         final int count;
+-
+-        final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
+-        qb.setTables(mTableName);
+-        qb.setProjectionMap(CallLogProvider.sCallsProjectionMap);
+-        qb.setStrict(true);
+-        if (!mHasReadVoicemailPermission) {
+-            qb.setStrictGrammar(true);
+-        }
+-
+-        if (mIsCallsTable && isVoicemail && !isSelfModifyingOrInternal(packagesModified)) {
+-            ContentValues values = new ContentValues();
+-            values.put(VoicemailContract.Voicemails.DIRTY, 1);
+-            values.put(VoicemailContract.Voicemails.DELETED, 1);
+-            values.put(VoicemailContract.Voicemails.LAST_MODIFIED, getTimeMillis());
+-            count = qb.update(mDb, values, whereClause, whereArgs);
+-        } else {
+-            count = qb.delete(mDb, whereClause, whereArgs);
++        mDb.beginTransaction();
++        try {
++            packagesModified = getModifiedPackages(whereClause, whereArgs);
++            isVoicemail = packagesModified.size() != 0;
++
++            if (mIsCallsTable && isVoicemail
++                    && !isSelfModifyingOrInternal(packagesModified, callingPackages)) {
++                ContentValues values = new ContentValues();
++                values.put(VoicemailContract.Voicemails.DIRTY, 1);
++                values.put(VoicemailContract.Voicemails.DELETED, 1);
++                values.put(VoicemailContract.Voicemails.LAST_MODIFIED, getTimeMillis());
++                count = qb.update(mDb, values, whereClause, whereArgs);
++            } else {
++                count = qb.delete(mDb, whereClause, whereArgs);
++            }
++            mDb.setTransactionSuccessful();
++        } finally {
++            mDb.endTransaction();
+         }
+ 
+         if (count > 0 && isVoicemail) {
+@@ -355,16 +409,28 @@ public class DbModifierWithNotification implements DatabaseModifier {
+      */
+     private Set<String> getModifiedPackages(String whereClause, String[] whereArgs) {
+         Set<String> modifiedPackages = new ArraySet<>();
+-        Cursor cursor = mDb.query(mTableName, PROJECTION,
+-                DbQueryUtils.concatenateClauses(NON_NULL_SOURCE_PACKAGE_SELECTION, whereClause),
+-                whereArgs, null, null, null);
+-        while (cursor.moveToNext()) {
+-            modifiedPackages.add(cursor.getString(SOURCE_PACKAGE_COLUMN_INDEX));
++        try (Cursor cursor = queryModifiedPackages(whereClause, whereArgs)) {
++            while (cursor != null && cursor.moveToNext()) {
++                modifiedPackages.add(cursor.getString(SOURCE_PACKAGE_COLUMN_INDEX));
++            }
+         }
+-        MoreCloseables.closeQuietly(cursor);
+         return modifiedPackages;
+     }
+ 
++    private Cursor queryModifiedPackages(String whereClause, String[] whereArgs) {
++        if (mProjectionMap != null
++                && mProjectionMap.containsKey(VoicemailContract.SOURCE_PACKAGE_FIELD)) {
++            final SQLiteQueryBuilder qb = createStrictQueryBuilder();
++            qb.appendWhereStandalone(NON_NULL_SOURCE_PACKAGE_SELECTION);
++            return qb.query(mDb, PROJECTION, whereClause, whereArgs, null, null, null);
++        }
++        // The source package is not a column that the caller can use. The selection has already
++        // been checked on its own.
++        return mDb.query(mTableName, PROJECTION,
++                DbQueryUtils.concatenateClauses(NON_NULL_SOURCE_PACKAGE_SELECTION, whereClause),
++                whereArgs, null, null, null);
++    }
++
+     /**
+      * Returns the source package that gets affected (in an insert/update operation) by the supplied
+      * content values. An empty set returned by this method also implies (indirectly) that this does
+@@ -381,11 +447,12 @@ public class DbModifierWithNotification implements DatabaseModifier {
+ 
+     /**
+      * @param packagesModified source packages that inserted the voicemail that is being modified
++     * @param callingPackages packages of the caller, or {@code null} if there are none
+      * @return {@code true} if the caller is modifying its own voicemail, or this is an internal
+      * transaction, {@code false} otherwise.
+      */
+-    private boolean isSelfModifyingOrInternal(Set<String> packagesModified) {
+-        final Collection<String> callingPackages = getCallingPackages();
++    private boolean isSelfModifyingOrInternal(Set<String> packagesModified,
++            Collection<String> callingPackages) {
+         if (callingPackages == null) {
+             return false;
+         }
+@@ -405,7 +472,8 @@ public class DbModifierWithNotification implements DatabaseModifier {
+         if (caller == 0) {
+             return null;
+         }
+-        return Lists.newArrayList(mContext.getPackageManager().getPackagesForUid(caller));
++        final String[] packages = mContext.getPackageManager().getPackagesForUid(caller);
++        return packages == null ? null : Lists.newArrayList(packages);
+     }
+ 
+     /**
+diff --git a/src/com/android/providers/contacts/VoicemailContentProvider.java b/src/com/android/providers/contacts/VoicemailContentProvider.java
+index 71ed52537ce237b8fc20de62b9e91e33e9cf6cf3..46d75c793e02b7b93f2bb383c809bd466809fe76 100644
+--- a/src/com/android/providers/contacts/VoicemailContentProvider.java
++++ b/src/com/android/providers/contacts/VoicemailContentProvider.java
+@@ -544,7 +544,9 @@ public class VoicemailContentProvider extends ContentProvider
+      *
+      * @return True if the package has the permission required to perform the read/write operation
+      */
+-    private boolean hasReadWritePermission(boolean read) {
++    @Override
++    // VoicemailTable.DelegateHelper interface.
++    public boolean hasReadWritePermission(boolean read) {
+         return read ? mVoicemailPermissions.callerHasReadAccess(getCallingPackage()) :
+             mVoicemailPermissions.callerHasWriteAccess(getCallingPackage());
+     }
+diff --git a/src/com/android/providers/contacts/VoicemailContentTable.java b/src/com/android/providers/contacts/VoicemailContentTable.java
+index bc580d940fb683663ae0c25e02fe82ca2e707726..0ce3ad738520021e0312088b31c35fc6fa4d946d 100644
+--- a/src/com/android/providers/contacts/VoicemailContentTable.java
++++ b/src/com/android/providers/contacts/VoicemailContentTable.java
+@@ -50,6 +50,8 @@ public class VoicemailContentTable implements VoicemailTable.Delegate {
+ 
+     private static final String TAG = "VmContentProvider";
+     private final ProjectionMap mVoicemailProjectionMap;
++    /** The voicemail columns and the call type, which is part of every selection. */
++    private final ProjectionMap mDbModifierProjectionMap;
+ 
+     /**
+      * The private directory in which to store the data associated with the voicemail.
+@@ -127,6 +129,10 @@ public class VoicemailContentTable implements VoicemailTable.Delegate {
+                 .add(OpenableColumns.DISPLAY_NAME, createDisplayName(context))
+                 .add(OpenableColumns.SIZE, "NULL")
+                 .build();
++        mDbModifierProjectionMap = new ProjectionMap.Builder()
++                .addAll(mVoicemailProjectionMap)
++                .add(Calls.TYPE)
++                .build();
+         mCallLogInsertionHelper = callLogInsertionHelper;
+     }
+ 
+@@ -270,11 +276,14 @@ public class VoicemailContentTable implements VoicemailTable.Delegate {
+         qb.setTables(mTableName);
+         qb.setProjectionMap(mVoicemailProjectionMap);
+         qb.setStrict(true);
++        if (!mDelegateHelper.hasReadWritePermission(true /* read */)) {
++            qb.setStrictGrammar(true);
++        }
++        qb.appendWhereStandalone(
++                concatenateClauses(uriData.getWhereClause(), getCallTypeClause()));
+ 
+-        String combinedClause = concatenateClauses(selection, uriData.getWhereClause(),
+-                getCallTypeClause());
+         SQLiteDatabase db = mDbHelper.getReadableDatabase();
+-        Cursor c = qb.query(db, projection, combinedClause, selectionArgs, null, null, sortOrder);
++        Cursor c = qb.query(db, projection, selection, selectionArgs, null, null, sortOrder);
+         if (c != null) {
+             c.setNotificationUri(mContext.getContentResolver(), Voicemails.CONTENT_URI);
+         }
+@@ -339,7 +348,9 @@ public class VoicemailContentTable implements VoicemailTable.Delegate {
+     }
+ 
+     private DatabaseModifier createDatabaseModifier(SQLiteDatabase db) {
+-        return new DbModifierWithNotification(mTableName, db, mContext);
++        return new DbModifierWithNotification(mTableName, db, null /* insertHelper */,
++                mDelegateHelper.hasReadWritePermission(true /* read */),
++                mDbModifierProjectionMap, mContext);
+     }
+ 
+ }
+diff --git a/src/com/android/providers/contacts/VoicemailStatusTable.java b/src/com/android/providers/contacts/VoicemailStatusTable.java
+index 5b03c8a65a83eda97ea40bbaadaf495b7a9e9078..ff85bd35401af5509d605c54dbf326518d69100a 100644
+--- a/src/com/android/providers/contacts/VoicemailStatusTable.java
++++ b/src/com/android/providers/contacts/VoicemailStatusTable.java
+@@ -16,6 +16,7 @@
+ 
+ package com.android.providers.contacts;
+ 
++import static com.android.providers.contacts.util.DbQueryUtils.checkForSupportedColumns;
+ import static com.android.providers.contacts.util.DbQueryUtils.concatenateClauses;
+ 
+ import android.content.ContentUris;
+@@ -27,6 +28,7 @@ import android.database.sqlite.SQLiteQueryBuilder;
+ import android.net.Uri;
+ import android.os.ParcelFileDescriptor;
+ import android.provider.VoicemailContract.Status;
++import android.text.TextUtils;
+ import android.util.ArraySet;
+ 
+ import com.android.common.content.ProjectionMap;
+@@ -40,7 +42,7 @@ import com.android.providers.contacts.VoicemailContentProvider.UriData;
+  */
+ public class VoicemailStatusTable implements VoicemailTable.Delegate {
+ 
+-    private static final ProjectionMap sStatusProjectionMap = new ProjectionMap.Builder()
++    static final ProjectionMap sStatusProjectionMap = new ProjectionMap.Builder()
+             .add(Status._ID)
+             .add(Status.PHONE_ACCOUNT_COMPONENT_NAME)
+             .add(Status.PHONE_ACCOUNT_ID)
+@@ -72,11 +74,13 @@ public class VoicemailStatusTable implements VoicemailTable.Delegate {
+ 
+     @Override
+     public Uri insert(UriData uriData, ContentValues values) {
++        checkForSupportedColumns(sStatusProjectionMap, values);
++        final boolean hasReadPermission = mDelegateHelper.hasReadWritePermission(true /* read */);
+         synchronized (DATABASE_LOCK) {
+             SQLiteDatabase db = mDbHelper.getWritableDatabase();
+             // Try to update before insert.
+             String combinedClause = uriData.getWhereClause();
+-            int rowsChanged = createDatabaseModifier(db)
++            int rowsChanged = createDatabaseModifier(db, hasReadPermission)
+                     .update(uriData.getUri(), mTableName, values, combinedClause, null);
+             if (rowsChanged != 0) {
+                 final String[] selection = new String[] {Status._ID};
+@@ -88,7 +92,8 @@ public class VoicemailStatusTable implements VoicemailTable.Delegate {
+             }
+             ContentValues copiedValues = new ContentValues(values);
+             mDelegateHelper.checkAndAddSourcePackageIntoValues(uriData, copiedValues);
+-            long rowId = createDatabaseModifier(db).insert(mTableName, null, copiedValues);
++            long rowId = createDatabaseModifier(db, hasReadPermission)
++                    .insert(mTableName, null, copiedValues);
+             if (rowId > 0) {
+                 return ContentUris.withAppendedId(uriData.getUri(), rowId);
+             } else {
+@@ -111,10 +116,11 @@ public class VoicemailStatusTable implements VoicemailTable.Delegate {
+ 
+     @Override
+     public int delete(UriData uriData, String selection, String[] selectionArgs) {
++        final boolean hasReadPermission = mDelegateHelper.hasReadWritePermission(true /* read */);
+         synchronized (DATABASE_LOCK) {
+             SQLiteDatabase db = mDbHelper.getWritableDatabase();
+             String combinedClause = concatenateClauses(selection, uriData.getWhereClause());
+-            return createDatabaseModifier(db).delete(mTableName, combinedClause,
++            return createDatabaseModifier(db, hasReadPermission).delete(mTableName, combinedClause,
+                     selectionArgs);
+         }
+     }
+@@ -122,16 +128,23 @@ public class VoicemailStatusTable implements VoicemailTable.Delegate {
+     @Override
+     public Cursor query(UriData uriData, String[] projection, String selection,
+             String[] selectionArgs, String sortOrder) {
++        final boolean hasReadPermission = mDelegateHelper.hasReadWritePermission(true /* read */);
+         synchronized (DATABASE_LOCK) {
+             SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
+             qb.setTables(mTableName);
+             qb.setProjectionMap(sStatusProjectionMap);
+             qb.setStrict(true);
++            if (!hasReadPermission) {
++                qb.setStrictGrammar(true);
++            }
++            String uriClause = uriData.getWhereClause();
++            if (!TextUtils.isEmpty(uriClause)) {
++                qb.appendWhereStandalone(uriClause);
++            }
+ 
+-            String combinedClause = concatenateClauses(selection, uriData.getWhereClause());
+             SQLiteDatabase db = mDbHelper.getReadableDatabase();
+             Cursor c = qb
+-                    .query(db, projection, combinedClause, selectionArgs, null, null, sortOrder);
++                    .query(db, projection, selection, selectionArgs, null, null, sortOrder);
+             if (c != null) {
+                 c.setNotificationUri(mContext.getContentResolver(), Status.CONTENT_URI);
+             }
+@@ -142,10 +155,12 @@ public class VoicemailStatusTable implements VoicemailTable.Delegate {
+     @Override
+     public int update(UriData uriData, ContentValues values, String selection,
+             String[] selectionArgs) {
++        checkForSupportedColumns(sStatusProjectionMap, values);
++        final boolean hasReadPermission = mDelegateHelper.hasReadWritePermission(true /* read */);
+         synchronized (DATABASE_LOCK) {
+             SQLiteDatabase db = mDbHelper.getWritableDatabase();
+             String combinedClause = concatenateClauses(selection, uriData.getWhereClause());
+-            return createDatabaseModifier(db)
++            return createDatabaseModifier(db, hasReadPermission)
+                     .update(uriData.getUri(), mTableName, values, combinedClause, selectionArgs);
+         }
+     }
+@@ -164,8 +179,9 @@ public class VoicemailStatusTable implements VoicemailTable.Delegate {
+         throw new UnsupportedOperationException("File operation is not supported for status table");
+     }
+ 
+-    private DatabaseModifier createDatabaseModifier(SQLiteDatabase db) {
+-        return new DbModifierWithNotification(mTableName, db, mContext);
++    private DatabaseModifier createDatabaseModifier(SQLiteDatabase db, boolean hasReadPermission) {
++        return new DbModifierWithNotification(mTableName, db, null /* insertHelper */,
++                hasReadPermission, sStatusProjectionMap, mContext);
+     }
+ 
+     @Override
+diff --git a/src/com/android/providers/contacts/VoicemailTable.java b/src/com/android/providers/contacts/VoicemailTable.java
+index f71b50de4c05d840d281019e128ef8f2df5624fd..d465ee6c164360fdb63503b4eb64f079aba0afad 100644
+--- a/src/com/android/providers/contacts/VoicemailTable.java
++++ b/src/com/android/providers/contacts/VoicemailTable.java
+@@ -66,5 +66,10 @@ public interface VoicemailTable {
+          */
+         public ParcelFileDescriptor openDataFile(UriData uriData, String mode)
+                 throws FileNotFoundException;
++
++        /**
++         * Returns whether the caller can read, or write, the voicemails of all packages.
++         */
++        public boolean hasReadWritePermission(boolean read);
+     }
+ }
+diff --git a/tests/src/com/android/providers/contacts/VoicemailProviderTest.java b/tests/src/com/android/providers/contacts/VoicemailProviderTest.java
+index ff5bb00ad7ce42294c96f90376deb4cc7dce96e0..907a1547ecd604a8dffd1e5046e7528c0d928449 100644
+--- a/tests/src/com/android/providers/contacts/VoicemailProviderTest.java
++++ b/tests/src/com/android/providers/contacts/VoicemailProviderTest.java
+@@ -522,6 +522,46 @@ public class VoicemailProviderTest extends BaseVoicemailProviderTest {
+                 .build();
+     }
+ 
++    // The selection of a caller without the permission to read all voicemails can only use the
++    // columns of the provider, for all operations.
++    public void testOwnPermission_selectionIsStrict() {
++        setUpForOwnPermission();
++        final Uri voicemail = withSourcePackageParam(insertVoicemail());
++        final Uri status = withSourcePackageParam(insertTestStatusEntry());
++        final String subquery = "_id IN (SELECT _id FROM calls)";
++        for (final Uri uri : new Uri[] {voicemail, status}) {
++            final ContentValues values =
++                    uri == voicemail ? getTestVoicemailValues() : getTestStatusValues();
++            EvenMoreAsserts.assertThrows(IllegalArgumentException.class, new Runnable() {
++                @Override
++                public void run() {
++                    mResolver.query(uri, null, subquery, null, null);
++                }
++            });
++            EvenMoreAsserts.assertThrows(IllegalArgumentException.class, new Runnable() {
++                @Override
++                public void run() {
++                    mResolver.update(uri, values, subquery, null);
++                }
++            });
++            EvenMoreAsserts.assertThrows(IllegalArgumentException.class, new Runnable() {
++                @Override
++                public void run() {
++                    mResolver.delete(uri, subquery, null);
++                }
++            });
++        }
++
++        // Selections with known columns still work.
++        assertEquals(1, getCount(voicemail, Voicemails.NUMBER + "=?",
++                new String[] {"1-800-4664-411"}));
++        assertEquals(1, mResolver.update(voicemail, getTestVoicemailValues(),
++                Voicemails.IS_READ + "=0", null));
++        assertEquals(1, mResolver.delete(voicemail, Voicemails.IS_READ + "=0", null));
++        assertEquals(1, mResolver.delete(status, Status.SOURCE_TYPE + "=?",
++                new String[] {"vvm_type_test"}));
++    }
++
+     public void testUriPermissions() {
+         setUpForFullPermission();
+         final Uri uri1 = insertVoicemail();

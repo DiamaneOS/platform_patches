@@ -1,0 +1,70 @@
+diff --git a/media/codec2/components/mp3/C2SoftMp3Dec.cpp b/media/codec2/components/mp3/C2SoftMp3Dec.cpp
+index b040f7b3b31a44366fdb22b3b2c9077fbe2c4d0c..a8f2c81492ace511049156835f3d6d3e828940ff 100644
+--- a/media/codec2/components/mp3/C2SoftMp3Dec.cpp
++++ b/media/codec2/components/mp3/C2SoftMp3Dec.cpp
+@@ -24,6 +24,7 @@
+ #include <log/log.h>
+ #include <media/stagefright/foundation/MediaDefs.h>
+ 
++#include <limits>
+ #include <numeric>
+ 
+ namespace android {
+@@ -360,17 +361,21 @@ void C2SoftMP3::process(
+     if (mMp3Decoder) {
+         mMp3Decoder->getParams(&samplingRate, &numChannels);
+     }
+-    size_t calOutSize;
+     std::vector<size_t> decodedSizes;
+     if (inSize &&
+         OK != calculateOutSize(const_cast<uint8_t *>(rView.data()), inSize, &decodedSizes)) {
+         work->result = C2_CORRUPTED;
+         return;
+     }
+-    calOutSize = std::accumulate(decodedSizes.begin(), decodedSizes.end(), 0);
++    size_t calOutSize = std::accumulate(decodedSizes.begin(), decodedSizes.end(), size_t{0});
+     if (eos) {
+         calOutSize += kPVMP3DecoderDelay * numChannels * sizeof(int16_t);
+     }
++    if (calOutSize > std::numeric_limits<int32_t>::max()) {
++        ALOGE("output size %zu for one input buffer is too large", calOutSize);
++        work->result = C2_CORRUPTED;
++        return;
++    }
+ 
+     std::shared_ptr<C2LinearBlock> block;
+     C2MemoryUsage usage = { C2MemoryUsage::CPU_READ, C2MemoryUsage::CPU_WRITE };
+@@ -387,8 +392,8 @@ void C2SoftMP3::process(
+         return;
+     }
+ 
+-    int outSize = 0;
+-    int outOffset = 0;
++    size_t outSize = 0;
++    size_t outOffset = 0;
+     auto it = decodedSizes.begin();
+     size_t inPos = 0;
+     while (inPos < inSize) {
+@@ -396,6 +401,13 @@ void C2SoftMP3::process(
+             ALOGE("unexpected trailing bytes, ignoring them");
+             break;
+         }
++        if (outSize > wView.capacity() || *it > wView.capacity() - outSize) {
++            ALOGE("output block too small: capacity %u, used %zu, frame %zu", wView.capacity(),
++                  outSize, *it);
++            mSignalledError = true;
++            work->result = C2_CORRUPTED;
++            return;
++        }
+ 
+         size_t frameSize = 0;
+         uint32_t hdrSamplingRate = 0, hdrChannels = 0, hdrBitrate = 0, hdrNumSamples = 0;
+@@ -480,7 +492,7 @@ void C2SoftMP3::process(
+     if (samplingRate && numChannels) {
+         int64_t outTimeStamp = mProcessedSamples * 1000000ll / samplingRate;
+         mProcessedSamples += ((outSize - outOffset) / (numChannels * sizeof(int16_t)));
+-        ALOGV("out buffer attr. offset %d size %d timestamp %" PRId64 " ", outOffset,
++        ALOGV("out buffer attr. offset %zu size %zu timestamp %" PRId64 " ", outOffset,
+                outSize - outOffset, mAnchorTimeStamp + outTimeStamp);
+         decodedSizes.clear();
+         work->worklets.front()->output.buffers.push_back(

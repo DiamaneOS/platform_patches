@@ -1,0 +1,284 @@
+diff --git a/core/java/android/os/storage/StorageManager.java b/core/java/android/os/storage/StorageManager.java
+index 967a5c4b99e154d3bfbc23579529bd062d1cc8c2..77d01aa3d73e71d4e44e1ea1d3f72e403e692ddf 100644
+--- a/core/java/android/os/storage/StorageManager.java
++++ b/core/java/android/os/storage/StorageManager.java
+@@ -1972,6 +1972,22 @@ public class StorageManager {
+             throws IOException {
+         Preconditions.checkNotNull(callback);
+         MetricsLogger.count(mContext, "storage_open_proxy_file_descriptor", 1);
++        if (!(mStorageManager.asBinder() instanceof Binder)) {
++            return openProxyFileDescriptorInternal(mode, callback, handler, factory);
++        }
++        // The service runs in this process, so it would see the identity of an incoming call. Use
++        // the identity of this process, which owns the mount.
++        final long token = Binder.clearCallingIdentity();
++        try {
++            return openProxyFileDescriptorInternal(mode, callback, handler, factory);
++        } finally {
++            Binder.restoreCallingIdentity(token);
++        }
++    }
++
++    private @NonNull ParcelFileDescriptor openProxyFileDescriptorInternal(
++            int mode, ProxyFileDescriptorCallback callback, Handler handler, ThreadFactory factory)
++            throws IOException {
+         // Retry is needed because the mount point mFuseAppLoop is using may be unmounted before
+         // invoking StorageManagerService#openProxyFileDescriptor. In this case, we need to re-mount
+         // the bridge by calling mountProxyFileDescriptorBridge.
+@@ -1992,14 +2008,19 @@ public class StorageManager {
+                     }
+                     try {
+                         final int fileId = mFuseAppLoop.registerCallback(callback, handler);
+-                        final ParcelFileDescriptor pfd = mStorageManager.openProxyFileDescriptor(
+-                                mFuseAppLoop.getMountPointId(), fileId, mode);
+-                        if (pfd == null) {
++                        try {
++                            final ParcelFileDescriptor pfd =
++                                    mStorageManager.openProxyFileDescriptor(
++                                            mFuseAppLoop.getMountPointId(), fileId, mode);
++                            if (pfd == null) {
++                                throw new FuseUnavailableMountException(
++                                        mFuseAppLoop.getMountPointId());
++                            }
++                            return pfd;
++                        } catch (Throwable t) {
+                             mFuseAppLoop.unregisterCallback(fileId);
+-                            throw new FuseUnavailableMountException(
+-                                    mFuseAppLoop.getMountPointId());
++                            throw t;
+                         }
+-                        return pfd;
+                     } catch (FuseUnavailableMountException exception) {
+                         // The bridge is being unmounted. Tried to recreate it unless the bridge was
+                         // just created.
+diff --git a/services/core/java/com/android/server/StorageManagerService.java b/services/core/java/com/android/server/StorageManagerService.java
+index 44a56e4aa72c385616fa22d1804b5a931642ab47..4e44a0512eda5c0b09614f5ac9492a913c40af85 100644
+--- a/services/core/java/com/android/server/StorageManagerService.java
++++ b/services/core/java/com/android/server/StorageManagerService.java
+@@ -3946,8 +3946,8 @@ class StorageManagerService extends IStorageManager.Stub
+     class AppFuseMountScope extends AppFuseBridge.MountScope {
+         private boolean mMounted = false;
+ 
+-        public AppFuseMountScope(int uid, int mountId) {
+-            super(uid, mountId);
++        public AppFuseMountScope(int uid, int pid, int mountId) {
++            super(uid, pid, mountId);
+         }
+ 
+         @Override
+@@ -4007,6 +4007,7 @@ class StorageManagerService extends IStorageManager.Stub
+     public @Nullable AppFuseMount mountProxyFileDescriptorBridge() {
+         Slog.v(TAG, "mountProxyFileDescriptorBridge");
+         final int uid = Binder.getCallingUid();
++        final int pid = Binder.getCallingPid();
+ 
+         while (true) {
+             synchronized (mAppFuseLock) {
+@@ -4020,7 +4021,8 @@ class StorageManagerService extends IStorageManager.Stub
+                     final int name = mNextAppFuseName++;
+                     try {
+                         return new AppFuseMount(
+-                            name, mAppFuseBridge.addBridge(new AppFuseMountScope(uid, name)));
++                            name, mAppFuseBridge.addBridge(
++                                    new AppFuseMountScope(uid, pid, name)));
+                     } catch (FuseUnavailableMountException e) {
+                         if (newlyCreated) {
+                             // If newly created bridge fails, it's a real error.
+@@ -4042,6 +4044,7 @@ class StorageManagerService extends IStorageManager.Stub
+             int mountId, int fileId, int mode) {
+         Slog.v(TAG, "mountProxyFileDescriptor");
+         final int uid = Binder.getCallingUid();
++        final int pid = Binder.getCallingPid();
+ 
+         // We only support a narrow set of incoming mode flags
+         mode &= MODE_READ_WRITE;
+@@ -4052,7 +4055,7 @@ class StorageManagerService extends IStorageManager.Stub
+                     Slog.e(TAG, "FuseBridge has not been created");
+                     return null;
+                 }
+-                return mAppFuseBridge.openFile(uid, mountId, fileId, mode);
++                return mAppFuseBridge.openFile(uid, pid, mountId, fileId, mode);
+             }
+         } catch (FuseUnavailableMountException | InterruptedException error) {
+             Slog.v(TAG, "The mount point has already been invalid", error);
+@@ -4060,6 +4063,13 @@ class StorageManagerService extends IStorageManager.Stub
+         }
+     }
+ 
++    @VisibleForTesting
++    void setAppFuseBridgeForTest(AppFuseBridge bridge) {
++        synchronized (mAppFuseLock) {
++            mAppFuseBridge = bridge;
++        }
++    }
++
+     @Override
+     public void mkdirs(String callingPkg, String appPath) {
+         final int callingUid = Binder.getCallingUid();
+diff --git a/services/core/java/com/android/server/storage/AppFuseBridge.java b/services/core/java/com/android/server/storage/AppFuseBridge.java
+index d839b30ddf44411e435d901b77ef868c4dd2c4af..f5d082084998cad988e572f5f5dac910f54d1db6 100644
+--- a/services/core/java/com/android/server/storage/AppFuseBridge.java
++++ b/services/core/java/com/android/server/storage/AppFuseBridge.java
+@@ -20,8 +20,10 @@ import android.os.FileUtils;
+ import android.os.ParcelFileDescriptor;
+ import android.system.ErrnoException;
+ import android.system.Os;
++import android.util.EventLog;
+ import android.util.SparseArray;
+ import com.android.internal.annotations.GuardedBy;
++import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.os.FuseUnavailableMountException;
+ import com.android.internal.util.Preconditions;
+ import com.android.server.AppFuseMountException;
+@@ -54,6 +56,17 @@ public class AppFuseBridge implements Runnable {
+         mNativeLoop = native_new();
+     }
+ 
++    @VisibleForTesting
++    public AppFuseBridge(long nativeLoop) {
++        mNativeLoop = nativeLoop;
++    }
++
++    @VisibleForTesting
++    public synchronized void addMountScopeForTest(MountScope mountScope) {
++        mScopes.put(mountScope.mountId, mountScope);
++        onMount(mountScope.mountId);
++    }
++
+     public ParcelFileDescriptor addBridge(MountScope mountScope)
+             throws FuseUnavailableMountException, AppFuseMountException {
+         /*
+@@ -96,16 +109,19 @@ public class AppFuseBridge implements Runnable {
+         }
+     }
+ 
+-    public ParcelFileDescriptor openFile(int uid, int mountId, int fileId, int mode)
++    public ParcelFileDescriptor openFile(int uid, int pid, int mountId, int fileId, int mode)
+             throws FuseUnavailableMountException, InterruptedException {
+         final MountScope scope;
+         synchronized (this) {
+             scope = mScopes.get(mountId);
+-            // check that the process attempting to open this file is the actual owner
+-            // who created the mounted.
+-            if (scope == null || scope.uid != uid) {
+-                throw new FuseUnavailableMountException(mountId);
++        }
++        // Check that the process that opens this file is the one that created the mount. The uid
++        // alone is not enough, since processes of different apps can share it.
++        if (scope == null || scope.uid != uid || scope.pid != pid) {
++            if (scope != null) {
++                EventLog.writeEvent(0x534e4554, "545982428", uid, "AppFuse mount owner mismatch");
+             }
++            throw new FuseUnavailableMountException(mountId);
+         }
+         final boolean result = scope.waitForMount();
+         if (result == false) {
+@@ -139,12 +155,14 @@ public class AppFuseBridge implements Runnable {
+ 
+     public static abstract class MountScope implements AutoCloseable {
+         public final int uid;
++        public final int pid;
+         public final int mountId;
+         private final CountDownLatch mMounted = new CountDownLatch(1);
+         private boolean mMountResult = false;
+ 
+-        public MountScope(int uid, int mountId) {
++        public MountScope(int uid, int pid, int mountId) {
+             this.uid = uid;
++            this.pid = pid;
+             this.mountId = mountId;
+         }
+ 
+diff --git a/services/tests/mockingservicestests/src/com/android/server/StorageManagerServiceTest.java b/services/tests/mockingservicestests/src/com/android/server/StorageManagerServiceTest.java
+index a56ce85b96e862d725912b7bc4d8ce8bdd9c6c53..14543c4ab4f62994a82361b81dd8c991f66cd443 100644
+--- a/services/tests/mockingservicestests/src/com/android/server/StorageManagerServiceTest.java
++++ b/services/tests/mockingservicestests/src/com/android/server/StorageManagerServiceTest.java
+@@ -24,6 +24,8 @@ import static com.android.dx.mockito.inline.extended.ExtendedMockito.doReturn;
+ 
+ import static com.google.common.truth.Truth.assertWithMessage;
+ 
++import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
+ import static org.junit.Assert.assertThrows;
+ import static org.junit.Assert.assertTrue;
+ import static org.mockito.ArgumentMatchers.any;
+@@ -47,6 +49,8 @@ import android.content.Context;
+ import android.content.pm.PackageManager;
+ import android.os.Handler;
+ import android.os.IVold;
++import android.os.ParcelFileDescriptor;
++import android.os.Process;
+ import android.os.UserManager;
+ import android.os.storage.DiskInfo;
+ import android.os.storage.VolumeInfo;
+@@ -58,6 +62,7 @@ import com.android.internal.os.BackgroundThread;
+ import com.android.modules.utils.testing.ExtendedMockitoRule;
+ import com.android.modules.utils.testing.TestableSystemProperties;
+ import com.android.server.flags.Flags;
++import com.android.server.storage.AppFuseBridge;
+ import com.android.server.storage.WatchedVolumeInfo;
+ 
+ import org.junit.After;
+@@ -65,6 +70,8 @@ import org.junit.Before;
+ import org.junit.Rule;
+ import org.junit.Test;
+ 
++import java.io.File;
++import java.io.FileNotFoundException;
+ import java.util.concurrent.CountDownLatch;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.Executors;
+@@ -188,6 +195,53 @@ public class StorageManagerServiceTest {
+                 .that(callbackCount.get()).isEqualTo(2);
+     }
+ 
++    @Test
++    public void testOpenProxyFileDescriptor_onlyForProcessThatCreatedTheMount() throws Exception {
++        AppFuseBridge bridge = new AppFuseBridge(0 /* nativeLoop */);
++        bridge.addMountScopeForTest(
++                new TestMountScope(Process.myUid(), Process.myPid(), 1 /* mountId */));
++        bridge.addMountScopeForTest(
++                new TestMountScope(Process.myUid(), Process.myPid() + 1, 2 /* mountId */));
++        bridge.addMountScopeForTest(
++                new TestMountScope(Process.myUid() + 1, Process.myPid(), 3 /* mountId */));
++        mRealStorageManagerService.setAppFuseBridgeForTest(bridge);
++
++        try (ParcelFileDescriptor pfd = openProxyFileDescriptor(1 /* mountId */)) {
++            assertNotNull(pfd);
++        }
++        assertNull(openProxyFileDescriptor(2 /* mountId */));
++        assertNull(openProxyFileDescriptor(3 /* mountId */));
++    }
++
++    private ParcelFileDescriptor openProxyFileDescriptor(int mountId) {
++        return mRealStorageManagerService.openProxyFileDescriptor(
++                mountId, 1 /* fileId */, ParcelFileDescriptor.MODE_READ_ONLY);
++    }
++
++    private static class TestMountScope extends AppFuseBridge.MountScope {
++        TestMountScope(int uid, int pid, int mountId) {
++            super(uid, pid, mountId);
++        }
++
++        @Override
++        public ParcelFileDescriptor open() {
++            return null;
++        }
++
++        @Override
++        public ParcelFileDescriptor openFile(int mountId, int fileId, int flags) {
++            try {
++                return ParcelFileDescriptor.open(new File("/dev/null"),
++                        ParcelFileDescriptor.MODE_READ_ONLY);
++            } catch (FileNotFoundException e) {
++                throw new AssertionError(e);
++            }
++        }
++
++        @Override
++        public void close() {}
++    }
++
+     @Test
+     public void testMountWithRestrictionFailure() {
+         WatchedVolumeInfo watchedVolumeInfo = createTestVol(TEST_USER_ID);

@@ -1,0 +1,113 @@
+diff --git a/src/com/android/providers/telephony/ContentValuesSanitizer.java b/src/com/android/providers/telephony/ContentValuesSanitizer.java
+index 39617bd4d130ca1a9dcc0676f753cc4782ced663..f6a1e3db8a2ab751d48876e2ce7c856cd9dac3ce 100644
+--- a/src/com/android/providers/telephony/ContentValuesSanitizer.java
++++ b/src/com/android/providers/telephony/ContentValuesSanitizer.java
+@@ -19,6 +19,7 @@ package com.android.providers.telephony;
+ import android.content.ContentValues;
+ import java.util.Locale;
+ import java.util.Map;
++import java.util.regex.Pattern;
+ 
+ /**
+  * Utility class for sanitizing ContentValues objects by converting all the string keys to
+@@ -29,6 +30,8 @@ import java.util.Map;
+  * against sanitized keys for consistency.
+  */
+ public final class ContentValuesSanitizer {
++    private static final Pattern VALID_KEY_PATTERN = Pattern.compile("^[a-z_][a-z0-9_]*$");
++
+     private ContentValuesSanitizer() {}
+ 
+     /**
+@@ -39,6 +42,7 @@ public final class ContentValuesSanitizer {
+      *
+      * @param clientValues The ContentValues object to normalize.
+      * @return A new ContentValues object with the keys normalized to lowercase.
++     * @throws IllegalArgumentException if a key is null or not a plain column name.
+      */
+     public static ContentValues normalizeKeys(ContentValues clientValues) {
+         if (clientValues == null) {
+@@ -46,7 +50,14 @@ public final class ContentValuesSanitizer {
+         }
+         ContentValues normalized = new ContentValues(clientValues.size());
+         for (Map.Entry<String, Object> entry : clientValues.valueSet()) {
+-            String lowerKey = entry.getKey().toLowerCase(Locale.US);
++            String key = entry.getKey();
++            if (key == null) {
++                throw new IllegalArgumentException("ContentValues key cannot be null");
++            }
++            String lowerKey = key.toLowerCase(Locale.US);
++            if (!VALID_KEY_PATTERN.matcher(lowerKey).matches()) {
++                throw new IllegalArgumentException("Invalid ContentValues key: " + key);
++            }
+             Object value = entry.getValue();
+             switch (value) {
+                 case null -> normalized.putNull(lowerKey);
+diff --git a/tests/src/com/android/providers/telephony/ContentValuesSanitizerTest.java b/tests/src/com/android/providers/telephony/ContentValuesSanitizerTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..5921d56b4b7cb0eda3672d71abe202f385b54f0f
+--- /dev/null
++++ b/tests/src/com/android/providers/telephony/ContentValuesSanitizerTest.java
+@@ -0,0 +1,62 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.providers.telephony;
++
++import static com.google.common.truth.Truth.assertThat;
++
++import static org.junit.Assert.assertThrows;
++
++import android.content.ContentValues;
++
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.junit.runners.JUnit4;
++
++@RunWith(JUnit4.class)
++public class ContentValuesSanitizerTest {
++    @Test
++    public void normalizeKeys_lowersColumnNames() {
++        ContentValues values = new ContentValues();
++        values.put("Body", "text");
++        values.put("_ID", 1);
++        values.put("m_type2", 2);
++
++        ContentValues normalized = ContentValuesSanitizer.normalizeKeys(values);
++
++        assertThat(normalized.keySet()).containsExactly("body", "_id", "m_type2");
++    }
++
++    @Test
++    public void normalizeKeys_rejectsInvalidColumnNames() {
++        for (String key : new String[] {
++                "", " body", "body ", "body=1,address", "\"body\"", "[body]", "sms.body", "1body",
++                "body\n", "b\u00f6dy"}) {
++            ContentValues values = new ContentValues();
++            values.put(key, "text");
++            assertThrows(key, IllegalArgumentException.class,
++                    () -> ContentValuesSanitizer.normalizeKeys(values));
++        }
++    }
++
++    @Test
++    public void normalizeKeys_rejectsNullColumnName() {
++        ContentValues values = new ContentValues();
++        values.put(null, "text");
++        assertThrows(IllegalArgumentException.class,
++                () -> ContentValuesSanitizer.normalizeKeys(values));
++    }
++}

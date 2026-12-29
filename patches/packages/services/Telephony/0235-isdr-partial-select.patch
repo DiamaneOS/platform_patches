@@ -1,0 +1,408 @@
+diff --git a/src/com/android/phone/PhoneInterfaceManager.java b/src/com/android/phone/PhoneInterfaceManager.java
+index c634fc09d0aa4eadc5c465dd197f699c5b906bf2..11f1a28fa8f199694de0b12dff045209bdfba971 100644
+--- a/src/com/android/phone/PhoneInterfaceManager.java
++++ b/src/com/android/phone/PhoneInterfaceManager.java
+@@ -278,6 +278,7 @@ import com.android.internal.telephony.uicc.UiccPort;
+ import com.android.internal.telephony.uicc.UiccProfile;
+ import com.android.internal.telephony.uicc.UiccSlot;
+ import com.android.internal.telephony.uicc.euicc.EuiccCard;
++import com.android.internal.telephony.uicc.euicc.EuiccPort;
+ import com.android.internal.telephony.util.LocaleUtils;
+ import com.android.internal.telephony.util.TelephonyUtils;
+ import com.android.internal.telephony.util.VoicemailNotificationSettingsUtil;
+@@ -447,6 +448,9 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+     /** The singleton instance. */
+     private static PhoneInterfaceManager sInstance;
+     private static List<String> sThermalMitigationAllowlistedPackages = new ArrayList<>();
++    private static final byte[] ISDR_AID_BYTES = IccUtils.hexStringToBytes(AID_ISDR);
++    private static final String ISDR_ACCESS_DENIED_MESSAGE =
++            "The calling package/UID is not allowed to access ISD-R.";
+ 
+     private final PhoneGlobals mApp;
+     private FeatureFlags mFeatureFlags;
+@@ -557,9 +561,16 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+     private static final class IccAPDUArgument {
+         public int channel, cla, command, p1, p2, p3;
+         public String data;
++        /** Whether the command can be sent to an eUICC. */
++        public final boolean isAllowedOnEuicc;
+ 
+         public IccAPDUArgument(int channel, int cla, int command,
+                 int p1, int p2, int p3, String data) {
++            this(channel, cla, command, p1, p2, p3, data, true /* isAllowedOnEuicc */);
++        }
++
++        IccAPDUArgument(int channel, int cla, int command,
++                int p1, int p2, int p3, String data, boolean isAllowedOnEuicc) {
+             this.channel = channel;
+             this.cla = cla;
+             this.command = command;
+@@ -567,6 +578,7 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+             this.p2 = p2;
+             this.p3 = p3;
+             this.data = data;
++            this.isAllowedOnEuicc = isAllowedOnEuicc;
+         }
+     }
+ 
+@@ -715,6 +727,11 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+                         loge("iccTransmitApduLogicalChannel: No UICC");
+                         request.result = new IccIoResult(0x6F, 0, (byte[]) null);
+                         notifyRequester(request);
++                    } else if (!iccArgument.isAllowedOnEuicc
++                            && isEuiccOrUnknown(getPhoneFromRequest(request), uiccPort)) {
++                        loge(ISDR_ACCESS_DENIED_MESSAGE);
++                        request.result = new SecurityException(ISDR_ACCESS_DENIED_MESSAGE);
++                        notifyRequester(request);
+                     } else {
+                         onCompleted = obtainMessage(EVENT_TRANSMIT_APDU_LOGICAL_CHANNEL_DONE,
+                                 request);
+@@ -752,6 +769,11 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+                         loge("iccTransmitApduBasicChannel: No UICC");
+                         request.result = new IccIoResult(0x6F, 0, (byte[]) null);
+                         notifyRequester(request);
++                    } else if (!iccArgument.isAllowedOnEuicc
++                            && isEuiccOrUnknown(getPhoneFromRequest(request), uiccPort)) {
++                        loge(ISDR_ACCESS_DENIED_MESSAGE);
++                        request.result = new SecurityException(ISDR_ACCESS_DENIED_MESSAGE);
++                        notifyRequester(request);
+                     } else {
+                         onCompleted = obtainMessage(EVENT_TRANSMIT_APDU_BASIC_CHANNEL_DONE,
+                                 request);
+@@ -6016,8 +6038,12 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+             @NonNull Phone phone, @NonNull IccLogicalChannelRequest channelRequest) {
+         if (channelRequest.aid == null) channelRequest.aid = AID_DEFAULT;
+         enforceAidAccess(phone, channelRequest.aid, channelRequest.callingPackage, false);
++        final int callingUid = Binder.getCallingUid();
+         final long identity = Binder.clearCallingIdentity();
+         try {
++            if (isOpenChannelAidRestricted(channelRequest.aid)) {
++                enforceLpaAccessForIsdr(channelRequest.callingPackage, callingUid);
++            }
+ 
+             IccOpenLogicalChannelResponse response = (IccOpenLogicalChannelResponse) sendRequest(
+                     CMD_OPEN_CHANNEL, channelRequest, phone, null /* workSource */);
+@@ -6131,16 +6157,23 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+             if (data == null) data = AID_DEFAULT;
+             enforceAidAccess(phone, data, callingPackage, true);
+         }
++        final int callingUid = Binder.getCallingUid();
+         final long identity = Binder.clearCallingIdentity();
+         try {
++            boolean isAllowedOnEuicc = enforceIsdrSelectAndCheckEuiccAllowed(cla, command, p1, p3,
++                    data, callingPackage, callingUid);
+ 
+             if (channel <= 0 || channel >= 256) {
+                 return "6881";  // STATUS_CHANNEL_NOT_SUPPORTED
+             }
+ 
+-            IccIoResult response = (IccIoResult) sendRequest(CMD_TRANSMIT_APDU_LOGICAL_CHANNEL,
+-                    new IccAPDUArgument(channel, cla, command, p1, p2, p3, data), phone,
+-                    null /* workSource */);
++            Object result = sendRequest(CMD_TRANSMIT_APDU_LOGICAL_CHANNEL,
++                    new IccAPDUArgument(channel, cla, command, p1, p2, p3, data,
++                            isAllowedOnEuicc), phone, null /* workSource */);
++            if (result instanceof SecurityException) {
++                throw (SecurityException) result;
++            }
++            IccIoResult response = (IccIoResult) result;
+             if (DBG) log("iccTransmitApduLogicalChannelWithPermission: " + response);
+ 
+             // Append the returned status code to the end of the response payload.
+@@ -6209,12 +6242,19 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+             if (data == null) data = AID_DEFAULT;
+             enforceAidAccess(phone, data, callingPackage, true);
+         }
++        final int callingUid = Binder.getCallingUid();
+         final long identity = Binder.clearCallingIdentity();
+         try {
++            boolean isAllowedOnEuicc = enforceIsdrSelectAndCheckEuiccAllowed(cla, command, p1, p3,
++                    data, callingPackage, callingUid);
+ 
+-            IccIoResult response = (IccIoResult) sendRequest(CMD_TRANSMIT_APDU_BASIC_CHANNEL,
+-                    new IccAPDUArgument(0, cla, command, p1, p2, p3, data), phone,
+-                    null /* workSource */);
++            Object result = sendRequest(CMD_TRANSMIT_APDU_BASIC_CHANNEL,
++                    new IccAPDUArgument(0, cla, command, p1, p2, p3, data,
++                            isAllowedOnEuicc), phone, null /* workSource */);
++            if (result instanceof SecurityException) {
++                throw (SecurityException) result;
++            }
++            IccIoResult response = (IccIoResult) result;
+             if (DBG) log("iccTransmitApduBasicChannelWithPermission: " + response);
+ 
+             // Append the returned status code to the end of the response payload.
+@@ -16223,6 +16263,136 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
+                 && TextUtils.equals(callingPackage, bestComponent.packageName);
+     }
+ 
++    private static boolean isCallerLpa(@Nullable String callingPackage, int callingUid,
++            @NonNull ComponentInfo lpa, @NonNull PackageManager pm) {
++        if (callingPackage != null) {
++            return TextUtils.equals(callingPackage, lpa.packageName);
++        }
++        String[] packages = pm.getPackagesForUid(callingUid);
++        return packages != null && Arrays.asList(packages).contains(lpa.packageName);
++    }
++
++    private boolean isCallerLpa(@Nullable String callingPackage, int callingUid) {
++        PackageManager pm = getDefaultPhone().getContext().getPackageManager();
++        ComponentInfo lpa = EuiccConnector.findBestComponent(pm);
++        return lpa != null && isCallerLpa(callingPackage, callingUid, lpa, pm);
++    }
++
++    private void enforceLpaAccessForIsdr(@Nullable String callingPackage, int callingUid) {
++        PackageManager pm = getDefaultPhone().getContext().getPackageManager();
++        ComponentInfo lpa = EuiccConnector.findBestComponent(pm);
++        if (lpa == null) {
++            loge("LPA component not found.");
++            throw new SecurityException("LPA component not found.");
++        }
++        if (!isCallerLpa(callingPackage, callingUid, lpa, pm)) {
++            loge(ISDR_ACCESS_DENIED_MESSAGE);
++            throw new SecurityException(ISDR_ACCESS_DENIED_MESSAGE);
++        }
++    }
++
++    /**
++     * Checks a command that is about to be sent to the card.
++     *
++     * @return whether the command can be sent to an eUICC, where a SELECT without an AID can select
++     *         the ISD-R
++     * @throws SecurityException if the command selects the ISD-R and the caller is not the LPA
++     */
++    private boolean enforceIsdrSelectAndCheckEuiccAllowed(int cla, int command, int p1, int p3,
++            @Nullable String data, @Nullable String callingPackage, int callingUid) {
++        if ((command & 0xFF) != SELECT_COMMAND || (p1 & 0xFF) != SELECT_P1) {
++            return true;
++        }
++        if (isSelectTargetingIsdr(p3, data)) {
++            enforceLpaAccessForIsdr(callingPackage, callingUid);
++            return true;
++        }
++        if (isEmptyIsoSelect(cla, p3, data)) {
++            return isCallerLpa(callingPackage, callingUid);
++        }
++        return true;
++    }
++
++    /**
++     * Whether the data of a SELECT by AID is the ISD-R or a part of it. The AID starts at the first
++     * byte, or after two length bytes when p3 is 0. Data that cannot be parsed counts as the ISD-R.
++     */
++    private static boolean isSelectTargetingIsdr(int p3, @Nullable String data) {
++        if (TextUtils.isEmpty(data)) {
++            return false;
++        }
++        byte[] bytes = parseStrictHexBytes(data);
++        if (bytes == null || isAidBytesTargetingIsdr(bytes, 0, bytes.length)) {
++            return true;
++        }
++        int length = p3 & 0xFF;
++        if (length > 0) {
++            return isAidBytesTargetingIsdr(bytes, 0, Math.min(bytes.length, length));
++        }
++        if (bytes.length <= 2) {
++            return false;
++        }
++        int extendedLength = ((bytes[0] & 0xFF) << 8) | (bytes[1] & 0xFF);
++        return extendedLength > 0 && isAidBytesTargetingIsdr(bytes, 2,
++                Math.min(bytes.length - 2, extendedLength));
++    }
++
++    /** Whether a SELECT by AID with an interindustry class byte has no AID. */
++    private static boolean isEmptyIsoSelect(int cla, int p3, @Nullable String data) {
++        if ((cla & 0x80) != 0) {
++            return false;
++        }
++        if (p3 < 0 || TextUtils.isEmpty(data)) {
++            return true;
++        }
++        byte[] bytes = parseStrictHexBytes(data);
++        if (bytes == null) {
++            return true;
++        }
++        if ((p3 & 0xFF) != 0) {
++            return false;
++        }
++        return bytes.length <= 2 || (bytes[0] == 0 && bytes[1] == 0);
++    }
++
++    private static boolean isOpenChannelAidRestricted(@Nullable String aid) {
++        if (TextUtils.isEmpty(aid)) {
++            return false;
++        }
++        byte[] bytes = parseStrictHexBytes(aid);
++        return bytes == null || isAidBytesTargetingIsdr(bytes, 0, bytes.length);
++    }
++
++    /** Whether the bytes are the AID of the ISD-R, a prefix of it, or start with it. */
++    private static boolean isAidBytesTargetingIsdr(byte[] bytes, int offset, int length) {
++        if (length <= 0) {
++            return false;
++        }
++        int compared = Math.min(length, ISDR_AID_BYTES.length);
++        return Arrays.equals(bytes, offset, offset + compared, ISDR_AID_BYTES, 0, compared);
++    }
++
++    @Nullable
++    private static byte[] parseStrictHexBytes(String hex) {
++        if ((hex.length() & 1) != 0) {
++            return null;
++        }
++        try {
++            return IccUtils.hexStringToBytes(hex);
++        } catch (RuntimeException e) {
++            return null;
++        }
++    }
++
++    private boolean isEuiccOrUnknown(@Nullable Phone phone, UiccPort uiccPort) {
++        if (phone == null) {
++            return true;
++        }
++        UiccSlot slot = UiccController.getInstance().getUiccSlotForPhone(phone.getPhoneId());
++        return slot == null || slot.isEuicc() || uiccPort instanceof EuiccPort
++                || phone.getUiccCard() instanceof EuiccCard;
++    }
++
+     /**
+      * Verifies whether the specified {@link Phone} corresponds to an eUICC port that is currently
+      * in unprovisioned or platform management mode (i.e. no active telecom profile ISD-P is
+diff --git a/tests/src/com/android/phone/PhoneInterfaceManagerTest.java b/tests/src/com/android/phone/PhoneInterfaceManagerTest.java
+index ae4672593dfbdb2a67c742325b9d1ee71a15b1b3..c3614698bfd21e2aa9ec5ffeddef56cf8a866697 100644
+--- a/tests/src/com/android/phone/PhoneInterfaceManagerTest.java
++++ b/tests/src/com/android/phone/PhoneInterfaceManagerTest.java
+@@ -2776,6 +2776,114 @@ public class PhoneInterfaceManagerTest extends TelephonyTestBase {
+                 });
+     }
+ 
++    @Test
++    public void testSelectPartOfIsdr_notLpa_throwsSecurityException() throws Throwable {
++        mockLpaPackage("com.android.lpa");
++        mockTransmitApduLogicalChannel(0x90, 0x00, null);
++        mockTransmitApduBasicChannel(0x90, 0x00, null);
++
++        String extendedLengthIsdr = "0010" + ISDR_AID;
++        String[] data = {"A000000559", ISDR_AID + "01", extendedLengthIsdr, "A00", "XX"};
++        for (String select : data) {
++            runWithLooper(
++                    () -> {
++                        assertThrows(
++                                SecurityException.class,
++                                () ->
++                                        mPhoneInterfaceManager.iccTransmitApduLogicalChannel(
++                                                1, "com.android.not.lpa", 1, 0, 0xA4, 0x04, 0, 0,
++                                                select));
++                        assertThrows(
++                                SecurityException.class,
++                                () ->
++                                        mPhoneInterfaceManager.iccTransmitApduBasicChannel(
++                                                1, "com.android.not.lpa", 0, 0xA4, 0x04, 0, 0,
++                                                select));
++                    });
++        }
++
++        // Only the first p3 bytes of the data are sent
++        runWithLooper(
++                () -> {
++                    assertThrows(
++                            SecurityException.class,
++                            () ->
++                                    mPhoneInterfaceManager.iccTransmitApduLogicalChannel(
++                                            1, "com.android.not.lpa", 1, 0, 0xA4, 0x04, 0, 5,
++                                            "A000000559AABB"));
++                    assertThrows(
++                            SecurityException.class,
++                            () ->
++                                    mPhoneInterfaceManager.iccTransmitApduBasicChannel(
++                                            1, "com.android.not.lpa", 0, 0xA4, 0x04, 0, 5,
++                                            "A000000559AABB"));
++                });
++    }
++
++    @Test
++    public void testOpenLogicalChannel_partOfIsdr_notLpa_throwsSecurityException()
++            throws Throwable {
++        mockLpaPackage("com.android.lpa");
++        mockOpenLogicalChannel(1, null, null);
++
++        IccLogicalChannelRequest request = new IccLogicalChannelRequest();
++        request.aid = "XX";
++        request.callingPackage = "com.android.not.lpa";
++        request.subId = 1;
++        runWithLooper(
++                () -> {
++                    assertThrows(
++                            SecurityException.class,
++                            () -> mPhoneInterfaceManager.iccOpenLogicalChannel(request));
++                });
++    }
++
++    @Test
++    public void testEmptySelect_onEuicc_onlyLpa() throws Throwable {
++        mockLpaPackage("com.android.lpa");
++        mockTransmitApduLogicalChannel(0x90, 0x00, null);
++        mockTransmitApduBasicChannel(0x90, 0x00, null);
++        UiccSlot slot = mock(UiccSlot.class);
++        doReturn(slot).when(mUiccController).getUiccSlotForPhone(anyInt());
++        IccCard iccCard = mock(IccCard.class);
++        doReturn(iccCard).when(mPhone).getIccCard();
++
++        doReturn(true).when(slot).isEuicc();
++        runWithLooper(
++                () -> {
++                    assertThrows(
++                            SecurityException.class,
++                            () ->
++                                    mPhoneInterfaceManager.iccTransmitApduBasicChannel(
++                                            1, "com.android.not.lpa", 0, 0xA4, 0x04, 0, 0, ""));
++                    assertEquals("9000", mPhoneInterfaceManager.iccTransmitApduBasicChannel(
++                            1, "com.android.lpa", 0, 0xA4, 0x04, 0, 0, ""));
++                });
++
++        doReturn(false).when(slot).isEuicc();
++        runWithLooper(
++                () -> {
++                    assertEquals("9000", mPhoneInterfaceManager.iccTransmitApduBasicChannel(
++                            1, "com.android.not.lpa", 0, 0xA4, 0x04, 0, 0, ""));
++                });
++
++        // A slot that is not known counts as an eUICC.
++        doReturn(null).when(mUiccController).getUiccSlotForPhone(anyInt());
++        runWithLooper(
++                () -> {
++                    assertThrows(
++                            SecurityException.class,
++                            () ->
++                                    mPhoneInterfaceManager.iccTransmitApduBasicChannel(
++                                            1, "com.android.not.lpa", 0, 0xA4, 0x04, 0, 0, ""));
++                    assertThrows(
++                            SecurityException.class,
++                            () ->
++                                    mPhoneInterfaceManager.iccTransmitApduLogicalChannel(
++                                            1, "com.android.not.lpa", 1, 0, 0xA4, 0x04, 0, 0, ""));
++                });
++    }
++
+     @Test
+     @EnableFlags(Flags.FLAG_RADIO_POWER_RACE_FIX)
+     public void testSetRadioPowerForReason_bridgesToMainThreadHandler() {
+@@ -3408,6 +3516,8 @@ public class PhoneInterfaceManagerTest extends TelephonyTestBase {
+     private void runTransmitBasicDefaultAidTest(int command, @Nullable String aid)
+             throws Throwable {
+         mockTransmitApduBasicChannel(0x90, 0x00, null);
++        // Any app can select the default application only on a card that is not an eUICC.
++        doReturn(mock(UiccSlot.class)).when(mUiccController).getUiccSlotForPhone(anyInt());
+         runWithLooper(
+                 () -> {
+                     String response =
+@@ -3420,6 +3530,8 @@ public class PhoneInterfaceManagerTest extends TelephonyTestBase {
+     private void runTransmitLogicalDefaultAidTest(int command, @Nullable String aid)
+             throws Throwable {
+         mockTransmitApduLogicalChannel(0x90, 0x00, null);
++        // Any app can select the default application only on a card that is not an eUICC.
++        doReturn(mock(UiccSlot.class)).when(mUiccController).getUiccSlotForPhone(anyInt());
+         runWithLooper(
+                 () -> {
+                     String response =

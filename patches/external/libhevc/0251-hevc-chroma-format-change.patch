@@ -1,0 +1,89 @@
+diff --git a/decoder/ihevcd_api.c b/decoder/ihevcd_api.c
+index cc36543e50bcfe84f0a753ab3d1931bb993a0144..ab88aa04e5b3d44ea89affe8edef9c3269999b1d 100644
+--- a/decoder/ihevcd_api.c
++++ b/decoder/ihevcd_api.c
+@@ -1058,6 +1058,7 @@ WORD32 ihevcd_init(codec_t *ps_codec)
+ 
+     ps_codec->u4_allocate_dynamic_done = 0;
+     ps_codec->i4_num_disp_bufs = 1;
++    ps_codec->i4_chroma_format_idc = CHROMA_FMT_IDC_YUV420;
+     ps_codec->i4_flush_mode = 0;
+ 
+     ps_codec->i4_ht = ps_codec->i4_disp_ht = 0;
+diff --git a/decoder/ihevcd_parse_headers.c b/decoder/ihevcd_parse_headers.c
+index efb18fdbb931eec220b4df955b1ceacad7a055bd..2fdfa13ce455c5ee6fa030b75d0ff781b463ffdb 100644
+--- a/decoder/ihevcd_parse_headers.c
++++ b/decoder/ihevcd_parse_headers.c
+@@ -1746,7 +1746,7 @@ IHEVCD_ERROR_T ihevcd_parse_sps(codec_t *ps_codec)
+ 
+     /* Check if sps_max_dec_pic_buffering or sps_max_num_reorder_pics
+        has changed */
+-    if(0 != ps_codec->u4_allocate_dynamic_done)
++    if(1 == ps_codec->i4_sps_done)
+     {
+         sps_t *ps_sps_old = ps_codec->s_parse.ps_sps;
+         if(ps_sps_old->ai1_sps_max_dec_pic_buffering[ps_sps_old->i1_sps_max_sub_layers - 1] !=
+@@ -1962,7 +1962,7 @@ IHEVCD_ERROR_T ihevcd_parse_sps(codec_t *ps_codec)
+                                           ps_sps->i1_sps_max_sub_layers - 1);
+         RETURN_IF((ret != (IHEVCD_ERROR_T)IHEVCD_SUCCESS), ret);
+ 
+-        if (0 != ps_codec->u4_allocate_dynamic_done) {
++        if (1 == ps_codec->i4_sps_done) {
+ 
+             vui_t *ps_vui = &ps_sps->s_vui_parameters;
+             sps_t *ps_sps_old = ps_codec->s_parse.ps_sps;
+@@ -2096,7 +2096,7 @@ IHEVCD_ERROR_T ihevcd_parse_sps(codec_t *ps_codec)
+         ps_sps->i2_pic_ht_in_min_cb = numerator  /
+                         (1 << ps_sps->i1_log2_min_coding_block_size);
+     }
+-    if((0 != ps_codec->u4_allocate_dynamic_done) &&
++    if((1 == ps_codec->i4_sps_done) &&
+                     ((ps_codec->i4_wd != ps_sps->i2_pic_width_in_luma_samples) ||
+                     (ps_codec->i4_ht != ps_sps->i2_pic_height_in_luma_samples)))
+     {
+@@ -2176,20 +2176,27 @@ IHEVCD_ERROR_T ihevcd_parse_sps(codec_t *ps_codec)
+                 return IHEVCD_INVALID_PARAMETER;
+         }
+ 
+-        if((0 != ps_codec->u4_allocate_dynamic_done) &&
++        if((1 == ps_codec->i4_sps_done) &&
+                             ((ps_codec->i4_disp_wd != disp_wd) ||
+-                            (ps_codec->i4_disp_ht != disp_ht)))
++                            (ps_codec->i4_disp_ht != disp_ht) ||
++                            (ps_codec->i4_chroma_format_idc != ps_sps->i1_chroma_format_idc)))
+         {
+             if(0 == ps_codec->i4_first_pic_done)
+             {
+                 return IHEVCD_INVALID_PARAMETER;
+             }
++            /* The buffers are sized for the chroma format of the first SPS */
++            if(ps_codec->i4_chroma_format_idc != ps_sps->i1_chroma_format_idc)
++            {
++                return (IHEVCD_ERROR_T)IHEVCD_UNSUPPORTED_CHROMA_FMT_IDC;
++            }
+             ps_codec->i4_reset_flag = 1;
+             return (IHEVCD_ERROR_T)IVD_RES_CHANGED;
+         }
+ 
+         ps_codec->i4_disp_wd = disp_wd;
+         ps_codec->i4_disp_ht = disp_ht;
++        ps_codec->i4_chroma_format_idc = ps_sps->i1_chroma_format_idc;
+ 
+ 
+         ps_codec->i4_wd = ps_sps->i2_pic_width_in_luma_samples;
+diff --git a/decoder/ihevcd_structs.h b/decoder/ihevcd_structs.h
+index e2530927de85c71eaac834af60147d4d495ceb9a..8b4689916612566e78a4f46560ec39edf079c9f2 100644
+--- a/decoder/ihevcd_structs.h
++++ b/decoder/ihevcd_structs.h
+@@ -1817,6 +1817,11 @@ struct _codec_t
+      */
+     IV_PICTURE_CODING_TYPE_T e_dec_pic_type;
+ 
++    /**
++     * Chroma format of the active SPS
++     */
++    WORD32 i4_chroma_format_idc;
++
+     /**
+      * Flag to signal if a frame was decoded in this call
+      */

@@ -1,0 +1,67 @@
+diff --git a/src/com/android/settings/qstile/QSTileLongPressGatewayActivity.kt b/src/com/android/settings/qstile/QSTileLongPressGatewayActivity.kt
+index 16bacfe7e419b919305a00ae7b1050265d546109..e510566cc6d1ff22aa11d71481a5f4be37b3b534 100644
+--- a/src/com/android/settings/qstile/QSTileLongPressGatewayActivity.kt
++++ b/src/com/android/settings/qstile/QSTileLongPressGatewayActivity.kt
+@@ -47,6 +47,11 @@ class QSTileLongPressGatewayActivity : AppCompatActivity() {
+         // Get the component name of the tile that was long-pressed.
+         val tileComponent = intent.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)
+ 
++        if (tileComponent?.packageName != packageName) {
++            finish()
++            return
++        }
++
+         // Add more tiles here to launch specific activities. Otherwise, we will launch the
+         // Developer Options page by default for tiles in the same package.
+         when (tileComponent?.className) {
+@@ -95,12 +100,10 @@ class QSTileLongPressGatewayActivity : AppCompatActivity() {
+             }
+         }
+ 
+-        if (tileComponent?.packageName == packageName) {
+-            // Default to launching Developer Options for other tiles in the package.
+-            val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+-            startActivity(intent)
+-        }
++        // Default to launching Developer Options for other tiles in the package.
++        val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
++        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
++        startActivity(intent)
+         finish()
+     }
+ }
+diff --git a/tests/robotests/src/com/android/settings/qstile/QSTileLongPressGatewayActivityTest.kt b/tests/robotests/src/com/android/settings/qstile/QSTileLongPressGatewayActivityTest.kt
+index c0cf24379e859aefce718e41a6c8a232d6b27b11..a5a4541e7cb6a40a517b3c9fc78dc1a160484a3d 100644
+--- a/tests/robotests/src/com/android/settings/qstile/QSTileLongPressGatewayActivityTest.kt
++++ b/tests/robotests/src/com/android/settings/qstile/QSTileLongPressGatewayActivityTest.kt
+@@ -235,6 +235,29 @@ class QSTileLongPressGatewayActivityTest {
+         assertThat(activity.isFinishing).isTrue()
+     }
+ 
++    @Test
++    fun onCreate_withKnownTileClassInOtherPackage_doesNothing() {
++        val intent =
++            Intent().apply {
++                putExtra(
++                    Intent.EXTRA_COMPONENT_NAME,
++                    ComponentName(
++                        "com.example.other",
++                        AdbWirelessDebuggingDevelopmentTile::class.java.name,
++                    ),
++                )
++            }
++
++        val activity =
++            Robolectric.buildActivity(QSTileLongPressGatewayActivity::class.java, intent)
++                .create()
++                .get()
++
++        val shadowApp = shadowOf(RuntimeEnvironment.getApplication())
++        assertThat(shadowApp.nextStartedActivity).isNull()
++        assertThat(activity.isFinishing).isTrue()
++    }
++
+     @Test
+     fun onCreate_withNullTileComponent_doesNothing() {
+         val intent = Intent() // No component extra

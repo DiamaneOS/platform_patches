@@ -1,0 +1,85 @@
+diff --git a/src/com/android/server/telecom/TelecomServiceImpl.java b/src/com/android/server/telecom/TelecomServiceImpl.java
+index 9bf092a74a4216901cdc3a00052476fb11b924ea..4cfc72e34e03e238c4eceaa835200252d5f3fc0e 100644
+--- a/src/com/android/server/telecom/TelecomServiceImpl.java
++++ b/src/com/android/server/telecom/TelecomServiceImpl.java
+@@ -260,6 +260,7 @@ public class TelecomServiceImpl {
+                 // enforce permissions and arguments
+                 enforcePermission(android.Manifest.permission.MANAGE_OWN_CALLS);
+                 enforceUserHandleMatchesCaller(handle);
++                enforceCallingUserIsCurrentOrProfile();
+                 enforcePhoneAccountIsNotManaged(handle);// only allow self-managed packages (temp.)
+                 enforcePhoneAccountIsRegisteredEnabled(handle, handle.getUserHandle());
+                 enforceCallingPackage(callingPackage, "addCall");
+@@ -2083,6 +2084,9 @@ public class TelecomServiceImpl {
+                     Binder.getCallingUid(), ApiStats.RESULT_PERMISSION);
+             try {
+                 Log.startSession("TSI.aNIC", Log.getPackageAbbreviation(callingPackage));
++                if (phoneAccountHandle != null && phoneAccountHandle.getComponentName() != null) {
++                    enforceCallingUserIsCurrentOrProfile();
++                }
+                 synchronized (mLock) {
+                     Log.i(this, "Adding new incoming call with phoneAccountHandle %s",
+                             phoneAccountHandle);
+@@ -2170,6 +2174,9 @@ public class TelecomServiceImpl {
+                     Binder.getCallingUid(), ApiStats.RESULT_PERMISSION);
+             try {
+                 Log.startSession("TSI.aNIC", Log.getPackageAbbreviation(callingPackage));
++                if (phoneAccountHandle != null && phoneAccountHandle.getComponentName() != null) {
++                    enforceCallingUserIsCurrentOrProfile();
++                }
+                 synchronized (mLock) {
+                     Log.i(this, "Adding new incoming conference with phoneAccountHandle %s",
+                             phoneAccountHandle);
+@@ -4227,6 +4234,21 @@ public class TelecomServiceImpl {
+         }
+     }
+ 
++    /**
++     * Callers of a user outside of the profile group of the current user need
++     * INTERACT_ACROSS_USERS.
++     */
++    private void enforceCallingUserIsCurrentOrProfile() {
++        UserHandle callingUser = Binder.getCallingUserHandle();
++        UserHandle currentUser;
++        synchronized (mLock) {
++            currentUser = mCallsManager.getCurrentUserHandle();
++        }
++        if (!CallsManager.isSameUserOrProfileGroup(mContext, callingUser, currentUser)) {
++            enforceInAppCrossUserPermission();
++        }
++    }
++
+     private void enforceInAppCrossUserPermission() {
+         mContext.enforceCallingOrSelfPermission(
+                 android.Manifest.permission.INTERACT_ACROSS_USERS, "Must be system or have"
+diff --git a/tests/src/com/android/server/telecom/tests/TelecomServiceImplTest.java b/tests/src/com/android/server/telecom/tests/TelecomServiceImplTest.java
+index b83f32ce22fee5b2fac570143ea8969c67227572..9a3c024ac5865606ac2605bed79c1b58569ad4bc 100644
+--- a/tests/src/com/android/server/telecom/tests/TelecomServiceImplTest.java
++++ b/tests/src/com/android/server/telecom/tests/TelecomServiceImplTest.java
+@@ -1594,6 +1594,26 @@ public class TelecomServiceImplTest extends TelecomTestCase {
+         verify(mCallIntentProcessor, never()).processIncomingCallIntent(any(Intent.class));
+     }
+ 
++    @SmallTest
++    @Test
++    public void testAddNewIncomingCall_callerOutsideCurrentProfileGroup() throws Exception {
++        PhoneAccount phoneAccount = makePhoneAccount(TEL_PA_HANDLE_CURRENT).build();
++        phoneAccount.setIsEnabled(true);
++        doReturn(phoneAccount).when(mFakePhoneAccountRegistrar).getPhoneAccount(
++                eq(TEL_PA_HANDLE_CURRENT), any(UserHandle.class));
++        doNothing().when(mAppOpsManager).checkPackage(anyInt(), anyString());
++        when(mFakeCallsManager.getCurrentUserHandle()).thenReturn(UserHandle.of(99));
++        doThrow(new SecurityException()).when(mContext).enforceCallingOrSelfPermission(
++                eq(android.Manifest.permission.INTERACT_ACROSS_USERS), anyString());
++
++        assertThrows(SecurityException.class, () -> mTSIBinder.addNewIncomingCall(
++                TEL_PA_HANDLE_CURRENT, createSampleExtras(), CALLING_PACKAGE));
++        assertThrows(SecurityException.class, () -> mTSIBinder.addNewIncomingConference(
++                TEL_PA_HANDLE_CURRENT, createSampleExtras(), CALLING_PACKAGE));
++
++        verify(mCallIntentProcessor, never()).processIncomingCallIntent(any(Intent.class));
++    }
++
+     @SmallTest
+     @Test
+     public void testAddNewUnknownCall() throws Exception {

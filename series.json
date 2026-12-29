@@ -6519,6 +6519,2334 @@
       },
       "test": "A deflate DNG with one strip whose rows per strip exceed the image length, and whose stream inflates to more than the visible rows but less than the full strip, fails to decode (bad format). Normal deflate DNGs and full height edge strips still decode",
       "drop_when": "upstream dng_read_image::ReadTile stops when the full size retry for a clipped deflate strip does not return the full size"
+    },
+    {
+      "id": "0169",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0169-parcel-cookies-copy.patch",
+      "sha256": "b1ff98779f41421f6af8ae2867d128f7580a1053e9723f7097484159ef26966a",
+      "title": "Copy the class cookies when a parcel adopts them",
+      "kind": "fix",
+      "files": {
+        "core/java/android/os/Parcel.java": [
+          "100644 1a87ba2307544f3a0b33de3e36c42a1eb05d5d4a",
+          "100644 73f2326740feb517da824cc8f4852d0de67c5309"
+        ],
+        "core/tests/coretests/src/android/os/ParcelTest.java": [
+          "100644 572a08eae0c0e90cacaff34ad8180a0f29d46fa9",
+          "100644 31a6c9238b3d5fd740472d8e01d05ed49385bee0"
+        ]
+      },
+      "test": "ParcelTest passes and notifications with actions work",
+      "drop_when": "upstream Parcel.adoptClassCookies copies the map"
+    },
+    {
+      "id": "0170",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0170-broadcast-kill-dead-binder.patch",
+      "sha256": "f34b92a0ccffabc2a3a30b200dc020f0e8e15e673f5d581794156af7dbc46370",
+      "title": "Kill an app after a failed broadcast only if its binder is dead",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/am/BroadcastController.java": [
+          "100644 bc4726eb12e6c8ab0cd33925b7f21b7931ba5e9d",
+          "100644 1c9c9a7391c9c58135c133e495fa9568a9c2bd5b"
+        ],
+        "services/core/java/com/android/server/am/BroadcastQueue.java": [
+          "100644 1f4650eb61be11b5b1f8acdb65aa1bd3960f6581",
+          "100644 aa967ad7d9665681b8c5bf14a6416470f7c473f4"
+        ],
+        "services/core/java/com/android/server/am/BroadcastQueueImpl.java": [
+          "100644 61180289b7c0ddbb088ff28e9cacf06f9717546b",
+          "100644 0ff55f20223568e4495066bb814bb0d7f6b0efeb"
+        ],
+        "services/tests/mockingservicestests/src/com/android/server/am/BroadcastQueueTest.java": [
+          "100644 644874149cd08d9e559b777ac2c8241f99be3fcb",
+          "100644 f647484ce6e04573059911146b9bae02708f4bfe"
+        ]
+      },
+      "test": "FrameworksMockingServicesTests BroadcastQueueTest: a failed broadcast to a live app does not kill it",
+      "drop_when": "upstream BroadcastQueueImpl checks that the binder is dead before it kills the app"
+    },
+    {
+      "id": "0171",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0171-bal-real-caller-window-rules.patch",
+      "sha256": "17e749815ae64c823aa6765fc0689cbc3c937f3e7788a0309817dda2cd786dd6",
+      "title": "Decide on the sender of a PendingIntent with the background start window rules",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/am/PendingIntentRecord.java": [
+          "100644 0c89498993672c3ea3f9d4047df45e4946b5ec62",
+          "100644 74c75820a773862059a4030345c2b6eb1c0d8096"
+        ],
+        "services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java": [
+          "100644 1efa6e4cbf6e7128468d0ab8a2c11f681467ed0f",
+          "100644 94e6ed7f002c68f8cf7988f93d3d724c48c15d4a"
+        ],
+        "services/core/java/com/android/server/wm/ActivityTaskManagerService.java": [
+          "100644 832a37f41da7f7eac61e0c211338819946227026",
+          "100644 ed5d42570819a469e4b1ae7ae41be732b9d4ca46"
+        ],
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 c6dbee408697ddf13fea3236928c17093364f43b",
+          "100644 06c2356aef5ab24cd75fbefa18691d2c627fbeb8"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java": [
+          "100644 992c154bc55348fc75a970e6798f76fb909ac187",
+          "100644 2d5ea557754a16b42733e27565f245b3e304d633"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/WindowStateTests.java": [
+          "100644 0816a122a6126019f91f2ce66966e7f89bc82993",
+          "100644 90fc34d2f07562224566e10ae6f2d8a5e0a7e62d"
+        ]
+      },
+      "test": "WmTests BackgroundActivityStartControllerExemptionTests and WindowStateTests: a sender with only an exempt window does not allow the start",
+      "drop_when": "upstream decides on the real caller with the background start window rules"
+    },
+    {
+      "id": "0172",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0172-bal-first-activity-process-state.patch",
+      "sha256": "71009eb0beeff9630d0b6664b04e0b775ee3bafeef4dc91867ccf0698922b7e4",
+      "title": "Check the state of the calling process for starts before the first activity",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 06c2356aef5ab24cd75fbefa18691d2c627fbeb8",
+          "100644 307cb78ff45f1b6463767e95787761c8ddabb117"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java": [
+          "100644 2d5ea557754a16b42733e27565f245b3e304d633",
+          "100644 945282224f7d15f651149b6ba048376738500cc2"
+        ]
+      },
+      "test": "WmTests BackgroundActivityStartControllerExemptionTests: only the state of the calling process counts before the first activity",
+      "drop_when": "upstream reads the process state instead of the uid state for this exemption"
+    },
+    {
+      "id": "0173",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0173-bal-system-opted-out-creator.patch",
+      "sha256": "6db95bd7796240e194b2496ec549989a89130dc86799a8d575ce29f2d0f350d2",
+      "title": "Let the system start PendingIntents it opted out of only when it opts in as the sender",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 307cb78ff45f1b6463767e95787761c8ddabb117",
+          "100644 a971197da438cf57958a0d3bd0b7a828cb513255"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java": [
+          "100644 dc276613d285d14b2c26584a5b62eb8f66ed7b3f",
+          "100644 bf66bf6e4c8b05f3bf4b2de180d5f646325cd379"
+        ]
+      },
+      "test": "WmTests BackgroundActivityStartControllerTests: a system PendingIntent that opted out starts only if the sender opts in",
+      "drop_when": "upstream BackgroundActivityStartController has the same rule for system creators"
+    },
+    {
+      "id": "0174",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0174-bal-grace-period-rate-limit.patch",
+      "sha256": "e06a2d97cfa21232e0e8b8b2cc99fc14d8b112e2d83637c3b6858e2fe1f107fd",
+      "title": "Limit how often a uid can start activities in the background grace period",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 a971197da438cf57958a0d3bd0b7a828cb513255",
+          "100644 fe81e919021b2ddeb7a3a16fb0733f5bc8c5163e"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java": [
+          "100644 bf66bf6e4c8b05f3bf4b2de180d5f646325cd379",
+          "100644 5c0bc35eb95662341c1834a4b63fbc1011f47233"
+        ]
+      },
+      "test": "WmTests BackgroundActivityStartControllerTests: repeated starts in the grace period are blocked after the limit",
+      "drop_when": "upstream limits starts in the grace period per uid"
+    },
+    {
+      "id": "0175",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0175-bal-defer-to-creator-mode.patch",
+      "sha256": "d303edecbdf6eedbf6cc7ab5857bc38c70fe48c5b49f0ae3b8fd839a6346c442",
+      "title": "Add a PendingIntent sender mode that leaves the start decision to the creator",
+      "kind": "fix",
+      "files": {
+        "core/java/android/app/ActivityOptions.java": [
+          "100644 add9545d341d0bb513219cf4d6cfc820c13d343f",
+          "100644 e89309666c8e7b328ded1be373fcab10205ce10e"
+        ],
+        "core/java/android/app/ComponentOptions.java": [
+          "100644 614ab6036b83466e66c6bedc234253ae9f764f81",
+          "100644 390a73f469556aa481a108bbff7373c5492b48d8"
+        ],
+        "services/core/java/com/android/server/am/PendingIntentRecord.java": [
+          "100644 74c75820a773862059a4030345c2b6eb1c0d8096",
+          "100644 d9acb7f95a874ec7b3fa89aeab5ae75f4757549e"
+        ],
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 fe81e919021b2ddeb7a3a16fb0733f5bc8c5163e",
+          "100644 7f044db2a27a91d0e8405017a67c44854f76c40d"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerTests.java": [
+          "100644 5c0bc35eb95662341c1834a4b63fbc1011f47233",
+          "100644 01f53dddf1aa946a08f5d5aafaa98b76a5852889"
+        ]
+      },
+      "test": "WmTests BackgroundActivityStartControllerTests: a sender with the new mode adds no privileges of its own",
+      "drop_when": "upstream ComponentOptions has the mode that defers to the creator"
+    },
+    {
+      "id": "0176",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0176-qs-tile-dialog-click-token.patch",
+      "sha256": "a36e5439c23a6380d6f78f8325403078ec8fd567e5a62035211d9b04ab69d3a9",
+      "title": "Tie a quick settings tile dialog to the click that opened it",
+      "kind": "fix",
+      "files": {
+        "core/java/android/service/quicksettings/TileService.java": [
+          "100644 b5e29e9fdc654bc8299e77d7e14fe90bc5bbb77d",
+          "100644 b3ddf93b11cdd822ff9be9761dcca9715e887b80"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CloseShadeRightAfterClickTestB339290820.kt": [
+          "100644 366a47716f5ce67f10a68e74d764b3f73c92ffa4",
+          "100644 6507f506324703c12cf5b36800d87ecef72f837c"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/qs/external/CustomTileTest.kt": [
+          "100644 3f6de6dc37f98128edc08974432351068211cd3c",
+          "100644 c4caebe8a860d2efca0d7ed18e31287efa7fee60"
+        ],
+        "packages/SystemUI/src/com/android/systemui/qs/external/CustomTile.java": [
+          "100644 e4c6b295cc2fc9e42f9c9f58e4bb308a98864a00",
+          "100644 83709c7261992db9445482e3ab77807a82ff296b"
+        ],
+        "packages/SystemUI/src/com/android/systemui/qs/external/CustomTileInterface.kt": [
+          "100644 9e023205c9fbe4e4509ca6aeedfe7949fe95e1b4",
+          "100644 ed7f3ae801de193e911e9bddeb1f30f0e7ff7f1d"
+        ],
+        "packages/SystemUI/src/com/android/systemui/qs/external/TileServices.java": [
+          "100644 35768913f1c6efe41bede6a1506618478a6c4c34",
+          "100644 0fa8fb7f9b436285cbf3c777ff68c79d1511fdf4"
+        ],
+        "packages/SystemUI/src/com/android/systemui/qs/tiles/impl/custom/domain/interactor/CustomTileServiceInteractor.kt": [
+          "100644 56fd325fe6d265406a8ca0f074333cb987d4fb01",
+          "100644 6c79a47998f52558b9531382803100f2d621be32"
+        ],
+        "packages/SystemUI/src/com/android/systemui/statusbar/phone/ActivityStarterInternalImpl.kt": [
+          "100644 6e2035a6cda36658f448d04186f2abd8e688562b",
+          "100644 e344be10e59932e28260a32422c54dc7519260e8"
+        ],
+        "packages/SystemUI/src/com/android/systemui/statusbar/phone/LegacyActivityStarterInternalImpl.kt": [
+          "100644 1da9f645eba8feab03ff109439a216d91d40d083",
+          "100644 7fdf011293332ba0239724580bbb5497759bec4c"
+        ],
+        "packages/SystemUI/tests/src/com/android/systemui/qs/external/TileServicesTest.java": [
+          "100644 2cfcbe93bb19e3395f7b8552f08051d36c52d1dd",
+          "100644 e64b74fc6af4a41b5b5ac1b132d6be404cc79c97"
+        ]
+      },
+      "test": "SystemUITests CustomTileTest and TileServicesTest: a tile dialog without a click shows nothing, after a tap it opens once",
+      "drop_when": "upstream TileService and CustomTile tie the dialog to the click"
+    },
+    {
+      "id": "0177",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0177-qs-tile-dialog-start-after-close.patch",
+      "sha256": "96dc03dd44378e3d3d9d50e72e1bcfeeba5f1d5a922011ee4d8ae29ae4338471",
+      "title": "Let an app start an activity right after its quick settings dialog closes",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/BackgroundActivityStartController.java": [
+          "100644 7f044db2a27a91d0e8405017a67c44854f76c40d",
+          "100644 d7338ccbd04ec7e189fa456385a1199696d23a48"
+        ],
+        "services/core/java/com/android/server/wm/MirrorActiveUids.java": [
+          "100644 8cee3a6f69747177a991ce571c4c50b2ded1092a",
+          "100644 4edea1f2f12f5e70b3af38a72f8128a1a3f8b2cc"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java": [
+          "100644 945282224f7d15f651149b6ba048376738500cc2",
+          "100644 f24b1162ed25861c01ea6a8154e1e37f39ed3b35"
+        ]
+      },
+      "test": "WmTests BackgroundActivityStartControllerExemptionTests. On a phone a tile app can open its activity from its dialog button",
+      "drop_when": "upstream MirrorActiveUids counts the closed tile dialog for the start"
+    },
+    {
+      "id": "0178",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0178-pip-process-activity-state.patch",
+      "sha256": "219e9fe597993681ee6bfd28dc6dc5ff8d261160b69e6ba9e2db8a20375d5145",
+      "title": "Update the process state when an activity enters or leaves picture-in-picture",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/wm/ActivityRecord.java": [
+          "100644 15690b65fed3b35861bae131c25e82ba46b54095",
+          "100644 84d032370465e29c9588afa0d079108b4053c069"
+        ],
+        "services/core/java/com/android/server/wm/RootWindowContainer.java": [
+          "100644 b99cc416c5e63ea44b5d076853539018b3a456c7",
+          "100644 782511d8c564704ea7df50d22de62f057631dfb0"
+        ],
+        "services/core/java/com/android/server/wm/Task.java": [
+          "100644 a3852fe64d774fe6d37d3b4c04c8e0a3ed5837d1",
+          "100644 e1f3a8cab924e84dba4e9bfeb9c025f5a3d17244"
+        ],
+        "services/core/java/com/android/server/wm/TaskFragment.java": [
+          "100644 4e10db08088d30ae37f1e0434e3547cf040e68f9",
+          "100644 7167fbc42f2d7ac928f48d7b296464f5ff2bc690"
+        ],
+        "services/tests/wmtests/src/com/android/server/wm/WindowProcessControllerTests.java": [
+          "100644 7521d458781e185f1041968e71e4462d3a71746f",
+          "100644 01ce7273bfde28419f7200a7efd2d780091b5de0"
+        ]
+      },
+      "test": "WmTests WindowProcessControllerTests: entering or leaving picture-in-picture updates the process state",
+      "drop_when": "upstream updates the process activity state on pinned mode changes"
+    },
+    {
+      "id": "0179",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0179-prompt-options-legacy-fingerprint.patch",
+      "sha256": "4d0d90b9a5cc528a725c41e10831fb69acb7169c5621834c1662b1772eb91800",
+      "title": "Check the internal prompt options also for the legacy fingerprint manager",
+      "kind": "fix",
+      "files": {
+        "core/java/android/hardware/biometrics/PromptInfo.java": [
+          "100644 ef0fa65c74336614fe04d66cd875c4d1ba0191ec",
+          "100644 40102bab9d2063ba67bea725a0739e077698eb11"
+        ],
+        "core/tests/coretests/src/android/hardware/biometrics/BiometricPromptTest.java": [
+          "100644 975ca001c1e392f05c51a3408e4d8a06b296148e",
+          "100644 807bf0f408e2c6a70ffb3b8461382140f0adfccb"
+        ]
+      },
+      "test": "FrameworksCoreTests BiometricPromptTest: internal options need the internal permission with the legacy fingerprint manager too",
+      "drop_when": "upstream PromptInfo covers the option in its internal permission check"
+    },
+    {
+      "id": "0180",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0180-notification-token-scope.patch",
+      "sha256": "d82c7bec7ab8b4458c4d2d6ecfe1b7385745f87208bb6011c2c88cf88ab53dd2",
+      "title": "Keep the notification token for the PendingIntents of the notification",
+      "kind": "fix",
+      "files": {
+        "core/java/android/app/Notification.java": [
+          "100644 0bbeafd320f9ca982887fabf44a35139e9e93929",
+          "100644 c8eb116d5faa7bada803d250e20263ae4df3e4db"
+        ],
+        "core/java/android/app/PendingIntent.java": [
+          "100644 b55b2c6e9a92d7445d0d9f0705b364cfd5e1f87d",
+          "100644 fc6a2d9db4f970d2fb877904444942e8bb29f7d5"
+        ],
+        "core/tests/coretests/src/android/app/NotificationTest.java": [
+          "100644 984432f3457207895e42b558019217e438b0639d",
+          "100644 b5534ae0ae16d52862270cc61495797a8c256064"
+        ],
+        "services/core/java/com/android/server/notification/NotificationManagerService.java": [
+          "100644 defb135a40cf539303993be83a8a3eb0e3234e7c",
+          "100644 01fd951a9609c8cbab878e2f07fc822c99125441"
+        ],
+        "services/tests/uiservicestests/src/com/android/server/notification/NotificationManagerServiceTest.java": [
+          "100644 37ad2b8eed17949bda0d0e1faf7190c6c8dd9c58",
+          "100644 881935e6eaf6b066d2728cfd9f10c2f95b5ad0fb"
+        ]
+      },
+      "test": "FrameworksCoreTests NotificationTest and FrameworksUiServicesTests NotificationManagerServiceTest: the token stays inside the notification. Needs the parcel cookie copy patch first",
+      "drop_when": "upstream Notification removes the token from the parcel and has no process wide token"
+    },
+    {
+      "id": "0181",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0181-full-screen-intent-activity-only.patch",
+      "sha256": "3b64d677fd74501732cfb364a501e88d91bdd85b5fa28d378f98514b3db9c5b4",
+      "title": "Give only activities the privileges of a full screen notification",
+      "kind": "fix",
+      "files": {
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarterTest.java": [
+          "100644 1c1d3b4a79cb27575cfbbcfe7fe029a473b93107",
+          "100644 70a24e6d47b36e56c565be903f13359447bfb581"
+        ],
+        "packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java": [
+          "100644 4ed86ebab699a4694041603fb83554a515015bde",
+          "100644 55cf91936a682ebcb99d28e91d979ad21faab1db"
+        ],
+        "packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarter.java": [
+          "100644 8e70211730bf8083057c842ac7df27e390d3fc15",
+          "100644 4750b10f81d409c69af20c181d83c78c8e92b886"
+        ]
+      },
+      "test": "SystemUITests StatusBarNotificationActivityStarterTest: a full screen broadcast or service gets no start privileges. An alarm or call still opens full screen",
+      "drop_when": "upstream StatusBarNotificationActivityStarter gives the privileges only to activities"
+    },
+    {
+      "id": "0182",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0182-power-double-tap-first-tap-state.patch",
+      "sha256": "9fe5fe84c71e943c533605623da10c78d5ed33b4701cfc902518e75832891a32",
+      "title": "Unlock for the power double tap only if the device was in use at the first tap",
+      "kind": "fix",
+      "files": {
+        "core/java/android/app/StatusBarManager.java": [
+          "100644 2dcdbadc9538132188908058b66c27a269e2a68c",
+          "100644 70d9c95a84b355449d57bead96e3a790c319d1ed"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractorTest.kt": [
+          "100644 feaad0693c99dce495c202887cf626ec88d4a0e7",
+          "100644 97d43335ac9647ec2ef6b92ddd1200b79837c533"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/FromAodTransitionInteractorTest.kt": [
+          "100644 e7f44f66ec664ceda3c780a57b02833cc35d7eb4",
+          "100644 06f7ed607c17c19c698bc1f7269745385a12f46e"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardOcclusionInteractorTest.kt": [
+          "100644 3c6ed1f50a0ca79d9f780ce540c7953a53266066",
+          "100644 32271505f333a5269a74fcc41509ac3327a52d83"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorTest.kt": [
+          "100644 2e4143a1e2435486ff2daff51b8710cb364d31b6",
+          "100644 cc6b8acc0ddc84283a70c0f33a44e15bd09c15c3"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/power/domain/interactor/PowerInteractorTest.kt": [
+          "100644 c697c06c9d15133f84079f9d33d8f5dcca3a11d7",
+          "100644 bb5196dbd44ce7f239d872d431161f89c7126c1c"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractorTest.kt": [
+          "100644 bf6559b9561d10224f42b6974f49868639b4fbc6",
+          "100644 c026c908928a27cd45bb724b4e80b847c369e77f"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/scene/domain/startable/SceneContainerStartableTest.kt": [
+          "100644 208b2f7870834368a6613297801abd9dbb0d0360",
+          "100644 9ba7848efb00555679ab95b5f7963381be9f162b"
+        ],
+        "packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/CommandQueueTest.java": [
+          "100644 170751c8d1fbe56756cbbf045ceefb5e43752baf",
+          "100644 cceb54b2f173da6aa90b3398d926cf96d34981e8"
+        ],
+        "packages/SystemUI/src/com/android/systemui/deviceentry/domain/interactor/DeviceUnlockedInteractor.kt": [
+          "100644 d60cc9f15e5cfa3e2a01d68c8e05b861adb291f2",
+          "100644 4927288942b1a9dc7bfd7de7d21891963a86184e"
+        ],
+        "packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractor.kt": [
+          "100644 66639e0bc72662ed970524182f89c7f32a8cb11c",
+          "100644 d054f88bde577a9b7475e719b9f2afe768f3cdae"
+        ],
+        "packages/SystemUI/src/com/android/systemui/power/data/repository/PowerRepository.kt": [
+          "100644 0f2552422b50d888dab7034e81815aa2eb280549",
+          "100644 8e70de4a588371ae84f1450580ea30d7ffa4103b"
+        ],
+        "packages/SystemUI/src/com/android/systemui/power/domain/interactor/PowerInteractor.kt": [
+          "100644 21c0c3ed61c246e8ea9f459aed76a5b854ed1ef3",
+          "100644 fd85e09486f0e5367f0462387ee2e503bd85bc34"
+        ],
+        "packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SharedSceneContainerStartableInteractor.kt": [
+          "100644 3b03101f0feb046235003014065bc1d122144abe",
+          "100644 ccebc6b70a4bfedd7db90dfd5ca78aa7e905210d"
+        ],
+        "packages/SystemUI/src/com/android/systemui/statusbar/CommandQueue.java": [
+          "100644 030963928e0c79919fa3ffedb1a52c8c98971730",
+          "100644 9711e47bf0008838c87658227415edada17c507c"
+        ],
+        "packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/WindowManagerLockscreenVisibilityInteractorKosmos.kt": [
+          "100644 d65a7ae3dc9f683dd250ddea9ff9f33c6983e8da",
+          "100644 f1aabe39c342af31fda8f5ca255827ec4b26f481"
+        ],
+        "packages/SystemUI/tests/utils/src/com/android/systemui/power/data/repository/FakePowerRepository.kt": [
+          "100644 025c8a4587372c39d5059958ce1a735ce8f7268d",
+          "100644 c2556dd50927f597ee315a232f9a244ec3dc2b70"
+        ],
+        "services/core/java/com/android/server/GestureLauncherService.java": [
+          "100644 16f69b097ac229e24737585fec682ace8dce42dc",
+          "100644 cff6e57617e4329b263fbab6b2fcb5fe36859a19"
+        ],
+        "services/tests/servicestests/src/com/android/server/GestureLauncherServiceTest.java": [
+          "100644 509b19f09018bfb6cf8afc36966ec18c3f3d6fd7",
+          "100644 2452f3b9d7d9b015add2eaae8287e37b111dc2fa"
+        ]
+      },
+      "test": "FrameworksServicesTests GestureLauncherServiceTest, SystemUITests PowerInteractorTest, DeviceUnlockedInteractorTest. On a phone a double tap from a locked screen that was off opens the secure camera, from an unlocked screen the normal one",
+      "drop_when": "upstream passes the state of the first tap to the unlock decision"
+    },
+    {
+      "id": "0183",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0183-pip-primary-action-start-mode.patch",
+      "sha256": "f3c4160634cd766eedba8615fd4586f15fb3d54d654af2102bbb4273da7b9f69",
+      "title": "Allow the start behind the primary picture-in-picture overlay action",
+      "kind": "fix",
+      "files": {
+        "libs/WindowManager/Shell/src/com/android/wm/shell/pip2/phone/PipOverlayMenuView.java": [
+          "100644 7b2ac6b0267ed8610367abd846217090a8fa1b04",
+          "100644 ad14c7a1b7dc685152adc588ae93069830898c29"
+        ]
+      },
+      "test": "On a phone the primary action on the picture-in-picture overlay still opens its activity",
+      "drop_when": "upstream PipOverlayMenuView sends the action with an explicit start mode"
+    },
+    {
+      "id": "0184",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0184-provider-access-for-uid.patch",
+      "sha256": "9a84a6b164f55695cf665ff4b350a3e2eb40acf23cd51550cf2beae7d9424c96",
+      "title": "Add a content provider access check for a given uid",
+      "kind": "fix",
+      "files": {
+        "core/java/android/app/ActivityManagerInternal.java": [
+          "100644 f00b47cfe13b091e88fdd034459cca6aef849f0b",
+          "100644 00aac9706577cb188562349df036511cba2b3e4a"
+        ],
+        "services/core/java/com/android/server/am/ActivityManagerService.java": [
+          "100644 f16fa17ee15eb0884e5777cb421f32f822f7cd6d",
+          "100644 e12188c274200be438e49bcd3a1432b0e5d62e62"
+        ],
+        "services/core/java/com/android/server/am/ContentProviderHelper.java": [
+          "100644 8ad407a77448fddca83d3769ae9d763becf0554e",
+          "100644 c677bfd5694466feec5da5f5bc6c05b55287db9b"
+        ],
+        "services/tests/mockingservicestests/src/com/android/server/am/ContentProviderHelperTest.java": [
+          "100644 2d22ffaf69541f1019813a2703e9a465deb6a326",
+          "100644 dac09084c645a9a6a1b18b1663717d017ba4dba2"
+        ]
+      },
+      "test": "FrameworksMockingServicesTests ContentProviderHelperTest: a uid gets access to an exported provider and none to a private one or one of another user",
+      "drop_when": "upstream ActivityManagerInternal has checkContentProviderAccessForUid"
+    },
+    {
+      "id": "0185",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0185-bluetooth-page-trusted-caller.patch",
+      "sha256": "c2b377a901726335cb9cd3ce8d5df97c9650706262530ee2c4fb8e899943b331",
+      "title": "Turn on Bluetooth from a settings page only if the calling app may do so",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/accessibility/HearingDevicePairingFragment.java": [
+          "100644 0ce72d291720289aad0b76cfc90d7164487a4975",
+          "100644 e48da8c31633134cc371d87363fc8cf2cc2873c9"
+        ],
+        "src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBase.java": [
+          "100644 2a923d5193aec1d77a6a940e64b0a1233910cfe9",
+          "100644 ffefce22aadec11ae9eeb4e8fbeb27b1f06ddfd3"
+        ],
+        "src/com/android/settings/bluetooth/BluetoothPairingDetail.java": [
+          "100644 0153c9164d4d28a19ea12f5a2a109de257b00d43",
+          "100644 69e75f9245184195a680642b5c1883ad095ac253"
+        ],
+        "src/com/android/settings/bluetooth/Utils.java": [
+          "100644 1a9fa2a6fba7049100a77692ce3666ac1e91ffc1",
+          "100644 cb7c6ea21f685589231f9bb11e9e09104d38edab"
+        ],
+        "src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceDashboardFragment.java": [
+          "100644 de12d2e0d4ea2048385916681d7e01c412421422",
+          "100644 1bc447992780b5ccd2aa06758c0ed7ca8cbbb494"
+        ],
+        "src/com/android/settings/connecteddevice/PreviouslyConnectedDeviceScreen.kt": [
+          "100644 0edc6695b6eea7cc7e84458c3b2d8a30203e1407",
+          "100644 ae49610336f6363c77aa4e5cd34a6a842c96cdc6"
+        ],
+        "tests/robotests/src/com/android/settings/accessibility/HearingDevicePairingFragmentTest.java": [
+          "100644 37076abd79913667cdb2d43f561b0128c751bae3",
+          "100644 5443ad2ab98a7070eb20067a86c106ece91468be"
+        ],
+        "tests/robotests/src/com/android/settings/bluetooth/BluetoothDevicePairingDetailBaseTest.java": [
+          "100644 17df5c5b06845844e741c12b123b1fc1792a8ebd",
+          "100644 50459afa76585d58d4869c0f182f02fd47ebf4a8"
+        ]
+      },
+      "test": "SettingsRoboTests BluetoothDevicePairingDetailBaseTest and HearingDevicePairingFragmentTest: another app that opens the pairing page with Bluetooth off does not turn it on. From Settings it still turns on",
+      "drop_when": "upstream checks the calling app before the page turns Bluetooth on"
+    },
+    {
+      "id": "0186",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0186-tile-preferences-own-package.patch",
+      "sha256": "66105d2f71c90072e082ed00ccb6b4aba2273ec37ce024c578e53f8ca4693ea0",
+      "title": "Ignore tile preference requests for tiles of other packages",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/qstile/QSTileLongPressGatewayActivity.kt": [
+          "100644 16bacfe7e419b919305a00ae7b1050265d546109",
+          "100644 e510566cc6d1ff22aa11d71481a5f4be37b3b534"
+        ],
+        "tests/robotests/src/com/android/settings/qstile/QSTileLongPressGatewayActivityTest.kt": [
+          "100644 c0cf24379e859aefce718e41a6c8a232d6b27b11",
+          "100644 a5a4541e7cb6a40a517b3c9fc78dc1a160484a3d"
+        ]
+      },
+      "test": "SettingsRoboTests QSTileLongPressGatewayActivityTest: a known class name in another package opens nothing",
+      "drop_when": "upstream QSTileLongPressGatewayActivity checks the package first"
+    },
+    {
+      "id": "0187",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0187-deep-link-user-extras.patch",
+      "sha256": "6ed231908e3894c0bf8f07ef885430a62c5d456d11c709eee9f721932775ad38",
+      "title": "Accept the user and referrer of a settings deep link only from Settings itself",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/SettingsActivity.java": [
+          "100644 d8a983b5e0665b9d13c3cb7f939d48a9be442664",
+          "100644 c52e284d865908a43527bb3cf2321c01e9224154"
+        ],
+        "src/com/android/settings/activityembedding/EmbeddedDeepLinkUtils.kt": [
+          "100644 d20aef2849627077f5e550a87f81243c006432bf",
+          "100644 56637f50022bd9be851121bacdde9a37e5cbb732"
+        ],
+        "src/com/android/settings/homepage/SettingsHomepageActivity.java": [
+          "100644 25361e01a2a530eeb4b4203ff4e84002dca1bc51",
+          "100644 00e76d2abbd7dfedbf3e0627b01ef2cb20f3214c"
+        ],
+        "tests/robotests/src/com/android/settings/homepage/SettingsHomepageActivityTest.java": [
+          "100644 192ecafc7f56869bdbd157fb38c6f63cf59b68e9",
+          "100644 37cf0153872a68ffe1c95321d245cbdc4b59142a"
+        ],
+        "tests/spa_unit/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtilsTest.kt": [
+          "100644 92f15513035e6e4389472d21599d6355d08f9653",
+          "100644 1b7eb6d84438281df09ecf6c2ecd00ab31ae367f"
+        ]
+      },
+      "test": "SettingsRoboTests SettingsHomepageActivityTest and SettingsSpaUnitTests EmbeddedDeepLinkUtilsTest: user extras of other apps are dropped",
+      "drop_when": "upstream EmbeddedDeepLinkUtils removes the user and referrer extras of other callers"
+    },
+    {
+      "id": "0188",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0188-enroll-foreign-continuation.patch",
+      "sha256": "92dba16400f91311d2a9aead309cb103fcefe611b4cc6de18f453cb9e5cd28b5",
+      "title": "Limit what biometric enrollment takes from and returns to other apps",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/biometrics/BiometricEnrollIntroduction.java": [
+          "100644 867320ae1741049a5cf3ca40ea9ed7af3ab574df",
+          "100644 8c432060491de7dcee140e2818b2157afd702239"
+        ],
+        "src/com/android/settings/biometrics/BiometricUtils.java": [
+          "100644 93ccee33b5a5a257c8762a8ff6779f0884ede335",
+          "100644 efc2edf5c4781470bf0e7c586818b7c0809d18fa"
+        ],
+        "src/com/android/settings/biometrics/face/FaceEnroll.kt": [
+          "100644 42bd3ddd01f407236e8cd2daecaa17b664f64ab0",
+          "100644 4c172e985c410867cd13a74c046a37d8fa99018a"
+        ],
+        "tests/robotests/src/com/android/settings/biometrics/MultiBiometricEnrollHelperTest.java": [
+          "100644 76a1e34666903c7a7c645f820c96259ce6177221",
+          "100644 1a0fac0082d424de746289010d24b5435cbf35bb"
+        ],
+        "tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollTest.kt": [
+          "100644 b5ea747862fdb5abe97205528fbda87fb01246b1",
+          "100644 e0c73b884bdeda5d114cf71be823a91412ee1d7f"
+        ]
+      },
+      "test": "SettingsRoboTests FaceEnrollTest and MultiBiometricEnrollHelperTest: a continuation of another app is not started and results for other apps hold no credential data",
+      "drop_when": "upstream checks the creator of the continuation and cleans the result"
+    },
+    {
+      "id": "0189",
+      "project": "packages/apps/Settings",
+      "file": "patches/packages/apps/Settings/0189-bluetooth-displayed-pin-consent.patch",
+      "sha256": "d3168064d712a5ddca79dc2242be65e0448bee7786ab31d410f273dcbdc9fcab",
+      "title": "Ask before a displayed Bluetooth PIN is shown and sent",
+      "kind": "fix",
+      "files": {
+        "src/com/android/settings/bluetooth/BluetoothPairingDialog.java": [
+          "100644 a7258cb8477a1eb5b2583f71ab6cb3f65d724afe",
+          "100644 4c0ceb2f283fa4d4be595684b2759719b2da4c02"
+        ],
+        "src/com/android/settings/bluetooth/BluetoothPairingDialogFragment.java": [
+          "100644 e927f0342b2dc23142941203d2a2709f193d56e5",
+          "100644 2080bafb3960f6a8d5b5e6e4c9eedf5807d3b84a"
+        ],
+        "src/com/android/settings/bluetooth/BluetoothPairingPinDialogFragment.kt": [
+          null,
+          "100644 7a53b189ae2bc68468aaf4bd7c8b591cf8b0123b"
+        ],
+        "tests/robotests/src/com/android/settings/bluetooth/BluetoothPairingDialogTest.java": [
+          "100644 d52657143be2b6128840bbf7324e2eb27e477d4a",
+          "100644 c001c3d905b49686255b341b18626cd4cc71bfd2"
+        ]
+      },
+      "test": "SettingsRoboTests BluetoothPairingDialogTest: the PIN is sent only after Pair is pressed. On a phone pair a keyboard with a displayed PIN",
+      "drop_when": "upstream asks before it shows and sends the PIN"
+    },
+    {
+      "id": "0190",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0190-telephony-location-calling-user.patch",
+      "sha256": "c0a8327fbff85c60f64f7f7e69ad7109ad469d040668b7cef152b78be2bd9702",
+      "title": "Check the calling user in the telephony location policy",
+      "kind": "fix",
+      "files": {
+        "telephony/common/android/telephony/LocationAccessPolicy.java": [
+          "100644 a16a8c09ee2a10f23803b24ffe0edef901702355",
+          "100644 e94bea78755c701c1a753753404de925ef342896"
+        ]
+      },
+      "test": "An app of a user that is not in the foreground gets no cell location, the foreground user still does",
+      "drop_when": "upstream LocationAccessPolicy checks the calling user"
+    },
+    {
+      "id": "0191",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0191-cell-id-out-of-logs.patch",
+      "sha256": "f6b9cbcf269797b41ed8d8283b38a3abdeeeed81e30a2efbcec84b725f149ced",
+      "title": "Keep the physical cell id out of logs and dumps on user builds",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/TelephonyRegistry.java": [
+          "100644 149cdbf06216d24183487a0355a968d5208fd1a8",
+          "100644 58fb3ae07d0c812e99edc54689cac555d737e80b"
+        ],
+        "telephony/java/android/telephony/PhysicalChannelConfig.java": [
+          "100644 f714d12212f6931980ea9e2b9c6f76b613d3199f",
+          "100644 96bf6006dc8e511771f7cf668e962aa4e800ae59"
+        ]
+      },
+      "test": "On a user build the telephony registry dump shows no physical cell id",
+      "drop_when": "upstream PhysicalChannelConfig.toString() leaves out the cell id on user builds"
+    },
+    {
+      "id": "0192",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0192-tts-foreground-bind.patch",
+      "sha256": "5deea9718a3a18167b0c638649684ed2d2ea89ed31d458f4ab21362bb4ed4b54",
+      "title": "Bind text to speech engines in the foreground only when default or preinstalled",
+      "kind": "fix",
+      "files": {
+        "services/texttospeech/java/com/android/server/texttospeech/TextToSpeechManagerPerUserService.java": [
+          "100644 a9ae5f7dfc3f7d581daeaeb4be4f2544bd11d5c7",
+          "100644 aa51f358f66790d663242aca3f143e0ac789c327"
+        ]
+      },
+      "test": "Text to speech with the default engine still speaks from the background. Another installed engine is bound without the foreground flag",
+      "drop_when": "upstream binds only the default or preinstalled engine in the foreground"
+    },
+    {
+      "id": "0193",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0193-print-service-own-jobs.patch",
+      "sha256": "40d3d564bcaedb9d35f0a440a4e9842bb7547ca6d1dd9f8faf94f7df34e1fc2a",
+      "title": "Limit print services to the jobs queued to their own printers",
+      "kind": "fix",
+      "files": {
+        "services/print/java/com/android/server/print/RemotePrintService.java": [
+          "100644 e841e77f2fd3a4430376b9c7aa81299d40ed1ce6",
+          "100644 2e21080abac2c8f8ab7a48ebc8b4917c13749d7a"
+        ]
+      },
+      "test": "Printing to a normal printer works with two print services installed. A service gets no info on jobs of the other one",
+      "drop_when": "upstream RemotePrintServiceClient checks the printer of the job"
+    },
+    {
+      "id": "0194",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0194-credential-providers-safe-mode.patch",
+      "sha256": "1bd50ae358e1cd4c8cfc5c6d603ae70ae1dc6d3a704f26836b20e5c237ce4bd7",
+      "title": "Use only system credential providers in safe mode and survive bad provider metadata",
+      "kind": "fix",
+      "files": {
+        "core/java/android/service/credentials/CredentialProviderInfoFactory.java": [
+          "100644 e5c5aaca656de2b5adf53627af671f6e92ca7cc1",
+          "100644 4fabe961c7479fcfe945ec30f0b25c03b2567407"
+        ]
+      },
+      "test": "In safe mode only system credential providers are listed. Outside of it all providers are listed",
+      "drop_when": "upstream CredentialProviderInfoFactory checks safe mode"
+    },
+    {
+      "id": "0195",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0195-exif-avif.patch",
+      "sha256": "db7ff7a1f31650e39c54202c4e0a1f904c8845e138413d8bb343a04a2b82cf89",
+      "title": "Treat AVIF as a supported type in ExifInterface",
+      "kind": "fix",
+      "files": {
+        "media/java/android/media/ExifInterface.java": [
+          "100644 d27b98ab10a4b1354a5c6962e2fe23ecb51d38b1",
+          "100644 6c84265c261d2e3f2a6ca4c45188ae8150fe8c31"
+        ]
+      },
+      "test": "An app without the media location permission reads an AVIF photo without its location",
+      "drop_when": "upstream ExifInterface.isSupportedMimeType accepts image/avif"
+    },
+    {
+      "id": "0196",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0196-memory-int-array-fds.patch",
+      "sha256": "ca428a7b9f5a944095e7462a2393b927a2b82068edc749170b3475d39c70a81d",
+      "title": "Close shared memory descriptors of MemoryIntArray on failure and check its size",
+      "kind": "fix",
+      "files": {
+        "core/java/android/util/MemoryIntArray.java": [
+          "100644 7ec66d3a5fc6bc85cdfbd2612e18dba169664510",
+          "100644 e85d58188fa715bb2c2acea7e4f6a583c584ed4e"
+        ],
+        "core/jni/android_util_MemoryIntArray.cpp": [
+          "100644 4f78b19ca1dac84e8bd962231efd9a837d0b9dfb",
+          "100644 1d2be0af92dbafd27d7fc12e836b2d7279b03391"
+        ],
+        "core/tests/utiltests/src/android/util/MemoryIntArrayTest.java": [
+          "100644 71ff74b6f8d1d4e083a19ea20d4d8b1ca62828b9",
+          "100644 1f5e90609cdd4c26bd855a32a07bbc0ed28e9787"
+        ]
+      },
+      "test": "MemoryIntArrayTest passes and Settings generation tracking works",
+      "drop_when": "upstream MemoryIntArray checks the size and closes the descriptor on failure"
+    },
+    {
+      "id": "0197",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0197-appfuse-owner-pid.patch",
+      "sha256": "9b597312180ba05854f5ad0093836bf2b6f8e7a83688b6cd62244382b030e0ad",
+      "title": "Let only the process that mounted an AppFuse bridge open files on it",
+      "kind": "fix",
+      "files": {
+        "core/java/android/os/storage/StorageManager.java": [
+          "100644 967a5c4b99e154d3bfbc23579529bd062d1cc8c2",
+          "100644 77d01aa3d73e71d4e44e1ea1d3f72e403e692ddf"
+        ],
+        "services/core/java/com/android/server/StorageManagerService.java": [
+          "100644 44a56e4aa72c385616fa22d1804b5a931642ab47",
+          "100644 4e44a0512eda5c0b09614f5ac9492a913c40af85"
+        ],
+        "services/core/java/com/android/server/storage/AppFuseBridge.java": [
+          "100644 d839b30ddf44411e435d901b77ef868c4dd2c4af",
+          "100644 f5d082084998cad988e572f5f5dac910f54d1db6"
+        ],
+        "services/tests/mockingservicestests/src/com/android/server/StorageManagerServiceTest.java": [
+          "100644 a56ce85b96e862d725912b7bc4d8ce8bdd9c6c53",
+          "100644 14543c4ab4f62994a82361b81dd8c991f66cd443"
+        ]
+      },
+      "test": "openProxyFileDescriptor of a normal app works, also from two processes of the same app",
+      "drop_when": "upstream AppFuseBridge.openFile compares the pid of the mount"
+    },
+    {
+      "id": "0198",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0198-communication-device-address.patch",
+      "sha256": "4b968283467b2dc2968ad599b8a7bfe83065d7a8720064c4dfb55a7e28532bb6",
+      "title": "Anonymize Bluetooth addresses of communication devices",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/audio/AudioService.java": [
+          "100644 45b889bfff46a7abb5a57646baa4af8b92dfb15b",
+          "100644 3de35900980efd19e26cd58e79bbd406174e3497"
+        ]
+      },
+      "test": "A call over a Bluetooth headset works. An app without the permission sees an anonymized address",
+      "drop_when": "upstream AudioService anonymizes the communication device"
+    },
+    {
+      "id": "0199",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0199-shortcut-config-as-app.patch",
+      "sha256": "71250886014385a33b7025592752e53f851cccdacbe6086e3dd2145f027b8d78",
+      "title": "Start shortcut config activities as their own app",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/pm/LauncherAppsService.java": [
+          "100644 9ab4a7fd5ae5827610f82a380a1004e62bf48142",
+          "100644 aea78275a6d649b7f3333432feeb9bcf828ea7da"
+        ],
+        "services/tests/servicestests/src/com/android/server/pm/ShortcutManagerTest10.java": [
+          "100644 e120e79f2163c05ba09ecabbb76eb385e5948db9",
+          "100644 8d435a98421a3355de645d3fd38d87714eac0ed4"
+        ]
+      },
+      "test": "Adding a shortcut with a config activity from a work profile or private space app opens that activity and pins the shortcut",
+      "drop_when": "upstream creates the shortcut config PendingIntent as the target app"
+    },
+    {
+      "id": "0200",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0200-document-thumbnail-mediastore.patch",
+      "sha256": "7682b21118ca0972f9afb14f7b7a0fbfcdf8638d8b4fa48baad10c4d06b25434",
+      "title": "Open thumbnails of shared storage documents through MediaStore",
+      "kind": "fix",
+      "files": {
+        "core/java/com/android/internal/content/storage/FileSystemProvider.java": [
+          "100644 61a70cff2c0a8f86875becf5e8124ecf1d629f62",
+          "100644 90571c66024e67735765efe192632b7a56cc0601"
+        ]
+      },
+      "test": "The file picker still shows thumbnails of photos on shared storage",
+      "drop_when": "upstream FileSystemProvider opens thumbnails through MediaStore"
+    },
+    {
+      "id": "0201",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0201-document-metadata-redaction.patch",
+      "sha256": "2c3aaa4c27997f61c75255007721006b6e8cd87bcb81378a9b9a30c418573c75",
+      "title": "Read document metadata from the content the calling app can open",
+      "kind": "fix",
+      "files": {
+        "core/java/com/android/internal/content/storage/FileSystemProvider.java": [
+          "100644 90571c66024e67735765efe192632b7a56cc0601",
+          "100644 a881441f4dfe9f71a4425b3f57370e26751845f0"
+        ]
+      },
+      "test": "The details of a photo in the file picker show the size and camera data. A photo location shows only to an app with the media location permission",
+      "drop_when": "upstream getDocumentMetadata opens the document instead of the file"
+    },
+    {
+      "id": "0202",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0202-clear-owner-reset-token.patch",
+      "sha256": "9ca9d6233aea861afa72a90e3ecac10604b3fcbec0269ea962922280db53fa02",
+      "title": "Remove the password reset token when its device or profile owner is cleared",
+      "kind": "fix",
+      "files": {
+        "services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java": [
+          "100644 17381479a4f1319faf5b6b691562c39cf4b1f657",
+          "100644 8165a7ce8587ca1b3d8b11390019caa843c13cad"
+        ],
+        "services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java": [
+          "100644 e73cf8ebde7462ba4a56865a69c048b65a719ea0",
+          "100644 8c33d3a2dffa253d0bbbdb2432ea12409a6df67e"
+        ]
+      },
+      "test": "FrameworksServicesTests DevicePolicyManagerTest testClearDeviceOwner_removesResetPasswordToken and testClearProfileOwner_removesResetPasswordToken. After the device or profile owner is removed its reset token no longer works",
+      "drop_when": "upstream clearDeviceOwnerLocked removes the escrow token"
+    },
+    {
+      "id": "0203",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0203-reset-token-migrate-once.patch",
+      "sha256": "c0d1039b30ce47d422bed791d6f77c6a2e1b6796321d804879edffb18a8fc5c8",
+      "title": "Migrate the password reset token to the policy engine only once",
+      "kind": "fix",
+      "files": {
+        "services/devicepolicy/java/com/android/server/devicepolicy/Owners.java": [
+          "100644 2f7648cd18c762970e3f92cc83ff5c96a0ea3027",
+          "100644 1c40795ee07dcecdcc948ad6f75077f9c2736b3a"
+        ],
+        "services/devicepolicy/java/com/android/server/devicepolicy/OwnersData.java": [
+          "100644 7f60b0cb3dacead25c65afce5da0089d863919ec",
+          "100644 9752edb9fdb7f58ff7073bada7173f531fecca36"
+        ],
+        "services/devicepolicy/java/com/android/server/devicepolicy/PolicyMigrator.java": [
+          "100644 1d74e635dc919aba20f6a7199dfc1a916e6ccb46",
+          "100644 3fd99bf3fdbafd136ffe019ba8ae78ee4989569d"
+        ],
+        "services/tests/servicestests/src/com/android/server/devicepolicy/DevicePolicyManagerTest.java": [
+          "100644 8c33d3a2dffa253d0bbbdb2432ea12409a6df67e",
+          "100644 5a2403d6396985f52a3f2062820320082838a7bc"
+        ],
+        "services/tests/servicestests/src/com/android/server/devicepolicy/OwnersTest.java": [
+          "100644 8b9876da34cb3a213fdf587124f985d44f2b691a",
+          "100644 474424af242164ae046d1dfa62094ecdc534e0a3"
+        ]
+      },
+      "test": "With a device owner that has a system update policy the migration flag is read back after a restart",
+      "drop_when": "upstream OwnersData reads tags by parser depth and PolicyMigrator saves the settings"
+    },
+    {
+      "id": "0204",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0204-credential-auth-from-system.patch",
+      "sha256": "19456a82bd42c207d454d604dcbf20b4f1510b298975b626434a509b226609fd",
+      "title": "Start credential authentication from the system instead of the filled app",
+      "kind": "fix",
+      "files": {
+        "core/java/android/view/autofill/AutofillClientController.java": [
+          "100644 dad364ee9fa1ee1a2d66b6bfed9b83c54a729445",
+          "100644 177b54fb1265654beb25cc237f31144874106ef5"
+        ],
+        "services/autofill/java/com/android/server/autofill/RemoteAugmentedAutofillService.java": [
+          "100644 2d5364f7b7ad1061e39e58eb573a19bd318d851c",
+          "100644 0ae8a48881316a4a107eb9a12c38307ffc66b877"
+        ],
+        "services/autofill/java/com/android/server/autofill/Session.java": [
+          "100644 21da1d5b2e3f3be9f353faf6d70f18394d0312e1",
+          "100644 89f91643ecc3528c62c342c39ad4a94067d71d11"
+        ]
+      },
+      "test": "Signing in with a passkey or password through the autofill suggestion of a credential manager works. The authentication result of an augmented autofill suggestion grants no URI access",
+      "drop_when": "upstream Session.startCredentialAuthenticationLocked exists"
+    },
+    {
+      "id": "0205",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0205-credential-autofill-origin.patch",
+      "sha256": "4fbe460e2023265fc94190bf2503ffc51659d8752bf36d5989414dae1d1cf0a8",
+      "title": "Keep the web origin of credential requests made through autofill",
+      "kind": "fix",
+      "files": {
+        "packages/CredentialManager/src/com/android/credentialmanager/autofill/CredentialAutofillService.kt": [
+          "100644 ffea7b9cc764d899aed3d4f6e71f35589eb7f061",
+          "100644 a013b82b9de4442a2a84160c9ec3af79508110e7"
+        ],
+        "services/credentials/java/com/android/server/credentials/CredentialManagerService.java": [
+          "100644 f94a5b7dd4ab864eee1616bf34345d2a552d4818",
+          "100644 68bb8e251466f280d212f67a98315907ab457d84"
+        ]
+      },
+      "test": "Password suggestions in a browser are for the site shown and in a normal app for the app",
+      "drop_when": "upstream CredentialAutofillService passes the web origin"
+    },
+    {
+      "id": "0206",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0206-content-trigger-provider-access.patch",
+      "sha256": "9719e7c9bcb9010aad46c57e6e57dfd06978c6f01d663cac921e2ed1306cd31a",
+      "title": "Let content trigger jobs observe only providers that their apps can access",
+      "kind": "fix",
+      "files": {
+        "apex/jobscheduler/service/java/com/android/server/job/controllers/ContentObserverController.java": [
+          "100644 122fe695c70b55415ace1636064475a44909158f",
+          "100644 ded48d1023f4288adb164c2795b373bfd49868f9"
+        ],
+        "services/tests/mockingservicestests/src/com/android/server/job/controllers/ContentObserverControllerTest.java": [
+          null,
+          "100644 ab1b66e6bc4afeb3aaae9cbe9195315ccb752829"
+        ]
+      },
+      "test": "FrameworksMockingServicesTests ContentObserverControllerTest. A job with a content trigger on MediaStore runs after a new photo. A job on a provider the app cannot access is not triggered",
+      "drop_when": "upstream ContentObserverController.canObserveUri exists"
+    },
+    {
+      "id": "0207",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0207-media-key-voice-input.patch",
+      "sha256": "cd0a31121fe38fc6d396b212bd5578363490f23dd870318414ba354f611adf36",
+      "title": "Start voice input for media keys on behalf of the app that sent the key",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/media/MediaSessionService.java": [
+          "100644 57f6c2f37ec964e687fca1bf483be90f7d8fa8b7",
+          "100644 4e3d9d72a0cd88c2282d1cf059ac8296c603c93a"
+        ]
+      },
+      "test": "A long press on a headset button still opens the assistant",
+      "drop_when": "upstream startVoiceInputLocked takes the pid and uid of the caller"
+    },
+    {
+      "id": "0208",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0208-context-component-after-check.patch",
+      "sha256": "4405693076ee7659377ec0054cfdcee2a61a18e000b83f0e99a02be98bc8a817",
+      "title": "Create context components only after their service passed the access check",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/personalcontext/ContextComponentManager.java": [
+          "100644 67832b7c2ff4f81a6dce29a9718c917884f5ef4b",
+          "100644 5373091b6929a83eab3c44e65a0eb10efcc36a4d"
+        ],
+        "services/tests/personalcontexttests/src/com/android/server/personalcontext/ContextComponentManagerTest.java": [
+          "100644 f5c7fc8d64f3d20d7dc7d66e45a372832fc7b751",
+          "100644 36f87cf15338819a41c2dd1294e236600d86564e"
+        ]
+      },
+      "test": "No visible change. The test shows that a denied service is not bound",
+      "drop_when": "upstream registerComponent takes a supplier"
+    },
+    {
+      "id": "0209",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0209-self-update-appop-grant.patch",
+      "sha256": "7b0f9361ce4503ad7ccd872b76612064517a8e42f558631994537a2ef138ef02",
+      "title": "Ignore app op permission grants in updates that apps install for themselves",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/pm/InstallPackageHelper.java": [
+          "100644 b5214ef07856c447614c08a7bd59f64957881f02",
+          "100644 69edd969729442bdd185521131fec37c932f3caf"
+        ],
+        "services/tests/mockingservicestests/src/com/android/server/pm/InstallPackageHelperTest.kt": [
+          "100644 dc766d7b7032f2f0071b0223a82d84d40e152680",
+          "100644 7fbecf44c47bba29fd02d180ba695f6b0fba5c2f"
+        ]
+      },
+      "test": "An app that updates itself with a full screen intent grant in the session does not get it. App Store updates of other apps are unchanged",
+      "drop_when": "upstream InstallPackageHelper.removeSelfGrantedAppOpPermissionStates exists"
+    },
+    {
+      "id": "0210",
+      "project": "frameworks/base",
+      "file": "patches/frameworks/base/0210-data-loader-write-state.patch",
+      "sha256": "81c1fe5067ed105f1e7a835f8909fdbd6615fee950c57d185c9c4bd165cb33f9",
+      "title": "Accept data loader writes only until the image is ready and stop open copies",
+      "kind": "fix",
+      "files": {
+        "services/core/java/com/android/server/pm/PackageInstallerSession.java": [
+          "100644 e550906ccb05cfb38d552c1b5a3154a730781f25",
+          "100644 bed54bbf8007c1b7396407ca2f5d38fcc2bb428d"
+        ],
+        "services/tests/PackageManagerServiceTests/server/src/com/android/server/pm/PackageInstallerSessionTest.kt": [
+          "100644 9070d23fecc35a6ce9f13b9be39bc7be1ca7fca0",
+          "100644 a67f0b5e2e1c6198ab7962d075e53569ece65edb"
+        ]
+      },
+      "test": "adb install, adb install --streaming, adb install --incremental and an App Store install work. A session abandoned during a copy ends",
+      "drop_when": "upstream PackageInstallerSession.mDataLoaderState exists"
+    },
+    {
+      "id": "0211",
+      "project": "system/core",
+      "file": "patches/system/core/0211-appfuse-reply-check.patch",
+      "sha256": "e5849b7a316bd95959820ce4ab5cd8fa5d87ccb7863cc9f8de0a2818785e4dd0",
+      "title": "libappfuse: check proxy replies before passing them to the kernel",
+      "kind": "fix",
+      "files": {
+        "libappfuse/FuseBridgeLoop.cc": [
+          "100644 8778148dd0049723901d18f22bedadc17376de62",
+          "100644 5dfac4215b18c538517263ec1d768b4521bb0614"
+        ],
+        "libappfuse/tests/FuseBridgeLoopTest.cc": [
+          "100644 4bd9e840b4f412f22066c7882d27bf61c3de73da",
+          "100644 66a8c85e78f4cd6844d1589c6e51aa40ba95260d"
+        ]
+      },
+      "test": "libappfuse_test passes and openProxyFileDescriptor reads and writes work",
+      "drop_when": "upstream libappfuse checks the proxy reply"
+    },
+    {
+      "id": "0212",
+      "project": "packages/apps/ManagedProvisioning",
+      "file": "patches/packages/apps/ManagedProvisioning/0212-provisioning-verify-caller-first.patch",
+      "sha256": "51c972ef86acef00c01eb5a21d2c4689a834cf5bb2e6e200386a788aa130c17e",
+      "title": "Verify the caller before provisioning acts on its intent",
+      "kind": "fix",
+      "files": {
+        "src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityController.java": [
+          "100644 722609ed5fbc2552db3a7aec74d40a8b50aadf8d",
+          "100644 27bb10c813928c31f181ae3653901e6c9abe0d3f"
+        ],
+        "tests/instrumentation/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityControllerTest.java": [
+          "100644 3493f2c6329d818904973bfc5e531943fde6b804",
+          "100644 8ca8a43e042ed8c30a3fe6144ed7a6c29ef0d21e"
+        ]
+      },
+      "test": "A work profile app such as Shelter still sets up a profile. Provisioning for another package shows the error at once",
+      "drop_when": "upstream initiateProvisioning calls verifyActionAndCaller"
+    },
+    {
+      "id": "0213",
+      "project": "packages/modules/Wifi",
+      "file": "patches/packages/modules/Wifi/0213-tdls-permission-check.patch",
+      "sha256": "b1a74146e8a9a44d2a9dd3b603f42814ae57eb35c005849624ca920206302e87",
+      "title": "Check permissions and the user of apps that use the TDLS API",
+      "kind": "fix",
+      "files": {
+        "service/java/com/android/server/wifi/WifiServiceImpl.java": [
+          "100644 5d901714a9052ec0c91baa5690b3a03219b24dd8",
+          "100644 1fc77dfeb7c30431fb08ceabbac16b72b83da93e"
+        ],
+        "service/tests/wifitests/src/com/android/server/wifi/WifiServiceImplTest.java": [
+          "100644 a143f69ca1ed8d13e5adaa4b398dcb17e75698d6",
+          "100644 82806130333cebbf6d7887e08df473994b434931"
+        ]
+      },
+      "test": "An app without the nearby devices permission gets false from setTdlsEnabled with a callback, with the permission the call reaches the driver",
+      "drop_when": "upstream WifiServiceImpl.resolveAuthorizedTdlsCallerPackage exists"
+    },
+    {
+      "id": "0214",
+      "project": "packages/modules/Bluetooth",
+      "file": "patches/packages/modules/Bluetooth/0214-advertising-set-owner.patch",
+      "sha256": "98d6facf544373e48bf4bbd9ea402266c77ad660eb6bf247d395f73ddb0644b3",
+      "title": "Let only the app that started an advertising set change it",
+      "kind": "fix",
+      "files": {
+        "android/app/src/com/android/bluetooth/gatt/AdvertiseBinder.kt": [
+          "100644 0ef7e481b1552cc40022710f4fa26aeac495ca8f",
+          "100644 56668bdb2734e025315780ba80149e329d47395d"
+        ],
+        "android/app/src/com/android/bluetooth/gatt/AdvertiseManager.java": [
+          "100644 2dbf2ad1780c2577a041d20c22f54a819110eccd",
+          "100644 581ceecfa6036259515b2b5f18727301b2a889db"
+        ],
+        "android/app/src/com/android/bluetooth/gatt/AdvertiseUtil.kt": [
+          "100644 26bd0ff9ae2b267bc99d99fc63d69c3fa86fe34f",
+          "100644 b1c7e2bec13e4e830616dcb103e94facbaeb6cfc"
+        ],
+        "android/app/tests/unit/src/com/android/bluetooth/gatt/AdvertiseBinderTest.kt": [
+          "100644 071ce713d7531cf86b120ae31140834d292caa8b",
+          "100644 1a876f920e53d16dca3f68e29fc032275b751ef2"
+        ],
+        "android/app/tests/unit/src/com/android/bluetooth/gatt/AdvertiseManagerTest.kt": [
+          "100644 b20a9f036ccdb2fdcaaa7b7f813c527b4cdb2abf",
+          "100644 affdc5a28a3fd1a1bf6d1e1da5b5da922610e00b"
+        ]
+      },
+      "test": "An app can start, change and stop its own advertising set. A second app cannot change it",
+      "drop_when": "upstream AdvertiseManager.isAdvertiserOwner exists"
+    },
+    {
+      "id": "0215",
+      "project": "packages/modules/Bluetooth",
+      "file": "patches/packages/modules/Bluetooth/0215-hfp-bonded-only.patch",
+      "sha256": "e2a074c600216c9de92a1c9eeabad82804c71673ec24ebd2b4c48198446f84a1",
+      "title": "Accept headset connections only from bonded devices",
+      "kind": "fix",
+      "files": {
+        "android/app/src/com/android/bluetooth/hfp/HeadsetService.java": [
+          "100644 209b08b385ec61be2a881997ea2b50ddf7f520b3",
+          "100644 94993768f04df1486d21e2f774d39273947e0fe7"
+        ],
+        "android/app/tests/unit/src/com/android/bluetooth/hfp/HeadsetServiceTest.java": [
+          "100644 017f432bd09417fd8bee14621447ccaa77c94470",
+          "100644 7c8aaf54d45e223b6ad540db212383575731907b"
+        ]
+      },
+      "test": "A paired headset connects for calls, right after pairing and after a restart of Bluetooth",
+      "drop_when": "upstream okToAcceptConnection checks the bond state"
+    },
+    {
+      "id": "0216",
+      "project": "packages/services/Mms",
+      "file": "patches/packages/services/Mms/0216-limit-mms-config-overrides.patch",
+      "sha256": "e79f1d66f5dff7e37eb6b5ca3deca7628f293bc0cbd5dc9e5a28222409db86ed",
+      "title": "Limit MMS config overrides to the default SMS app",
+      "kind": "fix",
+      "files": {
+        "src/com/android/mms/service/MmsService.java": [
+          "100644 63cd9041cf55385909b0534eaf78699c49672507",
+          "100644 5201df847010acfd53e008342647e9237313f0e2"
+        ],
+        "tests/robotests/src/com/android/mms/service/MmsServiceRoboTest.java": [
+          "100644 e1fca4f369581165e5b94e3d0cf6f5e236cf6d57",
+          "100644 152c598381e3d76c819650c75de9283b5c426284"
+        ]
+      },
+      "test": "MmsServiceRoboTests MmsServiceRoboTest. An app that is not the default SMS app cannot set extra HTTP headers or the NAI suffix. With a URL of its own the carrier values for both are left out",
+      "drop_when": "upstream MmsService removes the restricted config overrides of apps that are not the default SMS app"
+    },
+    {
+      "id": "0217",
+      "project": "frameworks/opt/telephony",
+      "file": "patches/frameworks/opt/telephony/0217-app-specific-sms-per-user.patch",
+      "sha256": "450102d4a431b7154c25a7d5e3b9baaf1605c71f5b4c44fa29bd01aa555e1d6f",
+      "title": "Deliver app specific SMS only to apps of the user the SMS is for",
+      "kind": "fix",
+      "files": {
+        "src/java/com/android/internal/telephony/AppSmsManager.java": [
+          "100644 acc7a9385fd2cf3cce6fc7f540bb27ef5d16053d",
+          "100644 15c3018f1cda75d20d740a8900d95ddea01fae79"
+        ],
+        "src/java/com/android/internal/telephony/InboundSmsHandler.java": [
+          "100644 0a9735d8485c4160e0fe87cb771219ad24214e70",
+          "100644 ec9494c45617f3b58bb2e9116fbe0432cb322144"
+        ],
+        "tests/telephonytests/src/com/android/internal/telephony/AppSmsManagerTest.java": [
+          "100644 b293b9f68d40b1a3b83be6b3cf9d0fa7634a7c29",
+          "100644 3e92319bd79511176079261de63746b2ed080fa6"
+        ]
+      },
+      "test": "FrameworksTelephonyTests AppSmsManagerTest. An app specific SMS is only delivered to a request of the user the SMS is for.",
+      "drop_when": "upstream AppSmsManager keys the requests by user and package"
+    },
+    {
+      "id": "0218",
+      "project": "packages/providers/TelephonyProvider",
+      "file": "patches/packages/providers/TelephonyProvider/0218-sms-mms-valid-column-names.patch",
+      "sha256": "a069de2e83c6f0567fad6829e43b0cb7f4722d4d87c7bfd8bafb32e3b6a0f20c",
+      "title": "Reject invalid column names in SMS and MMS values",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/telephony/ContentValuesSanitizer.java": [
+          "100644 39617bd4d130ca1a9dcc0676f753cc4782ced663",
+          "100644 f6a1e3db8a2ab751d48876e2ce7c856cd9dac3ce"
+        ],
+        "tests/src/com/android/providers/telephony/ContentValuesSanitizerTest.java": [
+          null,
+          "100644 5921d56b4b7cb0eda3672d71abe202f385b54f0f"
+        ]
+      },
+      "test": "TelephonyProviderTests ContentValuesSanitizerTest. An insert with a key that is not a plain column name throws IllegalArgumentException.",
+      "drop_when": "upstream ContentValuesSanitizer checks the keys against a column name pattern"
+    },
+    {
+      "id": "0219",
+      "project": "packages/providers/TelephonyProvider",
+      "file": "patches/packages/providers/TelephonyProvider/0219-private-profile-sms-subscriptions.patch",
+      "sha256": "09950cde3e69600efc302e3ec826d1c8e1aa7c18dc323899dea7ec7c7e1c438a",
+      "title": "Limit SMS and MMS in a private profile to its own subscriptions",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/telephony/ProviderUtil.java": [
+          "100644 c25c46a98af4262a7f4dd4e0017c32b9b6539b60",
+          "100644 2b6cccc6e6247bb211a4067fdf9c5e4a0707474f"
+        ],
+        "tests/src/com/android/providers/telephony/MmsProviderTest.java": [
+          "100644 e7431ac5c74d49fd6f574483845bd797b65fa61a",
+          "100644 773d296e8337ae32fecdfbf365ee6dd176c1f18a"
+        ],
+        "tests/src/com/android/providers/telephony/ProviderUtilTest.java": [
+          "100644 ce5c56fc3f6e60791179b13ac3b3959291463d19",
+          "100644 928c08eeb9d97120dc264220fb3c34160b160550"
+        ]
+      },
+      "test": "TelephonyProviderTests ProviderUtilTest. A private profile only sees messages of its own subscriptions",
+      "drop_when": "upstream ProviderUtil filters the subscriptions of a private profile"
+    },
+    {
+      "id": "0220",
+      "project": "packages/providers/TelephonyProvider",
+      "file": "patches/packages/providers/TelephonyProvider/0220-sms-thread-id-needs-subscription.patch",
+      "sha256": "ad4913d4ba7a62d5a740eb807fc3936ba4ff45194dfafeee5d52bc6f2585bf7b",
+      "title": "Require a subscription of the user for SMS thread ID lookups",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/telephony/MmsSmsProvider.java": [
+          "100644 d9290a8e29f471546866760bbafdf1d08aa270f6",
+          "100644 4ccf23f2400d9e6f0715ad0c8b0af57e0525c64b"
+        ],
+        "tests/src/com/android/providers/telephony/MmsSmsProviderTest.java": [
+          "100644 46a28958ba5e9a4914da9278d3312dfd8da0819e",
+          "100644 fc79f98f77bfc0c4e8863fd9ee629277f0de3a4e"
+        ]
+      },
+      "test": "TelephonyProviderTests MmsSmsProviderTest. The thread ID lookup of a user without subscriptions returns an empty cursor.",
+      "drop_when": "upstream MmsSmsProvider returns an empty thread ID result without a subscription selection"
+    },
+    {
+      "id": "0221",
+      "project": "packages/providers/TelephonyProvider",
+      "file": "patches/packages/providers/TelephonyProvider/0221-sms-search-suggestions-readable.patch",
+      "sha256": "38512eac99e5960701675ba22f835fbd3ec8bfa51b33025f15475e1a01f5de18",
+      "title": "Limit SMS search suggestions to messages the caller can read",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/telephony/MmsSmsProvider.java": [
+          "100644 4ccf23f2400d9e6f0715ad0c8b0af57e0525c64b",
+          "100644 f83aaa43e9f3febb0e5ed0fdb846c8bc3b95f65c"
+        ],
+        "tests/src/com/android/providers/telephony/MmsSmsProviderTest.java": [
+          "100644 fc79f98f77bfc0c4e8863fd9ee629277f0de3a4e",
+          "100644 c4de9f3cf3d6e7f18557b5e460f9f81b54513402"
+        ]
+      },
+      "test": "TelephonyProviderTests MmsSmsProviderTest. Suggestions only have words of messages the caller can read.",
+      "drop_when": "upstream MmsSmsProvider limits the search suggestion query to the subscriptions and messages the caller can read"
+    },
+    {
+      "id": "0222",
+      "project": "packages/providers/TelephonyProvider",
+      "file": "patches/packages/providers/TelephonyProvider/0222-legacy-apn-query-columns.patch",
+      "sha256": "58490f77bedc9f2dddd34fa6d3ff4b6b2d0d357c1a3616d6e576016dd1913f85",
+      "title": "Limit APN queries of legacy apps to the columns that need no permission",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/telephony/TelephonyProvider.java": [
+          "100644 0130b9d7b53aed4ae5f6aaaa360e1d4259f0ca09",
+          "100644 06135871d6958f6b10d0f5e3d59dc79273480b65"
+        ],
+        "tests/src/com/android/providers/telephony/TelephonyProviderTest.java": [
+          "100644 85f4775bd2f670cfc6ec6b6a4bd69bea3ce54a47",
+          "100644 13de9ae0e3c65a4b68298f59d91fdc14383ba177"
+        ]
+      },
+      "test": "TelephonyProviderTests TelephonyProviderTest. An APN query of an app with an old target SDK and no APN permission that selects on another column returns null.",
+      "drop_when": "upstream TelephonyProvider uses a projection map for APN queries of legacy apps"
+    },
+    {
+      "id": "0223",
+      "project": "packages/providers/ContactsProvider",
+      "file": "patches/packages/providers/ContactsProvider/0223-voip-call-log-exact-package.patch",
+      "sha256": "d47f6cb3533784eb6e0bd447c09f99e5403fea2be5128d0bc91e1fb616410109",
+      "title": "Match VoIP call log entries by the exact package name",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/contacts/CallLogProvider.java": [
+          "100644 c035a23c66bc37b0eb752e18465cacc2b002551d",
+          "100644 02ba3578af1d25da29a1a62c460b8ec5a49658e1"
+        ]
+      },
+      "test": "On the phone, call log entries of an app are not visible to another app whose package name matches it only in part.",
+      "drop_when": "upstream CallLogProvider compares the package part of the phone account component exactly"
+    },
+    {
+      "id": "0224",
+      "project": "packages/providers/ContactsProvider",
+      "file": "patches/packages/providers/ContactsProvider/0224-call-log-write-values.patch",
+      "sha256": "2921e6f04d73fc0a633d7ebb2100e7d7755b8d9104ea16b3dcd6efbd89f90ead",
+      "title": "Validate the type and ignore the ID of written call log entries",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/contacts/CallLogProvider.java": [
+          "100644 02ba3578af1d25da29a1a62c460b8ec5a49658e1",
+          "100644 18d7238766b6f8d35614d2e3311a2d954c90e76f"
+        ],
+        "src/com/android/providers/contacts/VoicemailContentTable.java": [
+          "100644 67dda926d179cc41ac3ad00187667379e48bf5dd",
+          "100644 bc580d940fb683663ae0c25e02fe82ca2e707726"
+        ],
+        "tests/src/com/android/providers/contacts/CallLogProviderTest.java": [
+          "100644 66d1b3d8060f6158c1a3abdacb9e0073f87a1b5b",
+          "100644 26e760d9aef1ff43204396c8ffbab6bd77b0ef9b"
+        ],
+        "tests/src/com/android/providers/contacts/VoicemailProviderTest.java": [
+          "100644 a8b1b56045c0ece70912f4ab8e7e967486b3af2a",
+          "100644 ff5bb00ad7ce42294c96f90376deb4cc7dce96e0"
+        ]
+      },
+      "test": "ContactsProviderTests CallLogProviderTest and VoicemailProviderTest. A call type that is not a number is rejected and a given ID is ignored.",
+      "drop_when": "upstream CallLogProvider removes _ID from written values and checks the type on a copy"
+    },
+    {
+      "id": "0225",
+      "project": "packages/providers/ContactsProvider",
+      "file": "patches/packages/providers/ContactsProvider/0225-lookup-key-raw-contact-id.patch",
+      "sha256": "e5752cc1beebcf8425783c60b9df64318c1198551708fd5561c5749c8bfe8548",
+      "title": "Only use numeric raw contact IDs from contact lookup keys",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/contacts/ContactsProvider2.java": [
+          "100644 d095fca237f4b97de49fd8ae4197217b35909bac",
+          "100644 74bee806af790cfb27b5a9767de4707395dd9183"
+        ],
+        "tests/src/com/android/providers/contacts/ContactsProvider2Test.java": [
+          "100644 b30a0d1ca940f87713c0a16020f0c72613d1ba94",
+          "100644 d03cfc2a2cb5b92f471fd5c9e11f4934a94fe4d4"
+        ]
+      },
+      "test": "ContactsProviderTests ContactsProvider2Test. A lookup key with a raw contact ID that is not a number finds nothing.",
+      "drop_when": "upstream ContactsProvider2 parses the raw contact ID of a lookup key as a number"
+    },
+    {
+      "id": "0226",
+      "project": "packages/providers/ContactsProvider",
+      "file": "patches/packages/providers/ContactsProvider/0226-phone-account-id-migration.patch",
+      "sha256": "90c3b81285fed6306f348ace1e3412714c094bbf8227a4102a18968241d94f3b",
+      "title": "Skip call log and contact entries with invalid phone account IDs in migration",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/contacts/util/PhoneAccountHandleMigrationUtils.java": [
+          "100644 b578314af5231cc1c281177028c3a093e1e71a38",
+          "100644 3b13679f674707b13f190323c56f34eeb25896a9"
+        ],
+        "tests/src/com/android/providers/contacts/CallLogProviderTest.java": [
+          "100644 26e760d9aef1ff43204396c8ffbab6bd77b0ef9b",
+          "100644 10aa29606bcfbe88790b71bcd67cc19873c68327"
+        ]
+      },
+      "test": "ContactsProviderTests CallLogProviderTest. An entry with an account ID that is not text is skipped and the migration goes on.",
+      "drop_when": "upstream PhoneAccountHandleMigrationUtils skips IDs that are not strings"
+    },
+    {
+      "id": "0227",
+      "project": "packages/providers/ContactsProvider",
+      "file": "patches/packages/providers/ContactsProvider/0227-voicemail-strict-selection.patch",
+      "sha256": "5f6763e884c4db46a6af818a7b467e3b84790195d934437656f6c201e14114fa",
+      "title": "Check all selections on the call log and voicemail tables strictly",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/contacts/DbModifierWithNotification.java": [
+          "100644 cf12fe8fb9272bb5f5147af6517bdcf4a090c7dd",
+          "100644 f75d32aa4cead58a018109076fcc078d4faa2b97"
+        ],
+        "src/com/android/providers/contacts/VoicemailContentProvider.java": [
+          "100644 71ed52537ce237b8fc20de62b9e91e33e9cf6cf3",
+          "100644 46d75c793e02b7b93f2bb383c809bd466809fe76"
+        ],
+        "src/com/android/providers/contacts/VoicemailContentTable.java": [
+          "100644 bc580d940fb683663ae0c25e02fe82ca2e707726",
+          "100644 0ce3ad738520021e0312088b31c35fc6fa4d946d"
+        ],
+        "src/com/android/providers/contacts/VoicemailStatusTable.java": [
+          "100644 5b03c8a65a83eda97ea40bbaadaf495b7a9e9078",
+          "100644 ff85bd35401af5509d605c54dbf326518d69100a"
+        ],
+        "src/com/android/providers/contacts/VoicemailTable.java": [
+          "100644 f71b50de4c05d840d281019e128ef8f2df5624fd",
+          "100644 d465ee6c164360fdb63503b4eb64f079aba0afad"
+        ],
+        "tests/src/com/android/providers/contacts/VoicemailProviderTest.java": [
+          "100644 ff5bb00ad7ce42294c96f90376deb4cc7dce96e0",
+          "100644 907a1547ecd604a8dffd1e5046e7528c0d928449"
+        ]
+      },
+      "test": "ContactsProviderTests VoicemailProviderTest. A selection with a subquery from an app with only its own voicemail access is rejected.",
+      "drop_when": "upstream DbModifierWithNotification checks selections with a strict SQLiteQueryBuilder"
+    },
+    {
+      "id": "0228",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0228-photo-picker-mime-types.patch",
+      "sha256": "9e3e31cae72e539f52d364d2880a1baa226497b995447215de24654a6fecb255",
+      "title": "Accept only well formed image and video types in the photo picker",
+      "kind": "fix",
+      "files": {
+        "photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerFeatureInfo.java": [
+          "100644 c49278f50bc5facd7cf6f21595d798fc30ed4b83",
+          "100644 65049a53978500d042d2d3a5d98b2f9533380873"
+        ],
+        "photopicker/framework/java/android/widget/photopicker/PhotoPickerMimeTypeUtils.java": [
+          null,
+          "100644 0dfab1e5cee421a3213dbae7dcf2efb7f71158ab"
+        ],
+        "photopicker/framework/java/android/widget/photopicker/PhotoPickerSelectionParams.java": [
+          "100644 6ee70924c06a824a836386bb9f881e6252f61bf3",
+          "100644 da8f4be7c75f82272b642cdc6a344bd2c0e398d7"
+        ],
+        "photopicker/src/com/android/photopicker/core/configuration/ConfigurationManager.kt": [
+          "100644 d3650874e786bfb9bfee7c4ab82f977a10e52394",
+          "100644 56d816a0a8ab9ec08f6b03d438afb0ee54cf76a5"
+        ],
+        "photopicker/src/com/android/photopicker/extensions/Intent.kt": [
+          "100644 be81fa78f7bbef9e72b5eea5fa0a6fe85c3b8cb4",
+          "100644 db4296086365ee280945c33149ba2f0a2db48913"
+        ],
+        "photopicker/tests/src/com/android/photopicker/extensions/IntentTest.kt": [
+          "100644 b4a323b0d1ef85b8051f126d36c1463b6d5df2c8",
+          "100644 da0088a2d793d1978add177305f93b8e41756d12"
+        ]
+      },
+      "test": "PhotopickerTests IntentTest. MIME types with a malformed subtype are refused or filtered.",
+      "drop_when": "upstream PhotoPickerMimeTypeUtils or the photo picker checks the whole MIME type against a pattern"
+    },
+    {
+      "id": "0229",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0229-photo-picker-empty-mime-filter.patch",
+      "sha256": "eefdd3b835c62f90c09b734d9938d172c128b27e7a1f953996fb345caa501f28",
+      "title": "Ignore photo picker filters without any MIME type",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/photopicker/v2/model/MediaQuery.java": [
+          "100644 755c4f927e5bc942327cbaa00f4d6bf74238b8fa",
+          "100644 94f5d87cc4b01c93506fb9c1e1dd1cf9e08a4956"
+        ],
+        "tests/src/com/android/providers/media/photopicker/v2/PickerDataLayerV2Test.java": [
+          "100644 fbeedc5b5f124bab05eba5d2060fb2b1425aa73f",
+          "100644 a23a760595de800f4ec4fd1f68eb181db0a9a20e"
+        ]
+      },
+      "test": "MediaProviderTests PickerDataLayerV2Test. A filter without any MIME type is ignored.",
+      "drop_when": "upstream MediaQuery handles an empty list of MIME types"
+    },
+    {
+      "id": "0230",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0230-merged-album-authority.patch",
+      "sha256": "07f8e33bb3dc7020e7f90174e66999053a5c4ce60f90180b4f735840bd8d2164",
+      "title": "Only use the current providers as authority of merged photo picker albums",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/photopicker/v2/sqlite/PickerMediaDatabaseUtil.java": [
+          "100644 5e93429b0f31f02e5497f4d47eeed7eb9bc26867",
+          "100644 5992e7c3caac0772130d34d628c215ebc570b22e"
+        ]
+      },
+      "test": "On the phone, the Videos and Favorites albums of the photo picker show the media of the current providers. The album tests of MediaProviderTests PickerDataLayerV2Test still pass",
+      "drop_when": "upstream PickerMediaDatabaseUtil.getMergedAlbumsCursor uses only the local or cloud authority"
+    },
+    {
+      "id": "0231",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0231-media-documents-read-write.patch",
+      "sha256": "2232dbef0308eb3eb3866746d517cac3cd7b3540cf29652a4919dc50f14a60bc",
+      "title": "Require read access to open media documents for reading and writing",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/MediaDocumentsProvider.java": [
+          "100644 3d53bc473444c7ea099b061f18493b0b1f8594e0",
+          "100644 dedfac482b10ec7557d06d73506c433f9d5bab26"
+        ],
+        "tests/src/com/android/providers/media/MediaDocumentsProviderTest.java": [
+          "100644 79690a5c69685d36812a031e97cf4d60a61d4f55",
+          "100644 f3a7748e6421633a06bbfbe5cecd9da3147597bf"
+        ]
+      },
+      "test": "MediaProviderTests MediaDocumentsProviderTest. Mode rw with only a write grant throws SecurityException.",
+      "drop_when": "upstream MediaDocumentsProvider checks read access for the mode rw"
+    },
+    {
+      "id": "0232",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0232-media-files-read-write.patch",
+      "sha256": "6ae6288387a3daa14683d9968e0118025c7608338e4daf76159af50f6311e2a6",
+      "title": "Require read access to open media files for reading and writing",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/MediaProvider.java": [
+          "100644 638d0699f381657b5f266b821d7139becbebd2da",
+          "100644 d2e22b9ffc8dcc8fae44df1bdda4ad81513ae37d"
+        ]
+      },
+      "test": "On the phone, an app with only a write grant for a media file can open it with w and gets a SecurityException for rw.",
+      "drop_when": "upstream MediaProvider checks read access before it opens a file for reading and writing"
+    },
+    {
+      "id": "0233",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0233-media-provider-cross-user.patch",
+      "sha256": "d975bcb1e15feb3200419946a7523e44de3e70b45ebe1eef58c95050207edf7a",
+      "title": "Limit media provider calls of other users to users that share their media",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/MediaProvider.java": [
+          "100644 d2e22b9ffc8dcc8fae44df1bdda4ad81513ae37d",
+          "100644 5db3f0e4cc9e5f7fc5c844b0c0aceff10154824f"
+        ],
+        "src/com/android/providers/media/PermissionActivity.java": [
+          "100644 8f0537f93477f18cf394d20eea670fd3aabe90f5",
+          "100644 f48910ea7f1c16fc679f8bcec104f82197162e09"
+        ],
+        "tests/src/com/android/providers/media/MediaProviderTest.java": [
+          "100644 63e563148b560190bf4ccc28d647ff72315e5db9",
+          "100644 a9f4a7882f6774619cbb7f5296bcf27ce412b8cb"
+        ],
+        "tests/src/com/android/providers/media/PermissionActivityTest.java": [
+          "100644 2dc7d2e72036291f02f230280fff59bdde056539",
+          "100644 99b836fe1fc9e844ab31f03dd020665455e0854d"
+        ]
+      },
+      "test": "MediaProviderTests MediaProviderTest and PermissionActivityTest. Calls of a user that does not share its media are refused.",
+      "drop_when": "upstream MediaProvider checks the calling user in the methods behind call()"
+    },
+    {
+      "id": "0234",
+      "project": "packages/providers/MediaProvider",
+      "file": "patches/packages/providers/MediaProvider/0234-redact-more-heif-brands.patch",
+      "sha256": "7188e045fee0cec1bf2930a0b14568591f9d324e9e1a49fd7a3d40a6eb3576cd",
+      "title": "Redact the location of HEIF images with more HEVC and AV1 file type brands",
+      "kind": "fix",
+      "files": {
+        "src/com/android/providers/media/util/RedactionUtils.java": [
+          "100644 17fa8874a6fa98703cb9897f1b81e1e9e9a180d3",
+          "100644 7fbbd965fa5d0d1bdcd8f9f877cda8c22995497a"
+        ],
+        "tests/src/com/android/providers/media/util/RedactionUtilsTest.java": [
+          "100644 b641facfe1927089ea0a25407b102ec4b9adf933",
+          "100644 6b6057552616c3d4191eddaff6a4bac882aef249"
+        ]
+      },
+      "test": "MediaProviderTests RedactionUtilsTest. The location of a heix, heis, heim or mif2 image is redacted.",
+      "drop_when": "upstream RedactionUtils reads the list of compatible brands of the file type box"
+    },
+    {
+      "id": "0235",
+      "project": "packages/services/Telephony",
+      "file": "patches/packages/services/Telephony/0235-isdr-partial-select.patch",
+      "sha256": "7d271699256fee41bb0f9436eca5ececb9ea914456edd57ce0abdcaabc623187",
+      "title": "Limit partial and empty card selects that can reach the ISD-R to the LPA",
+      "kind": "fix",
+      "files": {
+        "src/com/android/phone/PhoneInterfaceManager.java": [
+          "100644 c634fc09d0aa4eadc5c465dd197f699c5b906bf2",
+          "100644 11f1a28fa8f199694de0b12dff045209bdfba971"
+        ],
+        "tests/src/com/android/phone/PhoneInterfaceManagerTest.java": [
+          "100644 ae4672593dfbdb2a67c742325b9d1ee71a15b1b3",
+          "100644 c3614698bfd21e2aa9ec5ffeddef56cf8a866697"
+        ]
+      },
+      "test": "TeleServiceTests PhoneInterfaceManagerTest. A select with a part of the ISD-R AID, or an empty select on an eUICC, from an app other than the LPA throws SecurityException.",
+      "drop_when": "upstream PhoneInterfaceManager compares a partial or empty AID with the ISD-R"
+    },
+    {
+      "id": "0236",
+      "project": "packages/services/Telephony",
+      "file": "patches/packages/services/Telephony/0236-dial-as-calling-user.patch",
+      "sha256": "4d470f774651ceb9ba1f05c9384b7a831af6573cc32ae785e38d27b34f7f1b3b",
+      "title": "Open the dialer for the calling user and stop the direct call method",
+      "kind": "fix",
+      "files": {
+        "src/com/android/phone/PhoneInterfaceManager.java": [
+          "100644 11f1a28fa8f199694de0b12dff045209bdfba971",
+          "100644 3a0a72da0a23352112cf3a6cff867da6c44e4c2a"
+        ],
+        "tests/src/com/android/phone/PhoneInterfaceManagerTest.java": [
+          "100644 c3614698bfd21e2aa9ec5ffeddef56cf8a866697",
+          "100644 115e287b8d4449ddda1caca30e2388d23d08afe5"
+        ]
+      },
+      "test": "TeleServiceTests PhoneInterfaceManagerTest. The direct call method starts no activity. On the phone, TelephonyManager.dial of an app in a work profile opens the dialer of that profile",
+      "drop_when": "upstream PhoneInterfaceManager.dialForSubscriber starts the dialer as the calling user and callForSubscriber starts nothing"
+    },
+    {
+      "id": "0237",
+      "project": "packages/services/Telephony",
+      "file": "patches/packages/services/Telephony/0237-voicemail-provider-permission.patch",
+      "sha256": "fcfafd1408fa9451161e04f9a14e9cc29dd2fb712ff06d5346c599c88c08b463",
+      "title": "Limit voicemail provider setup to carrier apps and apps that can change phone settings",
+      "kind": "fix",
+      "files": {
+        "src/com/android/phone/settings/VoicemailProviderListPreference.java": [
+          "100644 b906ca932e067dc959d7555d02eb066d061276f5",
+          "100644 402e3b337f4d7518ab7d4152c47f6383a06d31da"
+        ],
+        "src/com/android/phone/settings/VoicemailSettingsActivity.java": [
+          "100644 b8423b9b0ea36fa0a1ed70f4b0dfe35c3886196e",
+          "100644 a6c5e1faf71036ebedbd83edfaed2f7566d6a63a"
+        ]
+      },
+      "test": "On the phone, voicemail settings only list providers with carrier privileges or MODIFY_PHONE_STATE.",
+      "drop_when": "upstream VoicemailProviderListPreference checks the package of a voicemail provider"
+    },
+    {
+      "id": "0238",
+      "project": "packages/services/Telephony",
+      "file": "patches/packages/services/Telephony/0238-system-contact-picker.patch",
+      "sha256": "9690bd567e4183c5e894ec094112593225ed52451520250bd4b6e3229cfa025d",
+      "title": "Pick contacts for call settings only with a system app",
+      "kind": "fix",
+      "files": {
+        "src/com/android/phone/EditPhoneNumberPreference.java": [
+          "100644 505c28497c58bbb3d8c4f54b8462277d06786268",
+          "100644 4764a7b8290a739cd007c170d525c9594889697b"
+        ]
+      },
+      "test": "On the phone, the contact button of the call forwarding number opens the system Contacts app, also with another picker installed.",
+      "drop_when": "upstream EditPhoneNumberPreference picks contacts with a system app"
+    },
+    {
+      "id": "0239",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0239-verification-status-managed-calls.patch",
+      "sha256": "1b2b172d88d8a1cbe257fe70931a5c752466a7d45f4d968187e5a77b796ff2f9",
+      "title": "Only use the caller verification status of managed connection services",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/Call.java": [
+          "100644 bb9b28617371f515a3b9a91dbefc6251ad698ad9",
+          "100644 5ddd370a5a5333c2a36c07aec40e2750a19a0625"
+        ],
+        "src/com/android/server/telecom/CallsManager.java": [
+          "100644 07952026a21340ad399791fa4a686810eb40b475",
+          "100644 5578f7a71d94eca8b59f0623229f796e75d0a3bf"
+        ],
+        "tests/src/com/android/server/telecom/tests/CallTest.java": [
+          "100644 b212aa7be1d0c31c1a7e74d88aa0831a1e827bff",
+          "100644 c17760c4a4a99dcaeeee15a1303113c8be5ca822"
+        ]
+      },
+      "test": "TelecomUnitTests CallTest. The verification status of a self-managed call stays not verified.",
+      "drop_when": "upstream Call has setCallerNumberVerificationStatusFromConnectionService"
+    },
+    {
+      "id": "0240",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0240-reject-calls-of-other-users.patch",
+      "sha256": "eb05912f14c851a696c60f0b78eac9460dbe1b5d1ec8ea92852e4f8ae09580c8",
+      "title": "Reject incoming calls of users outside of the current profile group",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/CallsManager.java": [
+          "100644 5578f7a71d94eca8b59f0623229f796e75d0a3bf",
+          "100644 3060349e7ec0257a349e5648e74aa8e1d7ae219d"
+        ],
+        "tests/src/com/android/server/telecom/tests/CallsManagerTest.java": [
+          "100644 70fea187061c912ad0491948272c2f39d92f26dc",
+          "100644 717e4831b76794d8cd9e9d43eb68a0558f02c13f"
+        ]
+      },
+      "test": "TelecomUnitTests CallsManagerTest. An incoming call of a user outside of the current profile group is rejected.",
+      "drop_when": "upstream CallsManager checks the profile group of the user of an incoming call"
+    },
+    {
+      "id": "0241",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0241-post-call-screen-user.patch",
+      "sha256": "e419d8e33ad96ccf8400f38a011bfd926672b14cc223644dfd58d8f08202ed17",
+      "title": "Open the post call screen for the user of the call",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/CallsManager.java": [
+          "100644 3060349e7ec0257a349e5648e74aa8e1d7ae219d",
+          "100644 46c34ae5439b8e4b62bc9611f86868f5f045b897"
+        ],
+        "tests/src/com/android/server/telecom/tests/CallsManagerTest.java": [
+          "100644 717e4831b76794d8cd9e9d43eb68a0558f02c13f",
+          "100644 90b448baa29fae3fc48a362c3f3e9fcf7a5fc52e"
+        ]
+      },
+      "test": "TelecomUnitTests CallsManagerTest. The post call screen starts for the user of the call.",
+      "drop_when": "upstream CallsManager starts the post call screen as the user of the call"
+    },
+    {
+      "id": "0242",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0242-clear-accounts-with-lock.patch",
+      "sha256": "c1dee328cc7ffde6e9664481a7b8c47e20c8227af66a3669b603947aa2f18c66",
+      "title": "Hold the Telecom lock while clearing the accounts of removed packages",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/PackageRemovedReceiver.java": [
+          "100644 2de6b640d0d0f7620c2168b2e11838c5e16ebefa",
+          "100644 c5464cc50931332ea543bf417971a804810da805"
+        ],
+        "src/com/android/server/telecom/TelecomServiceImpl.java": [
+          "100644 c988ffaefda5b04b949d2847e9353b2f0be85654",
+          "100644 9bf092a74a4216901cdc3a00052476fb11b924ea"
+        ],
+        "tests/src/com/android/server/telecom/tests/PackageRemovedReceiverTest.java": [
+          "100644 cdd6df869b5a48b58ff9d14f202ed46062bde78d",
+          "100644 53f9a3e913e40dd158eeb77616df00b5f0059d5f"
+        ]
+      },
+      "test": "TelecomUnitTests PackageRemovedReceiverTest. Accounts of a removed package are cleared with the lock held.",
+      "drop_when": "upstream PackageRemovedReceiver takes the Telecom lock"
+    },
+    {
+      "id": "0243",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0243-self-managed-no-emergency-report.patch",
+      "sha256": "69a06e0bb2d2df4bb0a25c09ad7fc0402b929c67cd8971904fced001f2047d42",
+      "title": "Do not report self-managed calls as outgoing emergency calls",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/PhoneStateBroadcaster.java": [
+          "100644 ad694be0db722df8343dd5e68ce1b4e236f0260d",
+          "100644 2413c12fb8ac5b96ddbfd13161ef4fa7bd30aae2"
+        ],
+        "tests/src/com/android/server/telecom/tests/PhoneStateBroadcasterTest.java": [
+          "100644 5372faf28c12a65f60fd9a3d925c6bf06ff75fd9",
+          "100644 730017da909ca4861a1e9bc88e750082ba36b978"
+        ]
+      },
+      "test": "TelecomUnitTests PhoneStateBroadcasterTest. A self-managed call to an emergency number is not reported as outgoing emergency call.",
+      "drop_when": "upstream PhoneStateBroadcaster skips self-managed calls"
+    },
+    {
+      "id": "0244",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0244-emergency-disconnect-notification.patch",
+      "sha256": "65ff0a9b807ac98a96eaaba8dc66db05b0c33c88dd110aff26aeb77089dbb128",
+      "title": "Limit the emergency disconnect notification to managed calls",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/ui/DisconnectedCallNotifier.java": [
+          "100644 7a8902517ad67492d5d379cf83a0df686627a171",
+          "100644 3008b16ada3823b61daa0c114ed991dbd48dce71"
+        ],
+        "tests/src/com/android/server/telecom/tests/DisconnectedCallNotifierTest.java": [
+          "100644 e13f47beb919b2f7375409c09c208f6bed3d0dc6",
+          "100644 2a0516a77b4ea5014d78abe4db9dab993b3b7e4b"
+        ]
+      },
+      "test": "TelecomUnitTests DisconnectedCallNotifierTest. No notification for self-managed calls or for a cause that only a connection service without a SIM account reported. A call that Telecom ends for an emergency call still shows it",
+      "drop_when": "upstream DisconnectedCallNotifier checks the account of the call before the emergency notification"
+    },
+    {
+      "id": "0245",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0245-incoming-calls-current-user.patch",
+      "sha256": "aa7d9dd6aef652c0e5434f47c731064cd6d010e28fc4d19250ff7e8b05db85ad",
+      "title": "Limit calls added by apps to the current user and its profiles",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/TelecomServiceImpl.java": [
+          "100644 9bf092a74a4216901cdc3a00052476fb11b924ea",
+          "100644 4cfc72e34e03e238c4eceaa835200252d5f3fc0e"
+        ],
+        "tests/src/com/android/server/telecom/tests/TelecomServiceImplTest.java": [
+          "100644 b83f32ce22fee5b2fac570143ea8969c67227572",
+          "100644 9a3c024ac5865606ac2605bed79c1b58569ad4bc"
+        ]
+      },
+      "test": "TelecomUnitTests TelecomServiceImplTest. addNewIncomingCall of an app outside of the current profile group throws SecurityException.",
+      "drop_when": "upstream TelecomServiceImpl checks the calling user in addCall, addNewIncomingCall and addNewIncomingConference"
+    },
+    {
+      "id": "0246",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0246-no-existing-self-managed-connection.patch",
+      "sha256": "4acfec8d0b78f594fbf41db3bffafb21320340f5dd53a50487b098d132e1bd1e",
+      "title": "Do not add existing connections to self-managed accounts",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/ConnectionServiceWrapper.java": [
+          "100644 fc6c413c4081c090d3bd632f96278e4efa879192",
+          "100644 3d1dd07c73d49951b9179f3ba68a4dc7edef2b07"
+        ],
+        "tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java": [
+          "100644 296420f2d1fbf952b9f2a19287e400ffacd39354",
+          "100644 deaab30e5dc481eb5549fca7fc5b02d4ded42d77"
+        ]
+      },
+      "test": "TelecomUnitTests ConnectionServiceWrapperTest. addExistingConnection with a self-managed account adds no call.",
+      "drop_when": "upstream ConnectionServiceWrapper.addExistingConnection refuses self-managed accounts"
+    },
+    {
+      "id": "0247",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0247-connection-service-own-accounts.patch",
+      "sha256": "487d718308e83987bdb65521d37d8572a16200cd592c0cd9e269a58a91b40907",
+      "title": "Only let connection services use phone accounts they own",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/ConnectionServiceWrapper.java": [
+          "100644 3d1dd07c73d49951b9179f3ba68a4dc7edef2b07",
+          "100644 4032d5806cbf1da8061f467e2635bd5fb80ecead"
+        ],
+        "tests/src/com/android/server/telecom/tests/ConnectionServiceWrapperTest.java": [
+          "100644 deaab30e5dc481eb5549fca7fc5b02d4ded42d77",
+          "100644 00eddde9c6df7302750b75eaf74b25a0162cc594"
+        ]
+      },
+      "test": "TelecomUnitTests ConnectionServiceWrapperTest. A conference on an account of another package is refused and a changed account is reset.",
+      "drop_when": "upstream ConnectionServiceWrapper checks the owner of a phone account reported by a connection service"
+    },
+    {
+      "id": "0248",
+      "project": "packages/services/Telecomm",
+      "file": "patches/packages/services/Telecomm/0248-in-call-services-current-user.patch",
+      "sha256": "bee22cae84cc50644e5276d5d9f68ff814b65468fea72bcb8f399deaf331dba6",
+      "title": "Bind call services only for the current user and its profiles",
+      "kind": "fix",
+      "files": {
+        "src/com/android/server/telecom/InCallController.java": [
+          "100644 1cd1b20c0b363638e60b83b9726c4bd77ea57350",
+          "100644 93eb8074d2ea49a185d8acc92fad663779bb5a5c"
+        ],
+        "tests/src/com/android/server/telecom/tests/InCallControllerTests.java": [
+          "100644 6c483079b6ad15158191e49975a671aaf6b71541",
+          "100644 77e60b1399611d87a987d95715133e9a819ffb04"
+        ]
+      },
+      "test": "TelecomUnitTests InCallControllerTests. No in-call service is bound for a user outside of the current profile group, and services of a former user are unbound.",
+      "drop_when": "upstream InCallController checks the user of the call before it binds"
+    },
+    {
+      "id": "0249",
+      "project": "frameworks/av",
+      "file": "patches/frameworks/av/0249-mp3-output-size.patch",
+      "sha256": "875b4c768dd0832f58c41fb32f75b38fff82155ae8f860a659f8f49f78bf028a",
+      "title": "Check the MP3 decoder output size before each frame",
+      "kind": "fix",
+      "files": {
+        "media/codec2/components/mp3/C2SoftMp3Dec.cpp": [
+          "100644 b040f7b3b31a44366fdb22b3b2c9077fbe2c4d0c",
+          "100644 a8f2c81492ace511049156835f3d6d3e828940ff"
+        ]
+      },
+      "test": "Normal MP3 files decode as before. The decoder adds up the frame sizes in size_t, refuses more than 2 GB for one input buffer and stops with an error when a frame does not fit in the rest of the output block",
+      "drop_when": "upstream C2SoftMP3::process compares each frame size with the remaining output capacity"
+    },
+    {
+      "id": "0250",
+      "project": "frameworks/av",
+      "file": "patches/frameworks/av/0250-record-stop-while-starting.patch",
+      "sha256": "b1661acd481963cc71e32c5ea83fa29011cec049450849a2393fa0838a155dbd",
+      "title": "Stop a record track that is stopped while it starts",
+      "kind": "fix",
+      "files": {
+        "services/audioflinger/Threads.cpp": [
+          "100644 ddd7b233761f5ce8e25843a2ae42b33d36f37277",
+          "100644 7a5c7b7535ffe1f0c9cf52ac864035eb40edd22e"
+        ],
+        "services/audioflinger/Threads.h": [
+          "100644 7065a3016a1b55dce1750b55b588079aa7482b1c",
+          "100644 ea6b7f9dc7607b05c36e28a1eff1922025be4f37"
+        ]
+      },
+      "test": "A recording stopped while startInput() is still running ends in the paused state, its input is stopped and start() returns INVALID_OPERATION. Starting it again before startInput() returns keeps the recording",
+      "drop_when": "upstream RecordThread::stop handles a track in STARTING_1"
+    },
+    {
+      "id": "0251",
+      "project": "external/libhevc",
+      "file": "patches/external/libhevc/0251-hevc-chroma-format-change.patch",
+      "sha256": "7dd0ed0bfc5b7f8dd40aeeb073b26ff16dd4375175a60bcacbcaa3c3794d4699",
+      "title": "Reject a chroma format change after the buffers are allocated",
+      "kind": "fix",
+      "files": {
+        "decoder/ihevcd_api.c": [
+          "100644 cc36543e50bcfe84f0a753ab3d1931bb993a0144",
+          "100644 ab88aa04e5b3d44ea89affe8edef9c3269999b1d"
+        ],
+        "decoder/ihevcd_parse_headers.c": [
+          "100644 efb18fdbb931eec220b4df955b1ceacad7a055bd",
+          "100644 2fdfa13ce455c5ee6fa030b75d0ff781b463ffdb"
+        ],
+        "decoder/ihevcd_structs.h": [
+          "100644 e2530927de85c71eaac834af60147d4d495ceb9a",
+          "100644 8b4689916612566e78a4f46560ec39edf079c9f2"
+        ]
+      },
+      "test": "A stream whose second SPS keeps the size and changes the chroma format stops with an unsupported chroma format error. Normal HEVC and HEIC files decode as before",
+      "drop_when": "upstream ihevcd_parse_sps compares the chroma format with the one the buffers were allocated for"
+    },
+    {
+      "id": "0252",
+      "project": "system/unwinding",
+      "file": "patches/system/unwinding/0252-unwinder-xz-block-sizes.patch",
+      "sha256": "715aab5d7ce18eb6e49d2ec4f2e0f7870f8561764a5e42ac3bcabbeafe142dcd",
+      "title": "Keep mini debug info block sizes in 64 bits and limit their sum",
+      "kind": "fix",
+      "files": {
+        "libunwindstack/MemoryXz.cpp": [
+          "100644 12b566931e33d08d69a536bc17f82f99b2965974",
+          "100644 bcab2f3cb86502d1a5d8eda3ce1cf594f340072f"
+        ],
+        "libunwindstack/MemoryXz.h": [
+          "100644 2ca18c38b3643176bbd7673b742c9c87bcef10e0",
+          "100644 3bcbe89b4250a3567261cac4f7089cac36806925"
+        ],
+        "libunwindstack/tests/MemoryXzTest.cpp": [
+          "100644 6597240621f384541005a242803807911337ff90",
+          "100644 fbfdf1322653a24bb588715c0b0bc9ce2edc849a"
+        ]
+      },
+      "test": "MemoryXzTest passes, with the new tests LargestDecompressedSize and DecompressedSizeTooLarge. A crash still gives a full backtrace",
+      "drop_when": "upstream MemoryXz::ReadBlocks refuses a decompressed size over 31 bits"
+    },
+    {
+      "id": "0253",
+      "project": "packages/modules/Bluetooth",
+      "file": "patches/packages/modules/Bluetooth/0253-bluetooth-legacy-auto-pair.patch",
+      "sha256": "5f0c18e6aafca5367f6fa4cb6abcbed395a5f1ba1966e49ab9401c14c45c2c07",
+      "title": "Ask the user for the PIN when pairing legacy accessories",
+      "kind": "fix",
+      "files": {
+        "system/btif/src/btif_dm.cc": [
+          "100644 fbc438ecabba2c11a299506fb4825e77a9c20fc6",
+          "100644 50d15fb44bb103a53a85ed6e378c9389e3fa21d9"
+        ]
+      },
+      "test": "Pairing an old accessory that uses a PIN shows the PIN dialog instead of trying 0000 on its own. Accessories with secure simple pairing are not affected",
+      "drop_when": "upstream btif_dm_pin_req_evt has no automatic 0000 reply, or enables btsec_disable_legacy_auto_pair"
+    },
+    {
+      "id": "0254",
+      "project": "external/icing",
+      "file": "patches/external/icing/0254-visibility-writer-uid.patch",
+      "sha256": "1ad0a642cd029775fa0808ba3d32df37f687b675e5cd817067371801faf61b7a",
+      "title": "Store the uid that wrote a visibility setting",
+      "kind": "fix",
+      "files": {
+        "proto/icing/proto/visibility.proto": [
+          "100644 d682ff1f99b1ce24c2e16fee42207b4870c7a99c",
+          "100644 bf4c37d72bb158a5fbc90022d1b331dc06aa60c4"
+        ]
+      },
+      "test": "The AppSearch entry that uses the field compiles, and settings stored without it read as an unknown writer",
+      "drop_when": "upstream AndroidVOverlayProto has writer_uid"
+    },
+    {
+      "id": "0255",
+      "project": "packages/modules/AppSearch",
+      "file": "patches/packages/modules/AppSearch/0255-private-compute-data-separation.patch",
+      "sha256": "06499584fada2ae6b1ae9592aaa4a7e89f27365f1474dd9a0d464c941f127e3b",
+      "title": "Keep AppSearch data from Private Compute Core processes separate",
+      "kind": "fix",
+      "files": {
+        "framework/java/external/android/app/appsearch/InternalVisibilityConfig.java": [
+          "100644 30460bf2ed048182af8ec0baac173a193022fb8f",
+          "100644 86846822c757b463546db682cc229d757b51b05b"
+        ],
+        "service/java/com/android/server/appsearch/AppSearchManagerService.java": [
+          "100644 c382a8b07270d8242fcadae36fc099f23dc75752",
+          "100644 652de2bb84e04fa7a83a8495178b4ae92f1d9945"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/AccountStore.java": [
+          "100644 41b18cd4bada288cdf8712f8125bf49028cee27a",
+          "100644 d1d04abc7d1508b9c186cd09f5901bf0ee6346bf"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/AppSearchImpl.java": [
+          "100644 e35cd65503bfc2f1ddf12b98c471a01e7f1c5376",
+          "100644 e487e96d1cf84037307d87de5fa679859d289b6b"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/converter/SearchSpecToProtoConverter.java": [
+          "100644 59e023dd12d0089a0849caf6f7317501a4ab21c4",
+          "100644 5cda449fb6f3901bf7cbcc59d4692e9500263a66"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/converter/SearchSuggestionSpecToProtoConverter.java": [
+          "100644 142ebfd2acbd68d093359fcf04ef22a8e3892fef",
+          "100644 494ccd34704cac5c4ca258178f44a59ddd1c5332"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/stats/SetSchemaStats.java": [
+          "100644 b6ee394af80d606aabc5da7ca4847d178bef5705",
+          "100644 9d7eab55146914519856354486323a78552542c3"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/visibilitystore/PccEncapsulationUtil.java": [
+          null,
+          "100644 1a5368d497cc4b04658b44b306ea4fe7166976d6"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityChecker.java": [
+          "100644 139920321dc4de0d7484591779384fb0fba70c44",
+          "100644 568d2ca4830de0bfce6941ff150102d7b2e0df85"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityStore.java": [
+          "100644 de3b62c51fc5c37a2ad0d06a2cccac90b19b015c",
+          "100644 b0209511409d97635dceabd776815351fc163c4a"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityToDocumentConverter.java": [
+          "100644 c514470f96180b822266183ee9ab64f569031ee4",
+          "100644 1fcff5e76116fcc6d9da184d986854231fa89018"
+        ],
+        "service/java/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityUtil.java": [
+          "100644 12d2c91ed25bb0b81ca3ec78c1af299bc8c8c4ec",
+          "100644 83e9ce22868c3c8337a15d85901178e42ec4dce6"
+        ],
+        "service/java/com/android/server/appsearch/visibilitystore/VisibilityCheckerImpl.java": [
+          "100644 3b9c7d857809e51ea9fbdcf2e470ac453951507b",
+          "100644 53f4ae63c9628a44d15298ef21be6e4e6a9b087d"
+        ],
+        "testing/coretests/src/android/app/appsearch/external/app/InternalVisibilityConfigTest.java": [
+          "100644 6ef04ec7b55957a886c11571abb47320ae936e70",
+          "100644 27003fa7ca027e9be1d678f73d4ed4568987dfbc"
+        ],
+        "testing/mockingservicestests/src/com/android/server/appsearch/AppSearchManagerServiceReceiverTest.java": [
+          "100644 2a0910abc2ae5f757868c7730c0d26e6184610e2",
+          "100644 967dc3e57b9a86e8e94e11172badd551ed5aca02"
+        ],
+        "testing/mockingservicestests/src/com/android/server/appsearch/AppSearchManagerServiceTest.java": [
+          "100644 309bc07625b01a1969b29f3e5870a88d6170708e",
+          "100644 492e19b0badec9c98278ce41da59b9b97c60acb9"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/AdbDumpUtilTest.java": [
+          "100644 9647d326543d0cb2a13c0a87e53a8a0db772d198",
+          "100644 4bb0600c87ac16f6c468bee0a5e677402977833d"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/external/localstorage/AppSearchImplTest.java": [
+          "100644 a9307b613705b938e9a2c878812f73c7c96dc489",
+          "100644 0eff108b205f62ec759b5235dccf2c7525f795ce"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/external/localstorage/AppSearchLoggerTest.java": [
+          "100644 4ec8167e12306a247f4d7ffb8367a42152c6c8be",
+          "100644 213073137e0c3a7e1c06dccb147a56d584fb9b68"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityStoreMigrationFromV2Test.java": [
+          "100644 0542432ee7b69c905535cf1be2d7f1016116f722",
+          "100644 a7900727e823fbdc5df7128321d31aa40b82469d"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityStoreMigrationHelperFromV0Test.java": [
+          "100644 7ef9b9230d7756a8983919f9be5f8ba7e40789e5",
+          "100644 986ea6070d19ccac0f304935d4d1308bb946e038"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityStoreMigrationHelperFromV1Test.java": [
+          "100644 f9bc8f5e4ad7a7fab3fa161fabd6c830e7a7aa3d",
+          "100644 2df07caa30451995b70cfff40b74b8d0a3962def"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityStoreTest.java": [
+          "100644 1b748a70c13b2f960f21a4994f073563aadcaf98",
+          "100644 4f64a78055ca92206062bc3117969a62a1b9681b"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/external/localstorage/visibilitystore/VisibilityToDocumentConverterTest.java": [
+          "100644 424ffc3b884d31458bae2b00a23d86a567605ef1",
+          "100644 0e766329a217b488ac5d95d3b2af4176b208563b"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/isolated_storage_service/DataMigrationUtilTest.java": [
+          "100644 30d06e313327deede177aab0437057e75e7ff5ea",
+          "100644 fb4eb50547dd46c138a2fa69760fc59a1f75f58d"
+        ],
+        "testing/servicestests/src/com/android/server/appsearch/visibilitystore/PccVisibilityCheckerImplTest.java": [
+          "100644 32e1d15de3289f9433c67abff6676b90b327842a",
+          "100644 14ae6dc422b8301c09721ecd94163fb84a22ed96"
+        ]
+      },
+      "test": "AppSearchServicesTests AppSearchImplTest, PccVisibilityCheckerImplTest and VisibilityToDocumentConverterTest, AppSearchCoreTests InternalVisibilityConfigTest. Apps that use AppSearch keep their data and search works as before after the update. Needs the external/icing entry before it",
+      "drop_when": "upstream InternalVisibilityConfig has getWriterUid and AndroidVOverlayProto has writer_uid"
+    },
+    {
+      "id": "0256",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0256-transform-scale-double.patch",
+      "sha256": "b53932fdc8918c709824a2ee835a4d9175c6d049de355763f9d2180af4cd6187",
+      "title": "Compute the transform scale in double precision",
+      "kind": "fix",
+      "files": {
+        "libs/ui/Transform.cpp": [
+          "100644 711481c3700a89d610f714c0b486c15505b41908",
+          "100644 471ed2fb9753894bd88b827237580e39225d748a"
+        ],
+        "libs/ui/tests/Transform_test.cpp": [
+          "100644 fa584e40bf26910d1ddf0142b8075ad1433a7770",
+          "100644 a483c5680acc3393936dc621bb0225640c1c3699"
+        ]
+      },
+      "test": "Layers with very small or very large scales keep a correct scale. Normal scaling and rotation look as before",
+      "drop_when": "upstream Transform::getScaleX and getScaleY square in double"
+    },
+    {
+      "id": "0257",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0257-cross-process-merge.patch",
+      "sha256": "05c09c5f5b75b37d011d6982cbef75d57a384f591a736f6547bed425c76b8bc1",
+      "title": "Sanitize transactions merged across processes",
+      "kind": "fix",
+      "files": {
+        "libs/gui/BLASTBufferQueue.cpp": [
+          "100644 3560d1f11783d3c5c87c86f8e47a44285a638fd6",
+          "100644 3b8034342f9661d3281e0ec732f188bd6cb5cf6b"
+        ],
+        "libs/gui/SurfaceComposerClient.cpp": [
+          "100644 84be4dcf68d03152756b862608b2c016a25fc48b",
+          "100644 706b267e0d56eb65e354064a1a9aadbebe164193"
+        ],
+        "libs/gui/include/gui/BLASTBufferQueue.h": [
+          "100644 cd1103872979c180ebe1b493d99577c0a24b5d14",
+          "100644 51d32188c40f733f946b4720ca2cb3e53f3fd274"
+        ],
+        "libs/gui/include/gui/SurfaceComposerClient.h": [
+          "100644 bf2be3b78003d3298c5fb563f782efb467532578",
+          "100644 837a343e9974c96029272437a06d0c571b8bec1f"
+        ],
+        "libs/gui/tests/BLASTBufferQueue_test.cpp": [
+          "100644 cc191631c67a2c82d87f87d835f869bbbddfc0cc",
+          "100644 572d079e0978b3f33adf40f2123374f93b6890b9"
+        ]
+      },
+      "test": "libgui_test BLASTBufferQueueTest.SanitizeForCrossProcessMerge_* and SetAsRemoteFor_*. On the phone, video, SurfaceView, split screen and rotation work as before and the log has no unexpected Stripped invalid buffer line",
+      "drop_when": "upstream BLASTBufferQueue::mergeWithNextTransaction sanitizes transactions from other processes"
+    },
+    {
+      "id": "0258",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0258-cursor-window-permission.patch",
+      "sha256": "98fa9ce975c62c55013eb9403552701572f0db4e552d3813af0435a8b52143d7",
+      "title": "Allow cursor layers only for callers with SurfaceFlinger access",
+      "kind": "fix",
+      "files": {
+        "services/surfaceflinger/FrontEnd/LayerCreationArgs.cpp": [
+          "100644 174a07887b87d510baa9ca7452628d50f3d04410",
+          "100644 69f85b33d7611b540e7676512365ee3cbc082f20"
+        ],
+        "services/surfaceflinger/tests/unittests/LayerLifecycleManagerTest.cpp": [
+          "100644 9e737fbdd1aaf7b56923313e055ebdd27bc0dc41",
+          "100644 4887b795e0c7f8a46350077473879ec374b6babe"
+        ]
+      },
+      "test": "libsurfaceflinger_unittest LayerLifecycleManagerTest.cursorWindowNeedsSurfaceFlingerAccess. On the phone, the pointer of a mouse still shows and moves",
+      "drop_when": "upstream LayerCreationArgs checks ACCESS_SURFACE_FLINGER of the real caller for eCursorWindow"
+    },
+    {
+      "id": "0259",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0259-finite-float-rect.patch",
+      "sha256": "ca7d45ef35417554650dfa3ab11de3954ac232816e897535f53d1c6ee0905718",
+      "title": "Treat float rects that are not finite as invalid",
+      "kind": "fix",
+      "files": {
+        "libs/ui/include/ui/FloatRect.h": [
+          "100644 caaa9265e4102a2da65cfd87d480ecd871226468",
+          "100644 4190b935fc75d1393fe0470ed8fe79e673ddb092"
+        ],
+        "libs/ui/tests/Rect_test.cpp": [
+          "100644 c3c8bd9fa462a73358da34c012facd75ddec1627",
+          "100644 9b6884f6bd63643353b2994820c6c693e68fc157"
+        ]
+      },
+      "test": "Rect_test FloatRectTest.*",
+      "drop_when": "upstream FloatRect::intersect and isValid check for finite values"
+    },
+    {
+      "id": "0260",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0260-layer-transform-range.patch",
+      "sha256": "e329ef531f767ec3083af4f679a36243e37a526587dc08ec739431c61b06f412",
+      "title": "Hide layers with transforms out of range",
+      "kind": "fix",
+      "files": {
+        "services/surfaceflinger/FrontEnd/LayerSnapshot.cpp": [
+          "100644 f507c3d988a8c846ac3d31e7000ccef3454c6e10",
+          "100644 d0647dc89fdebc249cf64a83694ab0148fb01ec3"
+        ],
+        "services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp": [
+          "100644 236914bb7ca238e43cc2695dc71be23189deff4d",
+          "100644 3b3e1d08719ff8dd17958e268c4be0f4c3b290f3"
+        ],
+        "services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp": [
+          "100644 a733548e9ebd5488481ec45fc2aae773dd739271",
+          "100644 f467fffadc93a480ad22330f9a5aa7d4b01de620"
+        ]
+      },
+      "test": "libsurfaceflinger_unittest LayerSnapshotTest.OutOfRangeTranslationHidesLayer, InvalidLocalTransformResetsBounds and NonFiniteCornerRadiiAreIgnored. On the phone, animations, picture in picture and rounded corners look as before",
+      "drop_when": "upstream LayerSnapshot::isTransformValid limits the translation and updateLayerBounds checks the local transform"
+    },
+    {
+      "id": "0261",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0261-layer-bounds-within-parent.patch",
+      "sha256": "4bedc1fcef8b463eef7b320164a8e325271c36d8de995ae6865461abc08e7983",
+      "title": "Keep the bounds of a layer within its parent",
+      "kind": "fix",
+      "files": {
+        "services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp": [
+          "100644 3b3e1d08719ff8dd17958e268c4be0f4c3b290f3",
+          "100644 5e1c955406bd0d3780eedc340610842564af8708"
+        ],
+        "services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp": [
+          "100644 f467fffadc93a480ad22330f9a5aa7d4b01de620",
+          "100644 aa65dff0fc96316192d7fffbe2e925dc51ebfee5"
+        ]
+      },
+      "test": "libsurfaceflinger_unittest LayerSnapshotTest.ChildStaysWithinParentOnScreen. On the phone, scaled windows and edge extension animations look as before",
+      "drop_when": "upstream LayerSnapshotBuilder::updateLayerBounds limits transformedBounds to those of the parent"
+    },
+    {
+      "id": "0262",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0262-layer-bounds-integer-range.patch",
+      "sha256": "047812671fa870947e082bdcc12bc9c144fab762228af08e6ac7bae50fead88f",
+      "title": "Check the range of layer bounds before integer conversion",
+      "kind": "fix",
+      "files": {
+        "services/surfaceflinger/FrontEnd/LayerSnapshot.cpp": [
+          "100644 d0647dc89fdebc249cf64a83694ab0148fb01ec3",
+          "100644 90c5d2d7e1ea2d36790648709ed2fce92a2ab05c"
+        ],
+        "services/surfaceflinger/Layer.cpp": [
+          "100644 39189baf018efa047835e936d190734948f08d1b",
+          "100644 9ec289e2e3180c8d8c692dee63b21e654d9e1a33"
+        ],
+        "services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp": [
+          "100644 aa65dff0fc96316192d7fffbe2e925dc51ebfee5",
+          "100644 31158bac5e281d84d3b857cf9babe36829495b81"
+        ]
+      },
+      "test": "libsurfaceflinger_unittest LayerSnapshotTest.opaqueRegionIsEmptyForOutOfRangeValues and opaqueRegionWithRoundedCorners",
+      "drop_when": "upstream LayerSnapshot::getOpaqueRegion and Layer::setIsSmallDirty check the range before the conversion"
+    },
+    {
+      "id": "0263",
+      "project": "frameworks/native",
+      "file": "patches/frameworks/native/0263-empty-parent-crop.patch",
+      "sha256": "9bbabcf00bdca3b90a8d39a8fe69e91c66f3f59998f6333c62ad1ece30708216",
+      "title": "Clip shadows and borders with an empty parent crop",
+      "kind": "fix",
+      "files": {
+        "libs/renderengine/include/renderengine/LayerSettings.h": [
+          "100644 1fedaac7c0b23e34422486545a7d74eec79db812",
+          "100644 e82da5fe1f7b52cfd701f11ffff754928d0ace5b"
+        ],
+        "libs/renderengine/skia/SkiaRenderEngine.cpp": [
+          "100644 d6cfad6310cfd130b7ae8001694e69a0f1f1f534",
+          "100644 60c2c3e35857d5291c38c6ba848f562c8e142fcd"
+        ],
+        "libs/renderengine/tests/RenderEngineTest.cpp": [
+          "100644 65f470d89030d9d4ec015f1c7c7335fd0cbfdf8d",
+          "100644 b020fe2e4a6cd8f6259bad2db65f301235f5b2c6"
+        ],
+        "services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFECompositionState.h": [
+          "100644 0b94fdb3ef812998db1d70d916f413630b940b10",
+          "100644 89cc741cc4ec7be3c198fa8eb678cd390b33272b"
+        ],
+        "services/surfaceflinger/CompositionEngine/tests/OutputLayerTest.cpp": [
+          "100644 f4aeab723f644f9534452b4fffe49bab629e8e24",
+          "100644 95f0dd03cb52a89fc01d26106eb45684a673f968"
+        ]
+      },
+      "test": "librenderengine_test RenderEngineTest.drawLayers_fillShadow_emptyOtherCropHidesShadow and libcompositionengine_test OutputLayerDisplayFrameTest.emptyLayerHasNoShadowOrOutline. On the phone, window shadows and borders look as before",
+      "drop_when": "upstream renderengine Geometry::otherCrop is optional and an empty crop clips everything"
+    },
+    {
+      "id": "0264",
+      "project": "external/libhevc",
+      "file": "patches/external/libhevc/0264-hevc-check-against-first-slice.patch",
+      "sha256": "1f6f17cb474894de2fc7c1c8897e131e0780961ef5e63b68ef9c4bb248ec5f40",
+      "title": "Check each HEVC slice against the first slice of its picture",
+      "kind": "fix",
+      "files": {
+        "decoder/ihevcd_parse_slice_header.c": [
+          "100644 e89289681733c2b89994aaaee5cbee7d40e7acc7",
+          "100644 10ef57d5236b8606ff4b4d41d06e622bcd2664fc"
+        ],
+        "decoder/ihevcd_structs.h": [
+          "100644 8b4689916612566e78a4f46560ec39edf079c9f2",
+          "100644 d4014f38472dc8c25bb821eee7a946b4ce3664a7"
+        ],
+        "decoder/ihevcd_utils.c": [
+          "100644 2ff654b8ba38736aceebd35bb9512e7adcd7d65b",
+          "100644 186fa639e98470f5e582abf14ca308190d531322"
+        ]
+      },
+      "test": "The software decoder decodes 8 bit HEVC videos and HEIC photos as before and still refuses a 10 bit stream. A later slice with another PPS or picture order than the first slice of its picture is skipped",
+      "drop_when": "upstream ihevcd_parse_slice_header compares later slices with values saved by ihevcd_parse_pic_init"
     }
   ]
 }

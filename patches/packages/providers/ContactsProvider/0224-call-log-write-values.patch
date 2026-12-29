@@ -1,0 +1,189 @@
+diff --git a/src/com/android/providers/contacts/CallLogProvider.java b/src/com/android/providers/contacts/CallLogProvider.java
+index 02ba3578af1d25da29a1a62c460b8ec5a49658e1..18d7238766b6f8d35614d2e3311a2d954c90e76f 100644
+--- a/src/com/android/providers/contacts/CallLogProvider.java
++++ b/src/com/android/providers/contacts/CallLogProvider.java
+@@ -813,7 +813,8 @@ public class CallLogProvider extends ContentProvider {
+         checkForSupportedColumns(sCallsProjectionMap, values);
+         // Inserting a voicemail record through call_log requires the voicemail
+         // permission and also requires the additional voicemail param set.
+-        if (hasVoicemailValue(values)) {
++        ContentValues copiedValues = new ContentValues(values);
++        if (cleanseAndCheckVoicemailValue(copiedValues)) {
+             checkIsAllowVoicemailRequest(uri);
+             mVoicemailPermissions.checkCallerHasWriteAccess(getCallingPackage());
+         }
+@@ -822,7 +823,8 @@ public class CallLogProvider extends ContentProvider {
+             mCallsInserter = new DatabaseUtils.InsertHelper(db, Tables.CALLS);
+         }
+ 
+-        ContentValues copiedValues = new ContentValues(values);
++        // The database picks the ID of a new entry.
++        copiedValues.remove(Calls._ID);
+ 
+         // Add the computed fields to the copied values.
+         mCallLogInsertionHelper.addComputedValues(copiedValues);
+@@ -1020,7 +1022,8 @@ public class CallLogProvider extends ContentProvider {
+         checkForSupportedColumns(sCallsProjectionMap, values);
+         // Request that involves changing record type to voicemail requires the
+         // voicemail param set in the uri.
+-        if (hasVoicemailValue(values)) {
++        ContentValues copiedValues = new ContentValues(values);
++        if (cleanseAndCheckVoicemailValue(copiedValues)) {
+             checkIsAllowVoicemailRequest(uri);
+         }
+ 
+@@ -1042,8 +1045,16 @@ public class CallLogProvider extends ContentProvider {
+                 throw new UnsupportedOperationException("Cannot update URL: " + uri);
+         }
+ 
++        // The ID of an entry cannot be changed.
++        if (copiedValues.containsKey(Calls._ID)) {
++            copiedValues.remove(Calls._ID);
++            if (copiedValues.isEmpty()) {
++                return 0;
++            }
++        }
++
+         int count = createDatabaseModifier(db, hasReadVoicemailPermission,
+-                false /* includesVoipEntries */).update(uri, Tables.CALLS, values,
++                false /* includesVoipEntries */).update(uri, Tables.CALLS, copiedValues,
+                 selectionBuilder.build(), selectionArgs);
+ 
+         String logStr = String.format(Locale. getDefault(),
+@@ -1142,8 +1153,23 @@ public class CallLogProvider extends ContentProvider {
+     }
+ 
+     private static final Integer VOICEMAIL_TYPE = new Integer(Calls.VOICEMAIL_TYPE);
+-    private boolean hasVoicemailValue(ContentValues values) {
+-        return VOICEMAIL_TYPE.equals(values.getAsInteger(Calls.TYPE));
++    /**
++     * Replaces the call type with its integer value, so that the value which is checked is also the
++     * value which is stored.
++     *
++     * @return whether the values are for a voicemail
++     */
++    private boolean cleanseAndCheckVoicemailValue(ContentValues values) {
++        if (!values.containsKey(Calls.TYPE)) {
++            return false;
++        }
++        Integer type = values.getAsInteger(Calls.TYPE);
++        if (type == null) {
++            throw new IllegalArgumentException("Invalid value for type: "
++                    + values.get(Calls.TYPE));
++        }
++        values.put(Calls.TYPE, type);
++        return VOICEMAIL_TYPE.equals(type);
+     }
+ 
+     /**
+diff --git a/src/com/android/providers/contacts/VoicemailContentTable.java b/src/com/android/providers/contacts/VoicemailContentTable.java
+index 67dda926d179cc41ac3ad00187667379e48bf5dd..bc580d940fb683663ae0c25e02fe82ca2e707726 100644
+--- a/src/com/android/providers/contacts/VoicemailContentTable.java
++++ b/src/com/android/providers/contacts/VoicemailContentTable.java
+@@ -169,6 +169,8 @@ public class VoicemailContentTable implements VoicemailTable.Delegate {
+     private Uri insertRow(DatabaseModifier modifier, UriData uriData, ContentValues values) {
+         checkForSupportedColumns(mVoicemailProjectionMap, values);
+         ContentValues copiedValues = new ContentValues(values);
++        // The database picks the ID of a new voicemail.
++        copiedValues.remove(Voicemails._ID);
+         checkInsertSupported(uriData);
+         mDelegateHelper.checkAndAddSourcePackageIntoValues(uriData, copiedValues);
+ 
+@@ -286,13 +288,22 @@ public class VoicemailContentTable implements VoicemailTable.Delegate {
+         checkForSupportedColumns(ALLOWED_COLUMNS, values, "Updates are not allowed.");
+         checkUpdateSupported(uriData);
+ 
++        ContentValues copiedValues = new ContentValues(values);
++        // The ID of a voicemail cannot be changed.
++        if (copiedValues.containsKey(Voicemails._ID)) {
++            copiedValues.remove(Voicemails._ID);
++            if (copiedValues.isEmpty()) {
++                return 0;
++            }
++        }
++
+         final SQLiteDatabase db = mDbHelper.getWritableDatabase();
+         // TODO: This implementation does not allow bulk update because it only accepts
+         // URI that include message Id. I think we do want to support bulk update.
+         String combinedClause = concatenateClauses(selection, uriData.getWhereClause(),
+                 getCallTypeClause());
+-        return createDatabaseModifier(db).update(uriData.getUri(), mTableName, values, combinedClause,
+-                selectionArgs);
++        return createDatabaseModifier(db).update(uriData.getUri(), mTableName, copiedValues,
++                combinedClause, selectionArgs);
+     }
+ 
+     private void checkUpdateSupported(UriData uriData) {
+diff --git a/tests/src/com/android/providers/contacts/CallLogProviderTest.java b/tests/src/com/android/providers/contacts/CallLogProviderTest.java
+index 66d1b3d8060f6158c1a3abdacb9e0073f87a1b5b..26e760d9aef1ff43204396c8ffbab6bd77b0ef9b 100644
+--- a/tests/src/com/android/providers/contacts/CallLogProviderTest.java
++++ b/tests/src/com/android/providers/contacts/CallLogProviderTest.java
+@@ -662,6 +662,42 @@ public class CallLogProviderTest extends BaseContactsProvider2Test {
+         mResolver.update(Calls.CONTENT_URI_WITH_VOICEMAIL, getDefaultCallValues(), null, null);
+     }
+ 
++    public void testInvalidCallType_isRejected() {
++        final Uri uri = insertCallRecord();
++        final ContentValues values = getDefaultCallValues();
++        for (String type : new String[] {"4.0", " 4", "invalid"}) {
++            values.put(Calls.TYPE, type);
++            EvenMoreAsserts.assertThrows(IllegalArgumentException.class, new Runnable() {
++                @Override
++                public void run() {
++                    mResolver.insert(Calls.CONTENT_URI, values);
++                }
++            });
++            EvenMoreAsserts.assertThrows(IllegalArgumentException.class, new Runnable() {
++                @Override
++                public void run() {
++                    mResolver.update(uri, values, null, null);
++                }
++            });
++        }
++        assertEquals(1, getCount(Calls.CONTENT_URI, null, null));
++    }
++
++    public void testCallLogId_cannotBeSet() {
++        ContentValues values = getDefaultCallValues();
++        values.put(Calls._ID, 123456);
++        Uri uri = mResolver.insert(Calls.CONTENT_URI, values);
++        assertTrue(ContentUris.parseId(uri) != 123456);
++
++        ContentValues idOnly = new ContentValues();
++        idOnly.put(Calls._ID, 123456);
++        assertEquals(0, mResolver.update(uri, idOnly, null, null));
++
++        values.put(Calls.DURATION, 31);
++        assertEquals(1, mResolver.update(uri, values, null, null));
++        assertStoredValue(uri, Calls.DURATION, 31);
++    }
++
+     public void testVoicemailPermissions_Query() {
+         EvenMoreAsserts.assertThrows(SecurityException.class, new Runnable() {
+             @Override
+diff --git a/tests/src/com/android/providers/contacts/VoicemailProviderTest.java b/tests/src/com/android/providers/contacts/VoicemailProviderTest.java
+index a8b1b56045c0ece70912f4ab8e7e967486b3af2a..ff5bb00ad7ce42294c96f90376deb4cc7dce96e0 100644
+--- a/tests/src/com/android/providers/contacts/VoicemailProviderTest.java
++++ b/tests/src/com/android/providers/contacts/VoicemailProviderTest.java
+@@ -119,6 +119,21 @@ public class VoicemailProviderTest extends BaseVoicemailProviderTest {
+         assertLastModified(uri, 1000);
+     }
+ 
++    public void testVoicemailId_cannotBeSet() {
++        ContentValues values = getTestVoicemailValues();
++        values.put(Voicemails._ID, 123456);
++        Uri uri = mResolver.insert(voicemailUri(), values);
++        assertTrue(ContentUris.parseId(uri) != 123456);
++
++        ContentValues idOnly = new ContentValues();
++        idOnly.put(Voicemails._ID, 123456);
++        assertEquals(0, mResolver.update(uri, idOnly, null, null));
++
++        values.put(Voicemails.DURATION, 31);
++        assertEquals(1, mResolver.update(uri, values, null, null));
++        assertStoredValue(uri, Voicemails.DURATION, 31);
++    }
++
+     public void testInsertReadMessageIsNotNew() throws Exception {
+         ContentValues values = getTestReadVoicemailValues();
+         values.remove(Voicemails.NEW);

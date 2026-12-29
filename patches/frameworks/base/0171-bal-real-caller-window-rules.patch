@@ -1,0 +1,223 @@
+diff --git a/services/core/java/com/android/server/am/PendingIntentRecord.java b/services/core/java/com/android/server/am/PendingIntentRecord.java
+index 0c89498993672c3ea3f9d4047df45e4946b5ec62..74c75820a773862059a4030345c2b6eb1c0d8096 100644
+--- a/services/core/java/com/android/server/am/PendingIntentRecord.java
++++ b/services/core/java/com/android/server/am/PendingIntentRecord.java
+@@ -767,7 +767,7 @@ public final class PendingIntentRecord extends IIntentSender.Stub {
+         }
+         // temporarily allow receivers and services to open activities from background if the
+         // PendingIntent.send() caller was foreground at the time of sendInner() call
+-        if (controller.mAtmInternal.isUidForeground(callingUid)) {
++        if (controller.mAtmInternal.isUidForegroundForBal(callingUid)) {
+             return getBackgroundStartPrivilegesAllowedByCaller(options, callingUid, null);
+         }
+         return BackgroundStartPrivileges.NONE;
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java b/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
+index 1efa6e4cbf6e7128468d0ab8a2c11f681467ed0f..94e6ed7f002c68f8cf7988f93d3d724c48c15d4a 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
+@@ -707,6 +707,12 @@ public abstract class ActivityTaskManagerInternal implements ActiveUids.Observer
+      */
+     public abstract boolean isUidForeground(int uid);
+ 
++    /**
++     * Similar to {@link #isUidForeground(int)}, but only considers windows that allow background
++     * activity starts. Pinned activities and a wallpaper without a recent interaction do not.
++     */
++    public abstract boolean isUidForegroundForBal(int uid);
++
+     /**
+      * Returns whether a uid is considered foreground for activity start purposes on any display
+      * owned by the given deviceId. For {@link android.content.Context#DEVICE_ID_DEFAULT}, this
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index 832a37f41da7f7eac61e0c211338819946227026..ed5d42570819a469e4b1ae7ae41be732b9d4ca46 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -6616,6 +6616,19 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+         return mActiveUids.hasNonAppVisibleWindow(uid);
+     }
+ 
++    /**
++     * Similar to {@link #hasActiveVisibleNotPinnedWindow(int)}, but only considers non-app windows
++     * that allow background activity starts.
++     */
++    boolean hasActiveVisibleWindowForBal(int uid) {
++        if (mVisibleActivityProcessTracker.hasVisibleNotPinnedActivity(uid)) {
++            return true;
++        }
++        return mActiveUids.hasNonAppVisibleWindow(uid)
++                && mTaskSupervisor.getBackgroundActivityLaunchController()
++                        .hasNonAppVisibleWindowForBal(uid);
++    }
++
+     boolean isDeviceOwner(int uid) {
+         return uid >= 0 && mDeviceOwnerUid == uid;
+     }
+@@ -8564,6 +8577,11 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+             return ActivityTaskManagerService.this.hasActiveVisibleWindow(uid);
+         }
+ 
++        @Override
++        public boolean isUidForegroundForBal(int uid) {
++            return ActivityTaskManagerService.this.hasActiveVisibleWindowForBal(uid);
++        }
++
+         @Override
+         public boolean isUidForegroundForDevice(int uid, int deviceId) {
+             if (!android.companion.virtualdevice.flags.Flags.computerControlAccess()) {
+diff --git a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+index c6dbee408697ddf13fea3236928c17093364f43b..06c2356aef5ab24cd75fbefa18691d2c627fbeb8 100644
+--- a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
++++ b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+@@ -1580,31 +1580,58 @@ public class BackgroundActivityStartController {
+ 
+     private static final long WALLPAPER_INTERACTION_TIMEOUT_MS = 10000; // 10 seconds
+ 
++    private static final int NON_APP_VISIBLE_WINDOWS_NONE = 0;
++    private static final int NON_APP_VISIBLE_WINDOWS_WALLPAPER_ONLY = 1;
++    private static final int NON_APP_VISIBLE_WINDOWS_OTHER = 2;
++
+     private boolean isWatch() {
+         return hasSystemFeature(PackageManager.FEATURE_WATCH);
+     }
+ 
+-    private BalVerdict checkNonAppVisibleWindow(int uid, boolean hasNonAppVisibleWindow) {
++    private static int classifyNonAppVisibleWindows(SparseIntArray nonAppVisibleWindowDetails) {
++        if (nonAppVisibleWindowDetails.size() == 0) {
++            return NON_APP_VISIBLE_WINDOWS_NONE;
++        }
++        return nonAppVisibleWindowDetails.size() == 1
++                && nonAppVisibleWindowDetails.get(WindowManager.LayoutParams.TYPE_WALLPAPER) > 0
++                ? NON_APP_VISIBLE_WINDOWS_WALLPAPER_ONLY : NON_APP_VISIBLE_WINDOWS_OTHER;
++    }
++
++    private boolean isWallpaperBalAllowed(int uid) {
++        return isWatch() || getService().mActiveUids.hasRecentWallpaperInteraction(uid,
++                WALLPAPER_INTERACTION_TIMEOUT_MS);
++    }
++
++    /** Returns whether the visible non-app windows of the uid allow background activity starts. */
++    boolean hasNonAppVisibleWindowForBal(int uid) {
++        return switch (classifyNonAppVisibleWindows(
++                getService().mActiveUids.getNonAppVisibleWindowDetails(uid))) {
++            case NON_APP_VISIBLE_WINDOWS_WALLPAPER_ONLY -> isWallpaperBalAllowed(uid);
++            case NON_APP_VISIBLE_WINDOWS_OTHER -> true;
++            default -> false;
++        };
++    }
++
++    @VisibleForTesting
++    BalVerdict checkNonAppVisibleWindow(int uid, boolean hasNonAppVisibleWindow) {
+         if (hasNonAppVisibleWindow) {
+             SparseIntArray nonAppVisibleWindowDetails =
+                     getService().mActiveUids.getNonAppVisibleWindowDetails(uid);
+-            boolean isWallpaper = nonAppVisibleWindowDetails.size() == 1
+-                    && nonAppVisibleWindowDetails.get(
+-                            WindowManager.LayoutParams.TYPE_WALLPAPER) > 0;
+-            if (isWallpaper) {
+-                if (isWatch()) {
+-                    return new BalVerdict(BAL_ALLOW_WALLPAPER, "uid has wallpaper window on watch")
+-                            .allowNewTask().setVisibleOrForeground();
+-                }
+-                if (getService().mActiveUids.hasRecentWallpaperInteraction(uid,
+-                        WALLPAPER_INTERACTION_TIMEOUT_MS)) {
+-                    return new BalVerdict(BAL_ALLOW_WALLPAPER,
+-                            "uid has wallpaper window with recent interaction")
++            final int windows = classifyNonAppVisibleWindows(nonAppVisibleWindowDetails);
++            if (windows == NON_APP_VISIBLE_WINDOWS_NONE) {
++                // The windows were hidden after the state was captured
++                return BalVerdict.BLOCK;
++            }
++            if (windows == NON_APP_VISIBLE_WINDOWS_WALLPAPER_ONLY) {
++                if (isWallpaperBalAllowed(uid)) {
++                    return new BalVerdict(BAL_ALLOW_WALLPAPER, isWatch()
++                            ? "uid has wallpaper window on watch"
++                            : "uid has wallpaper window with recent interaction")
+                             .allowNewTask().setVisibleOrForeground();
+                 }
+                 return BalVerdict.BLOCK;
+             }
+-            if (hasVisibleSystemWindow(uid)) {
++            if (hasVisibleSystemWindow(nonAppVisibleWindowDetails)) {
+                 return new BalVerdict(BAL_ALLOW_VISIBLE_SYSTEM_WINDOW,
+                         "uid has visible system window " + nonAppVisibleWindowDetails)
+                         .allowNewTask().setVisibleOrForeground();
+@@ -1616,14 +1643,9 @@ public class BackgroundActivityStartController {
+         return BalVerdict.BLOCK;
+     }
+ 
+-    private boolean hasVisibleSystemWindow(int uid) {
+-        SparseIntArray windowDetails = getService().mActiveUids.getNonAppVisibleWindowDetails(uid);
+-        if (windowDetails == null) {
+-            return false;
+-        }
++    private static boolean hasVisibleSystemWindow(SparseIntArray windowDetails) {
+         for (int i = 0; i < windowDetails.size(); i++) {
+-            int windowType = windowDetails.keyAt(i);
+-            if (isVisibleSystemWindowType(windowType)) {
++            if (isVisibleSystemWindowType(windowDetails.keyAt(i))) {
+                 return true;
+             }
+         }
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
+index 992c154bc55348fc75a970e6798f76fb909ac187..2d5ea557754a16b42733e27565f245b3e304d633 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
+@@ -641,6 +641,28 @@ public class BackgroundActivityStartControllerExemptionTests {
+                 BAL_ALLOW_WALLPAPER);
+     }
+ 
++    @Test
++    public void testHasNonAppVisibleWindowForBal() {
++        assertThat(mController.hasNonAppVisibleWindowForBal(REGULAR_UID_1)).isFalse();
++
++        // A wallpaper only counts after a recent interaction
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_1,
++                WindowManager.LayoutParams.TYPE_WALLPAPER, true);
++        assertThat(mController.hasNonAppVisibleWindowForBal(REGULAR_UID_1)).isFalse();
++        mActiveUids.onWallpaperInteraction(REGULAR_UID_1);
++        assertThat(mController.hasNonAppVisibleWindowForBal(REGULAR_UID_1)).isTrue();
++
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_2,
++                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, true);
++        assertThat(mController.hasNonAppVisibleWindowForBal(REGULAR_UID_2)).isTrue();
++    }
++
++    @Test
++    public void testNonAppVisibleWindow_hiddenAfterStateCapture_blocked() {
++        assertThat(mController.checkNonAppVisibleWindow(REGULAR_UID_1,
++                true /* hasNonAppVisibleWindow */).getCode()).isEqualTo(BAL_BLOCK);
++    }
++
+     @Test
+     public void testRealCaller_appHasNonAppVisibleWindow() {
+         int callingUid = REGULAR_UID_1;
+diff --git a/services/tests/wmtests/src/com/android/server/wm/WindowStateTests.java b/services/tests/wmtests/src/com/android/server/wm/WindowStateTests.java
+index 0816a122a6126019f91f2ce66966e7f89bc82993..90fc34d2f07562224566e10ae6f2d8a5e0a7e62d 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/WindowStateTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/WindowStateTests.java
+@@ -56,6 +56,7 @@ import static android.view.WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL;
+ import static android.view.WindowManager.LayoutParams.TYPE_NOTIFICATION_SHADE;
+ import static android.view.WindowManager.LayoutParams.TYPE_SECURE_SYSTEM_OVERLAY;
+ import static android.view.WindowManager.LayoutParams.TYPE_TOAST;
++import static android.view.WindowManager.LayoutParams.TYPE_WALLPAPER;
+ 
+ import static com.android.dx.mockito.inline.extended.ExtendedMockito.doReturn;
+ import static com.android.dx.mockito.inline.extended.ExtendedMockito.doThrow;
+@@ -1756,6 +1757,17 @@ public class WindowStateTests extends WindowTestsBase {
+         assertTrue(mAtm.mActiveUids.hasNonAppVisibleWindow(uid));
+     }
+ 
++    @Test
++    public void testHasActiveVisibleWindowForBal_wallpaperNeedsInteraction() {
++        final int uid = ActivityBuilder.DEFAULT_FAKE_UID;
++        mAtm.mActiveUids.onNonAppSurfaceVisibilityChanged(uid, TYPE_WALLPAPER, true);
++        assertTrue(mAtm.hasActiveVisibleWindow(uid));
++        assertFalse(mAtm.hasActiveVisibleWindowForBal(uid));
++
++        mAtm.mActiveUids.onWallpaperInteraction(uid);
++        assertTrue(mAtm.hasActiveVisibleWindowForBal(uid));
++    }
++
+     @Test
+     public void testHasActiveVisibleWindow_untrustedDisplay_nonApp_returnsFalse() {
+         final int uid = ActivityBuilder.DEFAULT_FAKE_UID;

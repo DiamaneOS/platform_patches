@@ -1,0 +1,92 @@
+diff --git a/libs/ui/include/ui/FloatRect.h b/libs/ui/include/ui/FloatRect.h
+index caaa9265e4102a2da65cfd87d480ecd871226468..4190b935fc75d1393fe0470ed8fe79e673ddb092 100644
+--- a/libs/ui/include/ui/FloatRect.h
++++ b/libs/ui/include/ui/FloatRect.h
+@@ -17,7 +17,9 @@
+ #pragma once
+ 
+ #include <math/HashCombine.h>
++#include <cmath>
+ #include <ostream>
++#include <string>
+ 
+ namespace android {
+ 
+@@ -30,7 +32,16 @@ public:
+     float getWidth() const { return right - left; }
+     float getHeight() const { return bottom - top; }
+ 
++    bool isFinite() const {
++        return std::isfinite(left) && std::isfinite(top) && std::isfinite(right) &&
++                std::isfinite(bottom);
++    }
++
++    // The intersection with a rectangle that is not finite is empty.
+     FloatRect intersect(const FloatRect& other) const {
++        if (!isFinite() || !other.isFinite()) {
++            return {0, 0, 0, 0};
++        }
+         FloatRect intersection = {
+             // Inline to avoid tromping on other min/max defines or adding a
+             // dependency on STL
+@@ -57,8 +68,11 @@ public:
+ 
+     constexpr bool isEmpty() const { return !(left < right && top < bottom); }
+ 
+-    // a valid rectangle has a non negative width and height
+-    inline bool isValid() const { return (getWidth() >= 0) && (getHeight() >= 0); }
++    // a valid rectangle has a finite and non negative width and height
++    inline bool isValid() const {
++        return std::isfinite(getWidth()) && std::isfinite(getHeight()) && (getWidth() >= 0) &&
++                (getHeight() >= 0);
++    }
+ 
+     std::string toString() const {
+         return "FloatRect(" + std::to_string(left) + ", " + std::to_string(top) + ", " +
+diff --git a/libs/ui/tests/Rect_test.cpp b/libs/ui/tests/Rect_test.cpp
+index c3c8bd9fa462a73358da34c012facd75ddec1627..9b6884f6bd63643353b2994820c6c693e68fc157 100644
+--- a/libs/ui/tests/Rect_test.cpp
++++ b/libs/ui/tests/Rect_test.cpp
+@@ -22,6 +22,8 @@
+ 
+ #include <gtest/gtest.h>
+ 
++#include <limits>
++
+ namespace android::ui {
+ 
+ TEST(RectTest, constructDefault) {
+@@ -298,4 +300,33 @@ TEST(RectTest, FloatRectHash) {
+     }
+ }
+ 
++TEST(FloatRectTest, nonFiniteRectIsInvalid) {
++    const float kInf = std::numeric_limits<float>::infinity();
++    const float kNan = std::numeric_limits<float>::quiet_NaN();
++    const float kMax = std::numeric_limits<float>::max();
++
++    EXPECT_TRUE(FloatRect(0, 0, 10, 20).isFinite());
++    EXPECT_TRUE(FloatRect(0, 0, 10, 20).isValid());
++    EXPECT_FALSE(FloatRect(0, 0, kInf, 20).isFinite());
++    EXPECT_FALSE(FloatRect(0, 0, kInf, 20).isValid());
++    EXPECT_FALSE(FloatRect(0, kNan, 10, 20).isFinite());
++    EXPECT_FALSE(FloatRect(0, kNan, 10, 20).isValid());
++
++    // The edges are finite but the width is not.
++    EXPECT_TRUE(FloatRect(-kMax, 0, kMax, 20).isFinite());
++    EXPECT_FALSE(FloatRect(-kMax, 0, kMax, 20).isValid());
++}
++
++TEST(FloatRectTest, intersectWithNonFiniteRectIsEmpty) {
++    const float kInf = std::numeric_limits<float>::infinity();
++    const float kNan = std::numeric_limits<float>::quiet_NaN();
++    const FloatRect rect(0, 0, 10, 20);
++    const FloatRect empty(0, 0, 0, 0);
++
++    EXPECT_EQ(FloatRect(5, 5, 10, 20), rect.intersect(FloatRect(5, 5, 30, 30)));
++    EXPECT_EQ(empty, rect.intersect(FloatRect(-kInf, -kInf, kInf, kInf)));
++    EXPECT_EQ(empty, FloatRect(-kInf, -kInf, kInf, kInf).intersect(rect));
++    EXPECT_EQ(empty, rect.intersect(FloatRect(kNan, 0, 10, 20)));
++}
++
+ } // namespace android::ui

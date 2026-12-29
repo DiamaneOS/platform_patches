@@ -1,0 +1,113 @@
+diff --git a/src/com/android/server/telecom/ui/DisconnectedCallNotifier.java b/src/com/android/server/telecom/ui/DisconnectedCallNotifier.java
+index 7a8902517ad67492d5d379cf83a0df686627a171..3008b16ada3823b61daa0c114ed991dbd48dce71 100644
+--- a/src/com/android/server/telecom/ui/DisconnectedCallNotifier.java
++++ b/src/com/android/server/telecom/ui/DisconnectedCallNotifier.java
+@@ -34,6 +34,7 @@ import android.provider.CallLog;
+ import android.telecom.DisconnectCause;
+ import android.telecom.Log;
+ import android.telecom.PhoneAccount;
++import android.telecom.PhoneAccountHandle;
+ import android.telephony.PhoneNumberUtils;
+ import android.telephony.TelephonyManager;
+ import android.text.BidiFormatter;
+@@ -46,6 +47,7 @@ import com.android.server.telecom.CallState;
+ import com.android.server.telecom.CallsManager;
+ import com.android.server.telecom.CallsManagerListenerBase;
+ import com.android.server.telecom.Constants;
++import com.android.server.telecom.PhoneAccountRegistrar;
+ import com.android.server.telecom.TelecomBroadcastIntentProcessor;
+ import com.android.server.telecom.TelecomResourceId;
+ import com.android.server.telecom.UserUtil;
+@@ -144,6 +146,11 @@ public class DisconnectedCallNotifier extends CallsManagerListenerBase {
+         // Call disconnected in favor of an emergency call. Place the call into a pending queue.
+         if ((newState == CallState.DISCONNECTED) && (cause.getCode() == DisconnectCause.LOCAL) &&
+                 DisconnectCause.REASON_EMERGENCY_CALL_PLACED.equals(cause.getReason())) {
++            if (!isEligibleForEmergencyDisconnectNotification(call)) {
++                Log.w(this, "onCallStateChanged: ignoring emergency disconnect notification for "
++                        + "ineligible call %s", call.getId());
++                return;
++            }
+             // Clear any existing notification.
+             clearNotification(mCallsManager.getCurrentUserHandle());
+             UserHandle userHandle = call.getAssociatedUser();
+@@ -155,6 +162,32 @@ public class DisconnectedCallNotifier extends CallsManagerListenerBase {
+         }
+     }
+ 
++    /**
++     * Only managed calls that Telecom disconnected for an emergency call, and calls of a SIM
++     * account, may show the notification.
++     */
++    private boolean isEligibleForEmergencyDisconnectNotification(Call call) {
++        if (call.isSelfManaged() || call.isTransactionalCall()) {
++            return false;
++        }
++        PhoneAccountRegistrar registrar = mCallsManager.getPhoneAccountRegistrar();
++        PhoneAccountHandle handle = call.getTargetPhoneAccount();
++        PhoneAccount account = (registrar == null || handle == null) ? null
++                : registrar.getPhoneAccountUnchecked(handle);
++        if (account != null && (account.isSelfManaged() || account.hasCapabilities(
++                PhoneAccount.CAPABILITY_SUPPORTS_TRANSACTIONAL_OPERATIONS))) {
++            return false;
++        }
++        DisconnectCause overrideCause = call.getOverrideDisconnectCauseCode();
++        if (overrideCause != null && overrideCause.getCode() == DisconnectCause.LOCAL
++                && DisconnectCause.REASON_EMERGENCY_CALL_PLACED.equals(
++                        overrideCause.getReason())) {
++            return true;
++        }
++        return account != null
++                && account.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION);
++    }
++
+     private void showDisconnectedNotification(@NonNull CallInfo call) {
+         Log.i(this, "showDisconnectedNotification: userHandle=%d", call.userHandle.getIdentifier());
+ 
+diff --git a/tests/src/com/android/server/telecom/tests/DisconnectedCallNotifierTest.java b/tests/src/com/android/server/telecom/tests/DisconnectedCallNotifierTest.java
+index e13f47beb919b2f7375409c09c208f6bed3d0dc6..2a0516a77b4ea5014d78abe4db9dab993b3b7e4b 100644
+--- a/tests/src/com/android/server/telecom/tests/DisconnectedCallNotifierTest.java
++++ b/tests/src/com/android/server/telecom/tests/DisconnectedCallNotifierTest.java
+@@ -159,6 +159,35 @@ public class DisconnectedCallNotifierTest extends TelecomTestCase {
+                 any(Notification.class));
+     }
+ 
++    @Test
++    @SmallTest
++    public void testNotificationNotShownForCauseReportedByConnectionService() {
++        Call call = createCall(new DisconnectCause(DisconnectCause.LOCAL,
++                DisconnectCause.REASON_EMERGENCY_CALL_PLACED));
++        when(call.getOverrideDisconnectCauseCode()).thenReturn(null);
++        verifyNoNotification(call);
++    }
++
++    @Test
++    @SmallTest
++    public void testNotificationNotShownForSelfManagedCall() {
++        Call call = createCall(new DisconnectCause(DisconnectCause.LOCAL,
++                DisconnectCause.REASON_EMERGENCY_CALL_PLACED));
++        when(call.isSelfManaged()).thenReturn(true);
++        verifyNoNotification(call);
++    }
++
++    private void verifyNoNotification(Call call) {
++        DisconnectedCallNotifier notifier = new DisconnectedCallNotifier(mContext, mCallsManager,
++                mFeatureFlags);
++        notifier.onCallStateChanged(call, CallState.DIALING, CallState.DISCONNECTED);
++        doReturn(Collections.EMPTY_LIST).when(mCallsManager).getCalls();
++        notifier.onCallRemoved(call);
++        verify(mNotificationManager, never()).cancel(anyString(), anyInt());
++        verify(mNotificationManager, never()).notify(anyString(), anyInt(),
++                any(Notification.class));
++    }
++
+     @Test
+     @SmallTest
+     public void testNotificationClearedForEmergencyCall() {
+@@ -188,6 +217,7 @@ public class DisconnectedCallNotifierTest extends TelecomTestCase {
+     private Call createCall(DisconnectCause cause) {
+         Call call = mock(Call.class);
+         when(call.getDisconnectCause()).thenReturn(cause);
++        when(call.getOverrideDisconnectCauseCode()).thenReturn(cause);
+         when(call.getTargetPhoneAccount()).thenReturn(PHONE_ACCOUNT_HANDLE);
+         when(call.getHandle()).thenReturn(TEL_CALL_HANDLE);
+         when(call.getAssociatedUser()).thenReturn(PHONE_ACCOUNT_HANDLE.getUserHandle());

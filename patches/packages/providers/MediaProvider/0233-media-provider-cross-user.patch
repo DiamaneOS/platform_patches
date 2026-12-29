@@ -1,0 +1,570 @@
+diff --git a/src/com/android/providers/media/MediaProvider.java b/src/com/android/providers/media/MediaProvider.java
+index d2e22b9ffc8dcc8fae44df1bdda4ad81513ae37d..5db3f0e4cc9e5f7fc5c844b0c0aceff10154824f 100644
+--- a/src/com/android/providers/media/MediaProvider.java
++++ b/src/com/android/providers/media/MediaProvider.java
+@@ -8422,6 +8422,109 @@ public class MediaProvider extends ContentProvider {
+         }
+     }
+ 
++    /**
++     * Throws if the caller runs as another user that this provider doesn't serve.
++     *
++     * @param allowInteractAcrossUsers whether the permissions to interact across users are enough
++     */
++    private void enforceCallingUserAllowed(boolean allowInteractAcrossUsers) {
++        final LocalCallingIdentity identity = mCallingIdentity.get();
++        if (!shouldAllowCrossUserCall(getContext(), identity.pid, identity.uid, sUserId,
++                allowInteractAcrossUsers)) {
++            throw new SecurityException("Cross-user call not permitted for uid " + identity.uid
++                    + " targeting user " + sUserId);
++        }
++    }
++
++    @VisibleForTesting
++    void setUserCacheForTesting(@Nullable UserCache userCache) {
++        mUserCache = userCache;
++    }
++
++    @NonNull
++    UserCache getUserCache() {
++        return mUserCache;
++    }
++
++    /**
++     * Returns whether a call from the given uid is allowed on the provider of the target user.
++     * Besides the target user itself these are the shell, the system, users that share their media
++     * with the target user, and with {@code allowInteractAcrossUsers} also callers that hold the
++     * permission to interact with the target user.
++     */
++    @VisibleForTesting
++    boolean shouldAllowCrossUserCall(@Nullable Context context, int callingPid, int callingUid,
++            int targetUserId, boolean allowInteractAcrossUsers) {
++        final int callingUserId = uidToUserId(callingUid);
++        if (callingUserId == targetUserId || checkPermissionShell(callingUid)
++                || checkPermissionSystem(callingUid)) {
++            return true;
++        }
++        if (allowInteractAcrossUsers && context != null) {
++            if (context.checkPermission(Manifest.permission.INTERACT_ACROSS_USERS_FULL,
++                    callingPid, callingUid) == PERMISSION_GRANTED) {
++                return true;
++            }
++            if (context.checkPermission(Manifest.permission.INTERACT_ACROSS_USERS,
++                    callingPid, callingUid) == PERMISSION_GRANTED
++                    && isSameProfileGroup(context, callingUserId, targetUserId)) {
++                return true;
++            }
++        }
++        return SdkLevel.isAtLeastS() && mUserCache != null
++                && mUserCache.userSharesMediaWithParentCached(UserHandle.of(callingUserId))
++                && !mUserCache.isWorkProfile(callingUserId);
++    }
++
++    private boolean isSameProfileGroup(@NonNull Context context, int userId1, int userId2) {
++        final UserManager userManager = mUserManager != null
++                ? mUserManager : context.getSystemService(UserManager.class);
++        return userManager != null && userManager.isSameProfileGroup(
++                UserHandle.of(userId1), UserHandle.of(userId2));
++    }
++
++    private boolean isRedactedUriCallFromAllowedUser() {
++        final LocalCallingIdentity identity = mCallingIdentity.get();
++        return shouldAllowCrossUserCall(getContext(), identity.pid, identity.uid, sUserId,
++                /* allowInteractAcrossUsers */ true);
++    }
++
++    private void enforceRedactedUriAccess(@Nullable Uri uri) {
++        if (isRedactedUriCallFromAllowedUser()) {
++            enforceCallingPermission(uri, Bundle.EMPTY, false);
++        } else {
++            enforceCrossUserExplicitReadUriGrant(uri);
++        }
++    }
++
++    private void enforceRedactedUriListAccess(@Nullable List<Uri> uris) {
++        if (isRedactedUriCallFromAllowedUser()) {
++            enforceCallingPermission(uris, false);
++            return;
++        }
++        if (uris == null || uris.isEmpty()) {
++            throw new SecurityException("Cross-user getRedactedUri requires explicit read URI grant"
++                    + " by uid " + mCallingIdentity.get().uid + " targeting user " + sUserId);
++        }
++        for (Uri uri : uris) {
++            enforceCrossUserExplicitReadUriGrant(uri);
++        }
++    }
++
++    /**
++     * Callers of other users only get a redacted URI for media that they were granted access to.
++     */
++    private void enforceCrossUserExplicitReadUriGrant(@Nullable Uri uri) {
++        final LocalCallingIdentity identity = mCallingIdentity.get();
++        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
++                || !MediaStore.AUTHORITY.equals(uri.getEncodedAuthority())
++                || getContext().checkUriPermission(uri, identity.pid, identity.uid,
++                        Intent.FLAG_GRANT_READ_URI_PERMISSION) != PERMISSION_GRANTED) {
++            throw new SecurityException("Cross-user getRedactedUri requires explicit read URI grant"
++                    + " for " + uri + " by uid " + identity.uid + " targeting user " + sUserId);
++        }
++    }
++
+     private Bundle getResultForFileTrash(Bundle extras) {
+         if (!isFileTrashRestoreEnabled()) {
+             throw new UnsupportedOperationException("File trash not supported");
+@@ -8499,6 +8602,7 @@ public class MediaProvider extends ContentProvider {
+      */
+     @VisibleForTesting
+     protected void verifyCallerHasManageExternalStorageAndAccess(@Nullable String path) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ false);
+         if (!isCallingPackageManager()) {
+             throw new SecurityException("File restoring operations requires the "
+                     + "MANAGE_EXTERNAL_STORAGE permission for the calling package");
+@@ -8680,6 +8784,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @Nullable
+     private Bundle getResultForResolvePlaylistMembers(Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         long resolvePlaylistMembersCallStartTime = SystemClock.elapsedRealtimeNanos();
+         String volumeName = null;
+ 
+@@ -8747,6 +8852,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @Nullable
+     private Bundle getResultForWaitForIdle() {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         // TODO(b/195009139): Remove after overriding wait for idle in test to sync picker
+         // Syncing the picker while waiting for idle fixes tests with the picker db
+         // flag enabled because the picker db is in a consistent state with the external
+@@ -8767,6 +8873,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForScanFile(String arg) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+         final CallingIdentity providerToken = clearCallingIdentity();
+ 
+@@ -8794,14 +8901,14 @@ public class MediaProvider extends ContentProvider {
+     }
+ 
+     private Bundle getResultForScanVolume(String arg) {
+-        final int userId = uidToUserId(Binder.getCallingUid());
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
++        final UserHandle user = mCallingIdentity.get().getUser();
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+         final CallingIdentity providerToken = clearCallingIdentity();
+ 
+         final String volumeName = arg;
+         try {
+-            final MediaVolume volume = mVolumeCache.findVolume(volumeName,
+-                    UserHandle.of(userId));
++            final MediaVolume volume = mVolumeCache.findVolume(volumeName, user);
+             MediaService.onScanVolume(getContext(), volume, REASON_DEMAND);
+         } catch (FileNotFoundException e) {
+             Log.w(TAG, "Failed to find volume " + volumeName, e);
+@@ -8816,6 +8923,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForGetVersion(Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         long getVersionCallStartTime = SystemClock.elapsedRealtimeNanos();
+ 
+         final String volumeName = extras.getString(Intent.EXTRA_TEXT);
+@@ -8860,6 +8968,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForGetGeneration(Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         long getGenerationStartTime = SystemClock.elapsedRealtimeNanos();
+ 
+         final String volumeName = extras.getString(Intent.EXTRA_TEXT);
+@@ -8884,6 +8993,7 @@ public class MediaProvider extends ContentProvider {
+     }
+ 
+     private Bundle getResultForGetDocumentUri(String method, Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         long getDocumentUriStartTime = SystemClock.elapsedRealtimeNanos();
+ 
+         if (extras != null) {
+@@ -8924,6 +9034,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForGetMediaUri(String method, Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         long getMediaUriStartTime = SystemClock.elapsedRealtimeNanos();
+ 
+         final Uri documentUri = extras.getParcelable(MediaStore.EXTRA_URI);
+@@ -8976,7 +9087,7 @@ public class MediaProvider extends ContentProvider {
+         final Uri uri = extras.getParcelable(MediaStore.EXTRA_URI);
+         // NOTE: It is ok to update the DB and return a redacted URI for the cases when
+         // the user code only has read access, hence we don't check for write permission.
+-        enforceCallingPermission(uri, Bundle.EMPTY, false);
++        enforceRedactedUriAccess(uri);
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+         try {
+             final Bundle res = new Bundle();
+@@ -8999,7 +9110,7 @@ public class MediaProvider extends ContentProvider {
+         final List<Uri> uris = extras.getParcelableArrayList(EXTRA_URI_LIST);
+         // NOTE: It is ok to update the DB and return a redacted URI for the cases when
+         // the user code only has read access, hence we don't check for write permission.
+-        enforceCallingPermission(uris, false);
++        enforceRedactedUriListAccess(uris);
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+         try {
+             final Bundle res = new Bundle();
+@@ -9089,6 +9200,7 @@ public class MediaProvider extends ContentProvider {
+     }
+ 
+     private Bundle markMediaAsFavorite(Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ false);
+         long markMediaAsFavoriteStartTime = SystemClock.elapsedRealtimeNanos();
+         final boolean areFavorites = extras.getBoolean(MediaColumns.IS_FAVORITE);
+         final ClipData clipData = extras.getParcelable(MediaStore.EXTRA_CLIP_DATA);
+@@ -9202,6 +9314,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForIsSystemGallery(String arg, Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+         try {
+             String packageName = arg;
+@@ -9379,6 +9492,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForSyncProviders() {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         long syncProvidersCallStartTime = SystemClock.elapsedRealtimeNanos();
+ 
+         syncAllMedia();
+@@ -9433,6 +9547,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForUsesFusePassThrough(String arg) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         boolean isEnabled = false;
+         try {
+             FuseDaemon daemon = getFuseDaemonForFile(new File(arg), mVolumeCache);
+@@ -9449,6 +9564,7 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForIdleMaintenanceForStableUris() {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ true);
+         backupDatabases(null);
+         return new Bundle();
+     }
+@@ -9916,8 +10032,14 @@ public class MediaProvider extends ContentProvider {
+      * @param callingUid uid of the caller
+      * @param callingPackage package name of the caller
+      */
+-    private void copyUriPermissionGrants(Uri documentsUri, Uri mediaStoreUri,
++    @VisibleForTesting
++    void copyUriPermissionGrants(Uri documentsUri, Uri mediaStoreUri,
+             int callingPid, int callingUid, String callingPackage) {
++        // The grant goes to the package of the user of MediaProvider, so it can't be given to a
++        // caller from another user.
++        if (uidToUserId(callingUid) != sUserId) {
++            return;
++        }
+         // No need to check for read permission, as we enforce it already.
+         int modeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+         if (getContext().checkUriPermission(documentsUri, callingPid, callingUid,
+@@ -9965,6 +10087,7 @@ public class MediaProvider extends ContentProvider {
+      */
+     @NonNull
+     private PendingIntent createRequest(@NonNull String method, @NonNull Bundle extras) {
++        enforceCallingUserAllowed(/* allowInteractAcrossUsers */ false);
+         final ClipData clipData = extras.getParcelable(MediaStore.EXTRA_CLIP_DATA);
+         final List<Uri> uris = collectUris(clipData);
+ 
+diff --git a/src/com/android/providers/media/PermissionActivity.java b/src/com/android/providers/media/PermissionActivity.java
+index 8f0537f93477f18cf394d20eea670fd3aabe90f5..f48910ea7f1c16fc679f8bcec104f82197162e09 100644
+--- a/src/com/android/providers/media/PermissionActivity.java
++++ b/src/com/android/providers/media/PermissionActivity.java
+@@ -34,6 +34,8 @@ import static com.android.providers.media.util.PermissionUtils.checkPermissionRe
+ import static com.android.providers.media.util.PermissionUtils.checkPermissionReadImages;
+ import static com.android.providers.media.util.PermissionUtils.checkPermissionReadStorage;
+ import static com.android.providers.media.util.PermissionUtils.checkPermissionReadVideo;
++import static com.android.providers.media.util.PermissionUtils.checkPermissionShell;
++import static com.android.providers.media.util.PermissionUtils.checkPermissionSystem;
+ 
+ import android.app.Activity;
+ import android.app.AlertDialog;
+@@ -61,7 +63,9 @@ import android.os.AsyncTask;
+ import android.os.Build;
+ import android.os.Bundle;
+ import android.os.Handler;
++import android.os.Process;
+ import android.os.UserHandle;
++import android.os.UserManager;
+ import android.provider.MediaStore;
+ import android.provider.MediaStore.MediaColumns;
+ import android.text.TextUtils;
+@@ -86,6 +90,7 @@ import com.android.modules.utils.build.SdkLevel;
+ import com.android.providers.media.vmdecode.VmDecode;
+ import com.android.providers.media.util.Metrics;
+ import com.android.providers.media.util.StringUtils;
++import com.android.providers.media.util.UserCache;
+ 
+ import java.io.FileNotFoundException;
+ import java.io.IOException;
+@@ -203,7 +208,15 @@ public class PermissionActivity extends Activity {
+             uris = collectUris(getIntent().getExtras().getParcelable(MediaStore.EXTRA_CLIP_DATA));
+             values = getIntent().getExtras().getParcelable(MediaStore.EXTRA_CONTENT_VALUES);
+ 
+-            appInfo = resolveCallingAppInfo();
++            final UserHandle user = getUser();
++            appInfo = resolveCallingAppInfo(user);
++            if (!canFulfillActionForCaller(getIntent().getAction(), appInfo.uid, user)) {
++                Log.w(TAG, "Cannot fulfill cross-user action " + getIntent().getAction()
++                        + " for uid " + appInfo.uid + " targeting user " + user);
++                setResult(Activity.RESULT_CANCELED);
++                finish();
++                return;
++            }
+             label = resolveAppLabel(appInfo);
+             verb = resolveVerb();
+             isTargetSdkAtLeastT = appInfo.targetSdkVersion > Build.VERSION_CODES.S_V2;
+@@ -656,15 +669,35 @@ public class PermissionActivity extends Activity {
+     /**
+      * Resolve the application info of the calling app.
+      */
+-    private @NonNull ApplicationInfo resolveCallingAppInfo() throws NameNotFoundException {
+-        String callingPackage = getCallingPackage();
+-        UserHandle userHandle = getUser();
++    private @NonNull ApplicationInfo resolveCallingAppInfo(@NonNull UserHandle targetUser)
++            throws NameNotFoundException {
++        final MediaProvider provider = MediaProvider.getInstance();
++        return resolveCallingAppInfo(this, getPackageManager(), getIntent(), getCallingPackage(),
++                targetUser, provider != null ? provider.getUserCache() : null);
++    }
+ 
+-        Bundle extras = getIntent().getExtras();
++    @VisibleForTesting
++    static @NonNull ApplicationInfo resolveCallingAppInfo(@NonNull Context context,
++            @NonNull PackageManager pm, @Nullable Intent intent, @Nullable String callingPackage,
++            @NonNull UserHandle targetUser, @Nullable UserCache userCache)
++            throws NameNotFoundException {
++        UserHandle userHandle = targetUser;
++
++        final Bundle extras = intent != null ? intent.getExtras() : null;
+         if (extras != null) {
+-            int callingUid = extras.getInt(EXTRA_CALLING_PACKAGE_UID);
+-            callingPackage = Objects.requireNonNull(
+-                    getPackageManager().getPackagesForUid(callingUid))[0];
++            final int callingUid = extras.getInt(EXTRA_CALLING_PACKAGE_UID, Process.INVALID_UID);
++            if (callingUid < 0) {
++                throw new SecurityException("Missing or invalid calling uid: " + callingUid);
++            }
++            if (!isCallingUserAllowed(context, callingUid, targetUser, userCache)) {
++                throw new SecurityException("Cross-user permission request not permitted for uid "
++                        + callingUid + " targeting user " + targetUser);
++            }
++            final String[] packages = pm.getPackagesForUid(callingUid);
++            if (packages == null || packages.length == 0) {
++                throw new NameNotFoundException("Missing calling package for uid " + callingUid);
++            }
++            callingPackage = packages[0];
+             userHandle = getUserHandleForUid(callingUid);
+         }
+ 
+@@ -672,7 +705,59 @@ public class PermissionActivity extends Activity {
+             throw new NameNotFoundException("Missing calling package");
+         }
+ 
+-        return getPackageManager().getApplicationInfoAsUser(callingPackage, 0, userHandle);
++        return pm.getApplicationInfoAsUser(callingPackage, 0, userHandle);
++    }
++
++    /**
++     * Returns whether an app with the given uid may request access to media of the target user.
++     */
++    @VisibleForTesting
++    static boolean isCallingUserAllowed(@Nullable Context context, int callingUid,
++            @NonNull UserHandle targetUser, @Nullable UserCache userCache) {
++        final UserHandle callingUser = getUserHandleForUid(callingUid);
++        if (callingUser.equals(targetUser) || checkPermissionShell(callingUid)
++                || checkPermissionSystem(callingUid)) {
++            return true;
++        }
++        if (!SdkLevel.isAtLeastS()) {
++            return false;
++        }
++        if (userCache != null) {
++            return userCache.userSharesMediaWithParentCached(callingUser)
++                    && !userCache.isWorkProfile(callingUser.getIdentifier());
++        }
++        return context != null && isUnlockedCloneUser(context, callingUser);
++    }
++
++    private static boolean isUnlockedCloneUser(@NonNull Context context,
++            @NonNull UserHandle user) {
++        final UserManager userManager = context.getSystemService(UserManager.class);
++        if (userManager == null || userManager.isProfile()
++                || userManager.isManagedProfile(user.getIdentifier())
++                || !userManager.getEnabledProfiles().contains(user)) {
++            return false;
++        }
++        try {
++            final UserManager cloneUserManager = context
++                    .createPackageContextAsUser("system", 0, user)
++                    .getSystemService(UserManager.class);
++            return cloneUserManager != null && cloneUserManager.isUserUnlockingOrUnlocked(user)
++                    && cloneUserManager.isMediaSharedWithParent();
++        } catch (NameNotFoundException e) {
++            Log.w(TAG, "Failed to resolve user context for " + user, e);
++            return false;
++        }
++    }
++
++    /**
++     * Returns whether the action can be done for an app with the given uid. The URI grants of a
++     * write request can only be given to apps of the target user.
++     */
++    @VisibleForTesting
++    static boolean canFulfillActionForCaller(@Nullable String action, int callingUid,
++            @NonNull UserHandle targetUser) {
++        return !MediaStore.CREATE_WRITE_REQUEST_CALL.equals(action)
++                || getUserHandleForUid(callingUid).equals(targetUser);
+     }
+ 
+     private @NonNull String resolveVerb() {
+diff --git a/tests/src/com/android/providers/media/MediaProviderTest.java b/tests/src/com/android/providers/media/MediaProviderTest.java
+index 63e563148b560190bf4ccc28d647ff72315e5db9..a9f4a7882f6774619cbb7f5296bcf27ce412b8cb 100644
+--- a/tests/src/com/android/providers/media/MediaProviderTest.java
++++ b/tests/src/com/android/providers/media/MediaProviderTest.java
+@@ -3193,4 +3193,45 @@ public class MediaProviderTest {
+         assertFalse(MediaProvider.isLegacyDcimThumbnail(".nomedia"));
+         assertFalse(MediaProvider.isLegacyDcimThumbnail("1234"));
+     }
++
++    @Test
++    public void testShouldAllowCrossUserCall() {
++        final int targetUserId = 0;
++        final int sameUserUid = UserHandle.of(0).getUid(Process.FIRST_APPLICATION_UID);
++        final int otherUserUid = UserHandle.of(10).getUid(Process.FIRST_APPLICATION_UID);
++        final int otherUserSystemUid = UserHandle.of(10).getUid(Process.SYSTEM_UID);
++        final Context context = Mockito.mock(Context.class);
++        Mockito.when(context.checkPermission(
++                Mockito.anyString(), Mockito.anyInt(), Mockito.anyInt()))
++                .thenReturn(PackageManager.PERMISSION_DENIED);
++        final UserCache userCache = Mockito.mock(UserCache.class);
++        final MediaProvider provider = new MediaProvider();
++        provider.setUserCacheForTesting(userCache);
++
++        assertTrue(provider.shouldAllowCrossUserCall(context, 1, sameUserUid, targetUserId, false));
++        assertTrue(provider.shouldAllowCrossUserCall(
++                context, 1, Process.SHELL_UID, 10, false));
++        assertTrue(provider.shouldAllowCrossUserCall(
++                context, 1, otherUserSystemUid, targetUserId, false));
++        assertFalse(provider.shouldAllowCrossUserCall(
++                context, 1, otherUserUid, targetUserId, true));
++
++        // Users that share their media with the target user are allowed
++        Mockito.when(userCache.userSharesMediaWithParentCached(UserHandle.of(10)))
++                .thenReturn(true);
++        assertTrue(provider.shouldAllowCrossUserCall(
++                context, 1, otherUserUid, targetUserId, false));
++        Mockito.when(userCache.isWorkProfile(10)).thenReturn(true);
++        assertFalse(provider.shouldAllowCrossUserCall(
++                context, 1, otherUserUid, targetUserId, false));
++
++        // The permission is only used where the call allows it
++        Mockito.when(context.checkPermission(
++                Manifest.permission.INTERACT_ACROSS_USERS_FULL, 1, otherUserUid))
++                .thenReturn(PackageManager.PERMISSION_GRANTED);
++        assertFalse(provider.shouldAllowCrossUserCall(
++                context, 1, otherUserUid, targetUserId, false));
++        assertTrue(provider.shouldAllowCrossUserCall(
++                context, 1, otherUserUid, targetUserId, true));
++    }
+ }
+diff --git a/tests/src/com/android/providers/media/PermissionActivityTest.java b/tests/src/com/android/providers/media/PermissionActivityTest.java
+index 2dc7d2e72036291f02f230280fff59bdde056539..99b836fe1fc9e844ab31f03dd020665455e0854d 100644
+--- a/tests/src/com/android/providers/media/PermissionActivityTest.java
++++ b/tests/src/com/android/providers/media/PermissionActivityTest.java
+@@ -32,6 +32,9 @@ import static com.android.providers.media.PermissionActivity.VERB_FAVORITE;
+ import static com.android.providers.media.PermissionActivity.VERB_TRASH;
+ import static com.android.providers.media.PermissionActivity.VERB_UNFAVORITE;
+ import static com.android.providers.media.PermissionActivity.VERB_WRITE;
++import static com.android.providers.media.PermissionActivity.canFulfillActionForCaller;
++import static com.android.providers.media.PermissionActivity.isCallingUserAllowed;
++import static com.android.providers.media.PermissionActivity.resolveCallingAppInfo;
+ import static com.android.providers.media.PermissionActivity.shouldShowActionDialog;
+ import static com.android.providers.media.util.PermissionUtils.checkPermissionAccessMediaLocation;
+ import static com.android.providers.media.util.PermissionUtils.checkPermissionManageMedia;
+@@ -45,6 +48,10 @@ import static com.android.providers.media.util.TestUtils.dropShellPermission;
+ 
+ import static com.google.common.truth.Truth.assertThat;
+ 
++import static org.junit.Assert.assertThrows;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
++
+ import android.app.AppOpsManager;
+ import android.app.Instrumentation;
+ import android.content.ClipData;
+@@ -55,6 +62,7 @@ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Environment;
+ import android.os.Process;
++import android.os.UserHandle;
+ import android.provider.MediaStore;
+ import android.text.TextUtils;
+ 
+@@ -65,6 +73,7 @@ import androidx.test.rule.ActivityTestRule;
+ import androidx.test.runner.AndroidJUnit4;
+ 
+ import com.android.providers.media.scan.MediaScannerTest;
++import com.android.providers.media.util.UserCache;
+ 
+ import org.junit.Before;
+ import org.junit.Test;
+@@ -506,6 +515,48 @@ public class PermissionActivityTest {
+         }
+     }
+ 
++    @Test
++    public void testIsCallingUserAllowed() {
++        final UserHandle targetUser = UserHandle.of(0);
++        final UserHandle otherUser = UserHandle.of(10);
++        final int otherUserUid = otherUser.getUid(Process.FIRST_APPLICATION_UID);
++        final UserCache userCache = mock(UserCache.class);
++
++        assertThat(isCallingUserAllowed(null, Process.FIRST_APPLICATION_UID, targetUser, userCache))
++                .isTrue();
++        assertThat(isCallingUserAllowed(null, otherUserUid, targetUser, userCache)).isFalse();
++        assertThat(isCallingUserAllowed(null, otherUserUid, targetUser, null)).isFalse();
++
++        when(userCache.userSharesMediaWithParentCached(otherUser)).thenReturn(true);
++        assertThat(isCallingUserAllowed(null, otherUserUid, targetUser, userCache)).isTrue();
++        when(userCache.isWorkProfile(10)).thenReturn(true);
++        assertThat(isCallingUserAllowed(null, otherUserUid, targetUser, userCache)).isFalse();
++    }
++
++    @Test
++    public void testResolveCallingAppInfo_callerOfOtherUser_throwsSecurityException() {
++        final Intent intent = new Intent().putExtra(MediaStore.EXTRA_CALLING_PACKAGE_UID,
++                UserHandle.of(10).getUid(Process.FIRST_APPLICATION_UID));
++
++        final SecurityException e = assertThrows(SecurityException.class,
++                () -> resolveCallingAppInfo(getContext(), getContext().getPackageManager(), intent,
++                        null, UserHandle.of(0), mock(UserCache.class)));
++        assertThat(e).hasMessageThat().contains("Cross-user permission request");
++    }
++
++    @Test
++    public void testCanFulfillActionForCaller() {
++        final UserHandle targetUser = UserHandle.of(0);
++        final int otherUserUid = UserHandle.of(10).getUid(Process.FIRST_APPLICATION_UID);
++
++        assertThat(canFulfillActionForCaller(MediaStore.CREATE_WRITE_REQUEST_CALL,
++                Process.FIRST_APPLICATION_UID, targetUser)).isTrue();
++        assertThat(canFulfillActionForCaller(MediaStore.CREATE_WRITE_REQUEST_CALL,
++                otherUserUid, targetUser)).isFalse();
++        assertThat(canFulfillActionForCaller(MediaStore.CREATE_DELETE_REQUEST_CALL,
++                otherUserUid, targetUser)).isTrue();
++    }
++
+     private static Intent createIntent() throws Exception {
+         final Context context = InstrumentationRegistry.getContext();
+ 

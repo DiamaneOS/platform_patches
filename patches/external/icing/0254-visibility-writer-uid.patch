@@ -1,0 +1,24 @@
+diff --git a/proto/icing/proto/visibility.proto b/proto/icing/proto/visibility.proto
+index d682ff1f99b1ce24c2e16fee42207b4870c7a99c..bf4c37d72bb158a5fbc90022d1b331dc06aa60c4 100644
+--- a/proto/icing/proto/visibility.proto
++++ b/proto/icing/proto/visibility.proto
+@@ -21,7 +21,7 @@ option java_multiple_files = true;
+ option objc_class_prefix = "APSC";
+ 
+ // Defines proto contains visibility overlay settings.
+-// Next tag: 3
++// Next tag: 4
+ message AndroidVOverlayProto {
+   // OPTIONAL: the standard visibility settings. Caller could have access if
+   // they match ANY of the requirements in this VisibilityConfig.
+@@ -30,6 +30,10 @@ message AndroidVOverlayProto {
+   // OPTIONAL: The set of VisibilityConfig that have access. Caller could have
+   // access only if they match ALL of the requirements in a VisibilityConfig.
+   repeated VisibilityConfigProto visible_to_configs = 2;
++
++  // OPTIONAL: The UID that last wrote this visibility setting. It is -1 if the
++  // writer is unknown.
++  optional int32 writer_uid = 3 [default = -1];
+ }
+ 
+ // Defines proto contains all required requirements of a nested

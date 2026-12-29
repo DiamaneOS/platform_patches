@@ -1,0 +1,88 @@
+diff --git a/src/com/android/phone/EditPhoneNumberPreference.java b/src/com/android/phone/EditPhoneNumberPreference.java
+index 505c28497c58bbb3d8c4f54b8462277d06786268..4764a7b8290a739cd007c170d525c9594889697b 100644
+--- a/src/com/android/phone/EditPhoneNumberPreference.java
++++ b/src/com/android/phone/EditPhoneNumberPreference.java
+@@ -19,11 +19,14 @@ package com.android.phone;
+ import static android.view.View.LAYOUT_DIRECTION_LOCALE;
+ import static android.view.View.TEXT_DIRECTION_LOCALE;
+ 
++import android.annotation.Nullable;
+ import android.app.Activity;
+ import android.app.AlertDialog;
+ import android.content.Context;
+ import android.content.DialogInterface;
+ import android.content.Intent;
++import android.content.pm.PackageManager;
++import android.content.pm.ResolveInfo;
+ import android.content.res.TypedArray;
+ import android.preference.EditTextPreference;
+ import android.provider.ContactsContract.CommonDataKinds.Phone;
+@@ -42,6 +45,8 @@ import android.widget.TextView;
+ 
+ import com.android.internal.telephony.CommandsInterface;
+ 
++import java.util.List;
++
+ public class EditPhoneNumberPreference extends EditTextPreference {
+ 
+     //allowed modes for this preference.
+@@ -129,8 +134,7 @@ public class EditPhoneNumberPreference extends EditTextPreference {
+         setDialogLayoutResource(R.layout.pref_dialog_editphonenumber);
+ 
+         //create intent to bring up contact list
+-        mContactListIntent = new Intent(Intent.ACTION_PICK);
+-        mContactListIntent.setType(Phone.CONTENT_TYPE);
++        mContactListIntent = resolveSystemContactPickerIntent(context);
+ 
+         //get the edit phone number default settings
+         TypedArray a = context.obtainStyledAttributes(attrs,
+@@ -225,14 +229,43 @@ public class EditPhoneNumberPreference extends EditTextPreference {
+ 
+         //set contact picker
+         if (mContactPickButton != null) {
+-            mContactPickButton.setOnClickListener(new View.OnClickListener() {
+-                public void onClick(View v) {
+-                    if (mParentActivity != null) {
+-                        mParentActivity.startActivityForResult(mContactListIntent, mPrefId);
++            if (mContactListIntent == null) {
++                mContactPickButton.setVisibility(View.GONE);
++            } else {
++                mContactPickButton.setVisibility(View.VISIBLE);
++                mContactPickButton.setOnClickListener(new View.OnClickListener() {
++                    public void onClick(View v) {
++                        if (mParentActivity != null && mContactListIntent != null) {
++                            mParentActivity.startActivityForResult(mContactListIntent, mPrefId);
++                        }
+                     }
+-                }
+-            });
++                });
++            }
++        }
++    }
++
++    /** Returns the intent of a contact picker that is a system app, or null if there is none. */
++    @Nullable
++    private static Intent resolveSystemContactPickerIntent(Context context) {
++        Intent intent = new Intent(Intent.ACTION_PICK);
++        intent.setType(Phone.CONTENT_TYPE);
++        PackageManager pm = context.getPackageManager();
++        if (pm == null) {
++            return null;
++        }
++        List<ResolveInfo> resolveInfos =
++                pm.queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY);
++        if (resolveInfos == null) {
++            return null;
++        }
++        for (ResolveInfo resolveInfo : resolveInfos) {
++            if (resolveInfo != null && resolveInfo.activityInfo != null
++                    && !TextUtils.isEmpty(resolveInfo.activityInfo.packageName)) {
++                intent.setPackage(resolveInfo.activityInfo.packageName);
++                return intent;
++            }
+         }
++        return null;
+     }
+ 
+     /**

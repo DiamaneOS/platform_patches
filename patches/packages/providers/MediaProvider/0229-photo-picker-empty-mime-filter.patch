@@ -1,0 +1,42 @@
+diff --git a/src/com/android/providers/media/photopicker/v2/model/MediaQuery.java b/src/com/android/providers/media/photopicker/v2/model/MediaQuery.java
+index 755c4f927e5bc942327cbaa00f4d6bf74238b8fa..94f5d87cc4b01c93506fb9c1e1dd1cf9e08a4956 100644
+--- a/src/com/android/providers/media/photopicker/v2/model/MediaQuery.java
++++ b/src/com/android/providers/media/photopicker/v2/model/MediaQuery.java
+@@ -355,6 +355,9 @@ public class MediaQuery {
+                 bindArgs.add(mimeType.replace(/* oldChar */ '*', /* newChar */ '%'));
+             }
+         }
++        if (whereClauses.isEmpty()) {
++            return;
++        }
+         queryBuilder.appendWhereStandalone(
+                 String.format(
+                         Locale.ROOT,
+diff --git a/tests/src/com/android/providers/media/photopicker/v2/PickerDataLayerV2Test.java b/tests/src/com/android/providers/media/photopicker/v2/PickerDataLayerV2Test.java
+index fbeedc5b5f124bab05eba5d2060fb2b1425aa73f..a23a760595de800f4ec4fd1f68eb181db0a9a20e 100644
+--- a/tests/src/com/android/providers/media/photopicker/v2/PickerDataLayerV2Test.java
++++ b/tests/src/com/android/providers/media/photopicker/v2/PickerDataLayerV2Test.java
+@@ -2739,6 +2739,23 @@ public class PickerDataLayerV2Test {
+         }
+     }
+ 
++    @Test
++    public void testOnlyEmptyMimeTypeFilter_isIgnored() {
++        Cursor cursor1 = getMediaCursor(LOCAL_ID_1, DATE_TAKEN_MS, GENERATION_MODIFIED,
++                /* mediaStoreUri */ null, /* sizeBytes */ 1, JPEG_IMAGE_MIME_TYPE,
++                STANDARD_MIME_TYPE_EXTENSION, /* isFavorite */ false);
++        assertAddMediaOperation(mFacade, LOCAL_PROVIDER, cursor1, 1);
++
++        try (Cursor cr = PickerDataLayerV2.queryMedia(
++                mMockContext, getMediaQueryExtras(Long.MAX_VALUE, Long.MAX_VALUE, /* pageSize */ 10,
++                        new ArrayList<>(Arrays.asList(LOCAL_PROVIDER, CLOUD_PROVIDER)),
++                        new ArrayList<>(Arrays.asList(""))))) {
++            assertWithMessage(
++                    "Unexpected number of rows in media query result")
++                    .that(cr.getCount()).isEqualTo(1);
++        }
++    }
++
+     @Test
+     public void testAllImageMimeTypeFilter() {
+         Cursor cursor1 = getMediaCursor(LOCAL_ID_1, DATE_TAKEN_MS, GENERATION_MODIFIED,

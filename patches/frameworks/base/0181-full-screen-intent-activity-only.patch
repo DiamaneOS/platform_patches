@@ -1,0 +1,132 @@
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarterTest.java b/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarterTest.java
+index 1c1d3b4a79cb27575cfbbcfe7fe029a473b93107..70a24e6d47b36e56c565be903f13359447bfb581 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarterTest.java
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarterTest.java
+@@ -38,6 +38,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
+ import static org.mockito.Mockito.when;
+ 
+ import android.app.ActivityManager;
++import android.app.ActivityOptions;
+ import android.app.KeyguardManager;
+ import android.app.Notification;
+ import android.app.NotificationManager;
+@@ -45,6 +46,7 @@ import android.app.PendingIntent;
+ import android.content.Intent;
+ import android.content.pm.ActivityInfo;
+ import android.content.pm.ResolveInfo;
++import android.os.Bundle;
+ import android.os.Handler;
+ import android.os.RemoteException;
+ import android.os.UserHandle;
+@@ -647,6 +649,37 @@ public class StatusBarNotificationActivityStarterTest extends SysuiTestCase {
+                 kTestUid, kTestActivityName);
+     }
+ 
++    @Test
++    public void sendFullScreenIntent_activity_isAllowedToStart() throws Exception {
++        PendingIntent fullScreenIntent = mock(PendingIntent.class);
++        when(fullScreenIntent.isActivity()).thenReturn(true);
++
++        StatusBarNotificationActivityStarter.sendFullScreenIntent(fullScreenIntent);
++
++        ArgumentCaptor<Bundle> options = ArgumentCaptor.forClass(Bundle.class);
++        verify(fullScreenIntent).sendAndReturnResult(any(), anyInt(), any(), any(), any(), any(),
++                options.capture());
++        assertThat(ActivityOptions.fromBundle(options.getValue())
++                .getPendingIntentBackgroundActivityStartMode())
++                .isEqualTo(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
++    }
++
++    @Test
++    public void sendFullScreenIntent_notActivity_getsNoPrivileges() throws Exception {
++        PendingIntent fullScreenIntent = mock(PendingIntent.class);
++        when(fullScreenIntent.isActivity()).thenReturn(false);
++
++        StatusBarNotificationActivityStarter.sendFullScreenIntent(fullScreenIntent);
++
++        ArgumentCaptor<Bundle> options = ArgumentCaptor.forClass(Bundle.class);
++        verify(fullScreenIntent).sendWithAllowlistToken(eq(null), options.capture());
++        assertThat(ActivityOptions.fromBundle(options.getValue())
++                .getPendingIntentBackgroundActivityStartMode())
++                .isEqualTo(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED);
++        verify(fullScreenIntent, never()).sendAndReturnResult(any(), anyInt(), any(), any(),
++                any(), any(), any());
++    }
++
+     @Test
+     @EnableFlags(Flags.FLAG_SCENE_CONTAINER)
+     @DisableFlags(Flags.FLAG_ANIMATION_LIBRARY_SHELL_MIGRATION)
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java
+index 4ed86ebab699a4694041603fb83554a515015bde..55cf91936a682ebcb99d28e91d979ad21faab1db 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java
+@@ -31,7 +31,6 @@ import static com.android.systemui.charging.WirelessChargingAnimation.UNKNOWN_BA
+ import static com.android.systemui.statusbar.StatusBarState.SHADE;
+ 
+ import android.annotation.Nullable;
+-import android.app.ActivityOptions;
+ import android.app.IWallpaperManager;
+ import android.app.KeyguardManager;
+ import android.app.Notification;
+@@ -1358,10 +1357,8 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces {
+                     EventLog.writeEvent(EventLogTags.SYSUI_HEADS_UP_ESCALATION,
+                             sbn.getKey());
+                     mPowerInteractor.wakeUpForFullScreenIntent();
+-                    ActivityOptions opts = ActivityOptions.makeBasic();
+-                    opts.setPendingIntentBackgroundActivityStartMode(
+-                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+-                    notification.fullScreenIntent.send(opts.toBundle());
++                    StatusBarNotificationActivityStarter.sendFullScreenIntent(
++                            notification.fullScreenIntent);
+                     entry.notifyFullScreenIntentLaunched();
+                 } catch (PendingIntent.CanceledException e) {
+                 }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarter.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarter.java
+index 8e70211730bf8083057c842ac7df27e390d3fc15..4750b10f81d409c69af20c181d83c78c8e92b886 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarter.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBarNotificationActivityStarter.java
+@@ -17,6 +17,7 @@
+ package com.android.systemui.statusbar.phone;
+ 
+ import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
++import static android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED;
+ import static android.service.notification.NotificationListenerService.REASON_CLICK;
+ 
+ import static com.android.systemui.statusbar.phone.ActivityStarterUtilsKt.addCookieIfNeeded;
+@@ -825,11 +826,7 @@ public class StatusBarNotificationActivityStarter implements NotificationActivit
+                     entry.getKey());
+             mPowerInteractor.wakeUpForFullScreenIntent();
+ 
+-            ActivityOptions options = ActivityOptions.makeBasic();
+-            options.setPendingIntentBackgroundActivityStartMode(
+-                    MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+-            fullScreenIntent.sendAndReturnResult(null, 0, null, null, null, null,
+-                    options.toBundle());
++            sendFullScreenIntent(fullScreenIntent);
+             entry.notifyFullScreenIntentLaunched();
+ 
+             mMetricsLogger.count("note_fullscreen", 1);
+@@ -851,6 +848,23 @@ public class StatusBarNotificationActivityStarter implements NotificationActivit
+         }
+     }
+ 
++    /** Sends a full screen intent. Only an activity gets the privileges of the notification. */
++    static void sendFullScreenIntent(PendingIntent fullScreenIntent)
++            throws PendingIntent.CanceledException {
++        final boolean isActivity = fullScreenIntent.isActivity();
++        final ActivityOptions options = ActivityOptions.makeBasic();
++        options.setPendingIntentBackgroundActivityStartMode(isActivity
++                ? MODE_BACKGROUND_ACTIVITY_START_ALLOWED : MODE_BACKGROUND_ACTIVITY_START_DENIED);
++        if (isActivity) {
++            fullScreenIntent.sendAndReturnResult(null, 0, null, null, null, null,
++                    options.toBundle());
++        } else {
++            fullScreenIntent.sendWithAllowlistToken(null /* allowlistToken */, options.toBundle());
++            EventLog.writeEvent(0x534e4554, "572210842", fullScreenIntent.getCreatorUid(),
++                    "Non-activity fullScreenIntent");
++        }
++    }
++
+     @Override
+     public boolean isCollapsingToShowActivityOverLockscreen() {
+         return mIsCollapsingToShowActivityOverLockscreen;

@@ -1,0 +1,291 @@
+diff --git a/src/java/com/android/internal/telephony/AppSmsManager.java b/src/java/com/android/internal/telephony/AppSmsManager.java
+index acc7a9385fd2cf3cce6fc7f540bb27ef5d16053d..15c3018f1cda75d20d740a8900d95ddea01fae79 100644
+--- a/src/java/com/android/internal/telephony/AppSmsManager.java
++++ b/src/java/com/android/internal/telephony/AppSmsManager.java
+@@ -23,6 +23,7 @@ import android.app.PendingIntent;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.os.Binder;
++import android.os.UserHandle;
+ import android.provider.Telephony.Sms.Intents;
+ import android.telephony.SmsManager;
+ import android.telephony.SmsMessage;
+@@ -88,15 +89,17 @@ public class AppSmsManager {
+         AppOpsManager appOps = (AppOpsManager) mContext.getSystemService(Context.APP_OPS_SERVICE);
+         appOps.checkPackage(Binder.getCallingUid(), callingPkg);
+ 
++        final int userId = Binder.getCallingUserHandle().getIdentifier();
+         // Generate a nonce to store the request under.
+         String token = generateNonce();
+         synchronized (mLock) {
+-            // Only allow one request in flight from a package.
+-            if (mPackageMap.containsKey(callingPkg)) {
+-                removeRequestLocked(mPackageMap.get(callingPkg));
++            // Only allow one request in flight from a package of a user.
++            String packageKey = getRequestKey(userId, callingPkg);
++            if (mPackageMap.containsKey(packageKey)) {
++                removeRequestLocked(mPackageMap.get(packageKey));
+             }
+             // Store state.
+-            AppRequestInfo info = new AppRequestInfo(callingPkg, intent, token);
++            AppRequestInfo info = new AppRequestInfo(callingPkg, intent, token, userId);
+             addRequestLocked(info);
+         }
+         return token;
+@@ -127,17 +130,20 @@ public class AppSmsManager {
+         appOps.checkPackage(Binder.getCallingUid(), callingPackageName);
+ 
+         // Generate a token to store the request under.
++        UserHandle callingUser = Binder.getCallingUserHandle();
+         String token = PackageBasedTokenUtil.generateToken(mContext, callingPackageName,
+-                Binder.getCallingUserHandle());
++                callingUser);
+         if (token != null) {
+             synchronized (mLock) {
+-                // Only allow one request in flight from a package.
+-                if (mPackageMap.containsKey(callingPackageName)) {
+-                    removeRequestLocked(mPackageMap.get(callingPackageName));
++                // Only allow one request in flight from a package of a user.
++                String packageKey = getRequestKey(callingUser.getIdentifier(), callingPackageName);
++                if (mPackageMap.containsKey(packageKey)) {
++                    removeRequestLocked(mPackageMap.get(packageKey));
+                 }
+                 // Store state.
+                 AppRequestInfo info = new AppRequestInfo(
+-                        callingPackageName, intent, token, prefixes, subId, true);
++                        callingPackageName, intent, token, prefixes, subId, true,
++                        callingUser.getIdentifier());
+                 addRequestLocked(info);
+             }
+         } else {
+@@ -148,8 +154,10 @@ public class AppSmsManager {
+ 
+     /**
+      * Handle an incoming SMS_DELIVER_ACTION intent if it is an app-only SMS.
++     *
++     * @param userId the user that the SMS is for, only requests of this user can receive it
+      */
+-    public boolean handleSmsReceivedIntent(Intent intent) {
++    public boolean handleSmsReceivedIntent(Intent intent, int userId) {
+         // Correctness check the action.
+         if (intent.getAction() != Intents.SMS_DELIVER_ACTION) {
+             Log.wtf(LOG_TAG, "Got intent with incorrect action: " + intent.getAction());
+@@ -164,7 +172,7 @@ public class AppSmsManager {
+                 return false;
+             }
+ 
+-            AppRequestInfo info = findAppRequestInfoSmsIntentLocked(message);
++            AppRequestInfo info = findAppRequestInfoSmsIntentLocked(message, userId);
+             if (info == null) {
+                 // The message didn't contain a token -- nothing to do.
+                 return false;
+@@ -218,7 +226,7 @@ public class AppSmsManager {
+                     // do nothing
+                 }
+                 // Remove from mTokenMap and mPackageMap
+-                mPackageMap.remove(entry.getValue().packageName);
++                mPackageMap.remove(getRequestKey(request.userId, request.packageName));
+                 iterator.remove();
+             }
+         }
+@@ -240,11 +248,15 @@ public class AppSmsManager {
+         return fullMessageBuilder.toString();
+     }
+ 
+-    private AppRequestInfo findAppRequestInfoSmsIntentLocked(String fullMessage) {
++    private AppRequestInfo findAppRequestInfoSmsIntentLocked(String fullMessage, int userId) {
+         // Look for any tokens in the full message.
+-        for (String token : mTokenMap.keySet()) {
+-            if (fullMessage.trim().contains(token) && hasPrefix(token, fullMessage)) {
+-                return mTokenMap.get(token);
++        for (AppRequestInfo request : mTokenMap.values()) {
++            if (fullMessage.trim().contains(request.token) && hasPrefix(request, fullMessage)) {
++                if (request.userId == userId) {
++                    return request;
++                }
++                Log.w(LOG_TAG, "Ignoring request of " + request.packageName + " from user "
++                        + request.userId + " for an SMS to user " + userId);
+             }
+         }
+         return null;
+@@ -256,8 +268,7 @@ public class AppSmsManager {
+         return Base64.encodeToString(bytes, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+     }
+ 
+-    private boolean hasPrefix(String token, String message) {
+-        AppRequestInfo request = mTokenMap.get(token);
++    private boolean hasPrefix(AppRequestInfo request, String message) {
+         if (TextUtils.isEmpty(request.prefixes)) {
+             return true;
+         }
+@@ -271,14 +282,19 @@ public class AppSmsManager {
+         return false;
+     }
+ 
++    /** Requests are stored per user, the same package can have one for each user. */
++    private static String getRequestKey(int userId, String key) {
++        return userId + "/" + key;
++    }
++
+     private void removeRequestLocked(AppRequestInfo info) {
+-        mTokenMap.remove(info.token);
+-        mPackageMap.remove(info.packageName);
++        mTokenMap.remove(getRequestKey(info.userId, info.token));
++        mPackageMap.remove(getRequestKey(info.userId, info.packageName));
+     }
+ 
+     private void addRequestLocked(AppRequestInfo info) {
+-        mTokenMap.put(info.token, info);
+-        mPackageMap.put(info.packageName, info);
++        mTokenMap.put(getRequestKey(info.userId, info.token), info);
++        mPackageMap.put(getRequestKey(info.userId, info.packageName), info);
+     }
+ 
+     private final class AppRequestInfo {
+@@ -289,14 +305,15 @@ public class AppSmsManager {
+         public final String prefixes;
+         public final int subId;
+         public final boolean packageBasedToken;
++        public final int userId;
+ 
+-        AppRequestInfo(String packageName, PendingIntent pendingIntent, String token) {
++        AppRequestInfo(String packageName, PendingIntent pendingIntent, String token, int userId) {
+           this(packageName, pendingIntent, token, null,
+-                  SubscriptionManager.INVALID_SUBSCRIPTION_ID, false);
++                  SubscriptionManager.INVALID_SUBSCRIPTION_ID, false, userId);
+         }
+ 
+         AppRequestInfo(String packageName, PendingIntent pendingIntent, String token,
+-                String prefixes, int subId, boolean packageBasedToken) {
++                String prefixes, int subId, boolean packageBasedToken, int userId) {
+             this.packageName = packageName;
+             this.pendingIntent = pendingIntent;
+             this.token = token;
+@@ -304,6 +321,7 @@ public class AppSmsManager {
+             this.prefixes = prefixes;
+             this.subId = subId;
+             this.packageBasedToken = packageBasedToken;
++            this.userId = userId;
+         }
+     }
+ 
+diff --git a/src/java/com/android/internal/telephony/InboundSmsHandler.java b/src/java/com/android/internal/telephony/InboundSmsHandler.java
+index 0a9735d8485c4160e0fe87cb771219ad24214e70..ec9494c45617f3b58bb2e9116fbe0432cb322144 100644
+--- a/src/java/com/android/internal/telephony/InboundSmsHandler.java
++++ b/src/java/com/android/internal/telephony/InboundSmsHandler.java
+@@ -38,6 +38,7 @@ import android.annotation.Nullable;
+ import android.annotation.SuppressLint;
+ import android.annotation.WorkerThread;
+ import android.app.Activity;
++import android.app.ActivityManager;
+ import android.app.AppOpsManager;
+ import android.app.BroadcastOptions;
+ import android.app.Notification;
+@@ -1844,6 +1845,22 @@ public abstract class InboundSmsHandler extends StateMachine {
+         });
+     }
+ 
++    /**
++     * Returns the user whose apps can receive an app specific SMS. This is the user of the
++     * subscription, or the current user if the subscription has none.
++     */
++    private int getAppSpecificSmsUserId(@Nullable UserHandle userHandle) {
++        if (userHandle != null) {
++            return userHandle.getIdentifier();
++        }
++        UserHandle currentUser = UserHandle.of(ActivityManager.getCurrentUser());
++        if ((currentUser.equals(UserHandle.SYSTEM) && UserManager.isHeadlessSystemUserMode())
++                || hasUserRestriction(UserManager.DISALLOW_SMS, currentUser)) {
++            return UserHandle.USER_NULL;
++        }
++        return currentUser.getIdentifier();
++    }
++
+     private boolean hasUserRestriction(String restrictionKey, UserHandle userHandle) {
+         final List<UserManager.EnforcingUser> sources = mUserManager
+                 .getUserRestrictionSources(restrictionKey, userHandle);
+@@ -1954,7 +1971,7 @@ public abstract class InboundSmsHandler extends StateMachine {
+             }
+             // Handle app specific sms messages.
+             AppSmsManager appManager = mPhone.getAppSmsManager();
+-            if (appManager.handleSmsReceivedIntent(intent)) {
++            if (appManager.handleSmsReceivedIntent(intent, getAppSpecificSmsUserId(userHandle))) {
+                 // The AppSmsManager handled this intent, we're done.
+                 dropSms(resultReceiver);
+                 return;
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/AppSmsManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/AppSmsManagerTest.java
+index b293b9f68d40b1a3b83be6b3cf9d0fa7634a7c29..3e92319bd79511176079261de63746b2ed080fa6 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/AppSmsManagerTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/AppSmsManagerTest.java
+@@ -16,18 +16,24 @@
+ package com.android.internal.telephony;
+ 
+ import static junit.framework.Assert.fail;
++import static org.junit.Assert.assertFalse;
+ import static org.junit.Assert.assertNotNull;
+ import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
+ import static org.mockito.ArgumentMatchers.anyInt;
+ import static org.mockito.ArgumentMatchers.eq;
+ import static org.mockito.Mockito.doReturn;
+ import static org.mockito.Mockito.doThrow;
+ 
++import android.app.ActivityManager;
+ import android.app.PendingIntent;
+ import android.content.Intent;
+ import android.content.pm.PackageInfo;
+ import android.content.pm.Signature;
+ import android.content.pm.PackageManager.NameNotFoundException;
++import android.os.Binder;
++import android.os.Process;
++import android.os.UserHandle;
+ import android.provider.Telephony.Sms.Intents;
+ import android.telephony.SmsMessage;
+ 
+@@ -35,6 +41,7 @@ import com.android.internal.telephony.uicc.IccUtils;
+ 
+ import org.mockito.Mockito;
+ 
++import java.nio.charset.StandardCharsets;
+ import java.util.ArrayList;
+ import java.util.List;
+ 
+@@ -84,12 +91,37 @@ public class AppSmsManagerTest extends TelephonyTest {
+ 
+         try {
+             // Assumes the AppSmsManager can handle the null pdu.
+-            mAppSmsManagerUT.handleSmsReceivedIntent(intent);
++            mAppSmsManagerUT.handleSmsReceivedIntent(intent, UserHandle.USER_SYSTEM);
+         } catch (NullPointerException ex) {
+             fail("Test failed because of null pointer exception " + ex);
+         }
+     }
+ 
++    @Test
++    public void testHandleSmsReceivedIntent_onlyForUserOfRequest() throws Exception {
++        PendingIntent pendingIntent = PendingIntent.getBroadcast(mContext, 0,
++                new Intent("TEST_ACTION"), PendingIntent.FLAG_IMMUTABLE);
++        // PendingIntent.send() asks the mocked ActivityManager for the type.
++        doReturn(new ActivityManager.PendingIntentInfo(mContext.getPackageName(), Process.myUid(),
++                true /* immutable */, ActivityManager.INTENT_SENDER_BROADCAST))
++                .when(mIActivityManager).getInfoForIntentSender(pendingIntent.getTarget());
++        String token = mAppSmsManagerUT.createAppSpecificSmsToken("com.example.app",
++                pendingIntent);
++        // The sender and time of the PDU above, with a UCS-2 body
++        byte[] body = ("Code " + token).getBytes(StandardCharsets.UTF_16BE);
++        String pdu = "00040B911346610089F6000820806291731408"
++                + String.format("%02X", body.length) + IccUtils.bytesToHexString(body);
++        Intent intent = new Intent(Intents.SMS_DELIVER_ACTION);
++        intent.putExtra("pdus", new byte[][] {IccUtils.hexStringToBytes(pdu)});
++        intent.putExtra("format", SmsMessage.FORMAT_3GPP);
++
++        int userId = Binder.getCallingUserHandle().getIdentifier();
++        assertFalse(mAppSmsManagerUT.handleSmsReceivedIntent(intent, userId + 10));
++        assertTrue(mAppSmsManagerUT.handleSmsReceivedIntent(intent, userId));
++        // The request is used up.
++        assertFalse(mAppSmsManagerUT.handleSmsReceivedIntent(intent, userId));
++    }
++
+     @Test
+     public void testCreateAppSpecificSmsToken_nullIntent() {
+         try {

@@ -1,0 +1,399 @@
+diff --git a/src/com/android/settings/SettingsActivity.java b/src/com/android/settings/SettingsActivity.java
+index d8a983b5e0665b9d13c3cb7f939d48a9be442664..c52e284d865908a43527bb3cf2321c01e9224154 100644
+--- a/src/com/android/settings/SettingsActivity.java
++++ b/src/com/android/settings/SettingsActivity.java
+@@ -160,6 +160,8 @@ public class SettingsActivity extends SettingsBaseActivity
+ 
+     public static final String EXTRA_USER_HANDLE = "user_handle";
+     public static final String EXTRA_INITIAL_CALLING_PACKAGE = "initial_calling_package";
++    /** The referrer who fires the initial intent to start the homepage */
++    public static final String EXTRA_INITIAL_REFERRER = "initial_referrer";
+ 
+     /**
+      * Personal or Work profile tab of {@link ProfileSelectFragment}
+diff --git a/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtils.kt b/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtils.kt
+index d20aef2849627077f5e550a87f81243c006432bf..56637f50022bd9be851121bacdde9a37e5cbb732 100644
+--- a/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtils.kt
++++ b/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtils.kt
+@@ -16,11 +16,16 @@
+ 
+ package com.android.settings.activityembedding
+ 
++import android.app.ActivityManager
+ import android.content.ActivityNotFoundException
+ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.UserInfo
++import android.os.Bundle
++import android.os.Process
++import android.os.RemoteException
+ import android.provider.Settings
++import android.util.EventLog
+ import android.util.Log
+ import com.android.settings.SettingsActivity
+ import com.android.settings.SettingsActivity.EXTRA_IS_DEEPLINK_HOME_STARTED_FROM_SEARCH
+@@ -32,6 +37,11 @@ import com.android.settingslib.spaprivileged.framework.common.userManager
+ 
+ object EmbeddedDeepLinkUtils {
+     private const val TAG = "EmbeddedDeepLinkUtils"
++    private const val SAFETY_NET_TAG_ID = 0x534e4554
++
++    /** Extras that select the user a page is shown for. */
++    private val USER_EXTRAS =
++        listOf(Intent.EXTRA_USER, Intent.EXTRA_USER_ID, SettingsActivity.EXTRA_USER_HANDLE)
+ 
+     @JvmStatic
+     @JvmOverloads
+@@ -41,10 +51,11 @@ object EmbeddedDeepLinkUtils {
+         highlightMenuKey: String? = null,
+         isSearch: Boolean = false,
+     ): Boolean {
+-        intent.putExtra(
+-            SettingsActivity.EXTRA_INITIAL_CALLING_PACKAGE,
+-            PasswordUtils.getCallingAppPackageName(context.activityToken),
+-        )
++        val callingPackage = PasswordUtils.getCallingAppPackageName(context.activityToken)
++        if (callingPackage != context.packageName) {
++            removeInternalExtras(context, intent)
++        }
++        intent.putExtra(SettingsActivity.EXTRA_INITIAL_CALLING_PACKAGE, callingPackage)
+         val trampolineIntent =
+             if (isSearch) {
+                 getTrampolineIntentForSearchResult(context, intent, highlightMenuKey)
+@@ -66,6 +77,41 @@ object EmbeddedDeepLinkUtils {
+         return context.startTrampolineIntent(trampolineIntent)
+     }
+ 
++    /** Removes the extras that only the app itself may set. */
++    private fun removeInternalExtras(context: Context, intent: Intent) {
++        val fragmentArgs =
++            intent.getBundleExtra(SettingsActivity.EXTRA_SHOW_FRAGMENT_ARGUMENTS)?.takeIf { args ->
++                USER_EXTRAS.any { args.containsKey(it) }
++            }
++        if (
++            intent.hasExtra(SettingsActivity.EXTRA_INITIAL_REFERRER) ||
++                intent.hasExtra(SettingsActivity.EXTRA_USER_HANDLE) ||
++                fragmentArgs != null
++        ) {
++            EventLog.writeEvent(
++                SAFETY_NET_TAG_ID,
++                "576597373",
++                getLaunchedFromUid(context),
++                "spoofed deep link extras",
++            )
++        }
++        intent.removeExtra(EXTRA_IS_DEEPLINK_HOME_STARTED_FROM_SEARCH)
++        USER_EXTRAS.forEach { intent.removeExtra(it) }
++        if (fragmentArgs != null) {
++            val newArgs = Bundle(fragmentArgs)
++            USER_EXTRAS.forEach { newArgs.remove(it) }
++            intent.putExtra(SettingsActivity.EXTRA_SHOW_FRAGMENT_ARGUMENTS, newArgs)
++        }
++    }
++
++    private fun getLaunchedFromUid(context: Context): Int =
++        try {
++            ActivityManager.getService().getLaunchedFromUid(context.activityToken)
++        } catch (e: RemoteException) {
++            Log.w(TAG, "Failed to get the launched from uid", e)
++            Process.INVALID_UID
++        }
++
+     /**
+      * Returns the deep link trampoline intent for large screen devices.
+      */
+@@ -76,6 +122,9 @@ object EmbeddedDeepLinkUtils {
+         if (detailIntent.selector != null) {
+             detailIntent.setSelector(null)
+         }
++        // These are only set by the app itself on the trampoline intent.
++        detailIntent.removeExtra(SettingsActivity.EXTRA_INITIAL_REFERRER)
++        detailIntent.removeExtra(SettingsActivity.EXTRA_USER_HANDLE)
+         // It's a deep link intent, SettingsHomepageActivity will set SplitPairRule and start it.
+         return Intent(Settings.ACTION_SETTINGS_EMBED_DEEP_LINK_ACTIVITY).apply {
+             setPackage(Utils.SETTINGS_PACKAGE_NAME)
+diff --git a/src/com/android/settings/homepage/SettingsHomepageActivity.java b/src/com/android/settings/homepage/SettingsHomepageActivity.java
+index 25361e01a2a530eeb4b4203ff4e84002dca1bc51..00e76d2abbd7dfedbf3e0627b01ef2cb20f3214c 100644
+--- a/src/com/android/settings/homepage/SettingsHomepageActivity.java
++++ b/src/com/android/settings/homepage/SettingsHomepageActivity.java
+@@ -20,6 +20,7 @@ import static android.provider.Settings.ACTION_SETTINGS_EMBED_DEEP_LINK_ACTIVITY
+ import static android.provider.Settings.EXTRA_SETTINGS_EMBEDDED_DEEP_LINK_HIGHLIGHT_MENU_KEY;
+ import static android.provider.Settings.EXTRA_SETTINGS_EMBEDDED_DEEP_LINK_INTENT_URI;
+ 
++import static com.android.settings.SettingsActivity.EXTRA_INITIAL_REFERRER;
+ import static com.android.settings.SettingsActivity.EXTRA_IS_DEEPLINK_HOME_STARTED_FROM_SEARCH;
+ import static com.android.settings.SettingsActivity.EXTRA_USER_HANDLE;
+ 
+@@ -102,10 +103,6 @@ public class SettingsHomepageActivity extends FragmentActivity implements
+     public static final String EXTRA_SETTINGS_LARGE_SCREEN_DEEP_LINK_INTENT_DATA =
+             "settings_large_screen_deep_link_intent_data";
+ 
+-    // The referrer who fires the initial intent to start the homepage
+-    @VisibleForTesting
+-    static final String EXTRA_INITIAL_REFERRER = "initial_referrer";
+-
+     static final int DEFAULT_HIGHLIGHT_MENU_KEY = R.string.menu_key_network;
+     private static final long HOMEPAGE_LOADING_TIMEOUT_MS = 300;
+ 
+@@ -214,7 +211,7 @@ public class SettingsHomepageActivity extends FragmentActivity implements
+                 final Intent intent = new Intent(getIntent())
+                         .addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
+                         .putExtra(EXTRA_USER_HANDLE, getUser())
+-                        .putExtra(EXTRA_INITIAL_REFERRER, getCurrentReferrer());
++                        .putExtra(EXTRA_INITIAL_REFERRER, getInitialReferrer());
+                 if (TextUtils.equals(intent.getAction(), ACTION_SETTINGS_EMBED_DEEP_LINK_ACTIVITY)
+                         && this instanceof DeepLinkHomepageActivity) {
+                     intent.setClass(this, DeepLinkHomepageActivityInternal.class);
+@@ -247,7 +244,7 @@ public class SettingsHomepageActivity extends FragmentActivity implements
+                                 | Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                 | Intent.FLAG_ACTIVITY_FORWARD_RESULT)
+                         .putExtra(EXTRA_USER_HANDLE, getUser())
+-                        .putExtra(EXTRA_INITIAL_REFERRER, getCurrentReferrer());
++                        .putExtra(EXTRA_INITIAL_REFERRER, getInitialReferrer());
+                 startActivity(intent);
+             }
+             finish();
+@@ -571,6 +568,12 @@ public class SettingsHomepageActivity extends FragmentActivity implements
+         }
+ 
+         UserHandle user = intent.getParcelableExtra(EXTRA_USER_HANDLE, UserHandle.class);
++        if (!isAllowedToLaunchForUser(user)) {
++            Log.e(TAG, "Not allowed to launch deep link for " + user);
++            finish();
++            return;
++        }
++
+         String caller = getInitialReferrer();
+         int callerUid = -1;
+         if (caller != null) {
+@@ -693,12 +696,25 @@ public class SettingsHomepageActivity extends FragmentActivity implements
+     @VisibleForTesting
+     String getInitialReferrer() {
+         String referrer = getCurrentReferrer();
+-        if (!TextUtils.equals(referrer, getPackageName())) {
++        if (!TextUtils.equals(referrer, getPackageName())
++                || !getIntent().hasExtra(EXTRA_INITIAL_REFERRER)) {
+             return referrer;
+         }
+ 
++        // An empty extra means that the initial referrer is not known
+         String initialReferrer = getIntent().getStringExtra(EXTRA_INITIAL_REFERRER);
+-        return TextUtils.isEmpty(initialReferrer) ? referrer : initialReferrer;
++        return TextUtils.isEmpty(initialReferrer) ? null : initialReferrer;
++    }
++
++    /** Only the app itself may launch a page for another user, and only in the same profile group */
++    @VisibleForTesting
++    boolean isAllowedToLaunchForUser(UserHandle user) {
++        if (user == null || user.getIdentifier() == getUserId()) {
++            return true;
++        }
++        return TextUtils.equals(getCurrentReferrer(), getPackageName())
++                && getSystemService(UserManager.class)
++                        .isSameProfileGroup(user.getIdentifier(), getUserId());
+     }
+ 
+     @VisibleForTesting
+diff --git a/tests/robotests/src/com/android/settings/homepage/SettingsHomepageActivityTest.java b/tests/robotests/src/com/android/settings/homepage/SettingsHomepageActivityTest.java
+index 192ecafc7f56869bdbd157fb38c6f63cf59b68e9..37cf0153872a68ffe1c95321d245cbdc4b59142a 100644
+--- a/tests/robotests/src/com/android/settings/homepage/SettingsHomepageActivityTest.java
++++ b/tests/robotests/src/com/android/settings/homepage/SettingsHomepageActivityTest.java
+@@ -18,7 +18,9 @@ package com.android.settings.homepage;
+ 
+ import static android.view.WindowManager.LayoutParams.SYSTEM_FLAG_HIDE_NON_SYSTEM_OVERLAY_WINDOWS;
+ 
++import static com.android.settings.SettingsActivity.EXTRA_INITIAL_REFERRER;
+ import static com.android.settings.SettingsActivity.EXTRA_IS_DEEPLINK_HOME_STARTED_FROM_SEARCH;
++import static com.android.settings.SettingsActivity.EXTRA_USER_HANDLE;
+ 
+ import static com.google.common.truth.Truth.assertThat;
+ 
+@@ -30,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.ArgumentMatchers.anyInt;
+ import static org.mockito.ArgumentMatchers.anyString;
+ import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.doNothing;
+ import static org.mockito.Mockito.doReturn;
+ import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.never;
+@@ -43,6 +46,7 @@ import android.content.pm.PackageManager;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.UserHandle;
++import android.os.UserManager;
+ import android.platform.test.flag.junit.SetFlagsRule;
+ import android.provider.Settings;
+ import android.util.ArraySet;
+@@ -408,13 +412,93 @@ public class SettingsHomepageActivityTest {
+         String referrer = "com.abc";
+         SettingsHomepageActivity activity =
+                 spy(Robolectric.buildActivity(SettingsHomepageActivity.class,
+-                        new Intent().putExtra(SettingsHomepageActivity.EXTRA_INITIAL_REFERRER,
++                        new Intent().putExtra(EXTRA_INITIAL_REFERRER,
+                                 referrer)).get());
+         doReturn(activity.getPackageName()).when(activity).getCurrentReferrer();
+ 
+         assertEquals(activity.getInitialReferrer(), referrer);
+     }
+ 
++    @Test
++    public void getInitialReferrer_emptyReferrerExtra_returnNull() {
++        SettingsHomepageActivity activity =
++                spy(Robolectric.buildActivity(SettingsHomepageActivity.class,
++                        new Intent().putExtra(EXTRA_INITIAL_REFERRER, (String) null)).get());
++        doReturn(activity.getPackageName()).when(activity).getCurrentReferrer();
++
++        assertEquals(activity.getInitialReferrer(), null);
++    }
++
++    @Test
++    public void isAllowedToLaunchForUser_noOrSameUser_returnTrue() {
++        SettingsHomepageActivity activity =
++                spy(Robolectric.buildActivity(SettingsHomepageActivity.class).get());
++        doReturn("com.abc").when(activity).getCurrentReferrer();
++
++        assertTrue(activity.isAllowedToLaunchForUser(null));
++        assertTrue(activity.isAllowedToLaunchForUser(UserHandle.of(activity.getUserId())));
++    }
++
++    @Test
++    public void isAllowedToLaunchForUser_otherUser_checksReferrerAndProfileGroup() {
++        SettingsHomepageActivity activity =
++                spy(Robolectric.buildActivity(SettingsHomepageActivity.class).get());
++        UserManager userManager = mock(UserManager.class);
++        doReturn(userManager).when(activity).getSystemService(UserManager.class);
++        when(userManager.isSameProfileGroup(10, activity.getUserId())).thenReturn(true);
++
++        doReturn(activity.getPackageName()).when(activity).getCurrentReferrer();
++        assertTrue(activity.isAllowedToLaunchForUser(UserHandle.of(10)));
++        assertFalse(activity.isAllowedToLaunchForUser(UserHandle.of(11)));
++
++        doReturn("com.abc").when(activity).getCurrentReferrer();
++        assertFalse(activity.isAllowedToLaunchForUser(UserHandle.of(10)));
++    }
++
++    @Test
++    public void launchDeepLinkIntentToRight_otherUserFromOtherApp_finish() {
++        DeepLinkHomepageActivity activity = createDeepLinkActivityForProfile();
++        doReturn("com.abc").when(activity).getCurrentReferrer();
++
++        activity.launchDeepLinkIntentToRight();
++
++        verify(activity).finish();
++        verify(activity, never()).startActivityAsUser(any(Intent.class), any(UserHandle.class));
++    }
++
++    @Test
++    public void launchDeepLinkIntentToRight_otherUserFromSettings_startsForUser() {
++        DeepLinkHomepageActivity activity = createDeepLinkActivityForProfile();
++        doReturn(activity.getPackageName()).when(activity).getCurrentReferrer();
++
++        activity.launchDeepLinkIntentToRight();
++
++        verify(activity, never()).finish();
++        verify(activity).startActivityAsUser(any(Intent.class), eq(UserHandle.of(10)));
++    }
++
++    /** A deep link to an exported page for user 10, a profile of the current user. */
++    private DeepLinkHomepageActivity createDeepLinkActivityForProfile() {
++        Settings.Secure.putInt(ApplicationProvider.getApplicationContext().getContentResolver(),
++                Settings.Secure.USER_SETUP_COMPLETE, 1);
++        Intent targetIntent = new Intent();
++        targetIntent.setComponent(new ComponentName(
++                ApplicationProvider.getApplicationContext().getPackageName(),
++                "com.android.settings.Settings"));
++        Intent intent = new Intent(Settings.ACTION_SETTINGS_EMBED_DEEP_LINK_ACTIVITY)
++                .putExtra(EXTRA_USER_HANDLE, UserHandle.of(10))
++                .putExtra(Settings.EXTRA_SETTINGS_EMBEDDED_DEEP_LINK_INTENT_URI,
++                        targetIntent.toUri(Intent.URI_INTENT_SCHEME));
++        DeepLinkHomepageActivity activity =
++                spy(Robolectric.buildActivity(DeepLinkHomepageActivity.class, intent).get());
++        UserManager userManager = mock(UserManager.class);
++        doReturn(userManager).when(activity).getSystemService(UserManager.class);
++        when(userManager.isSameProfileGroup(10, activity.getUserId())).thenReturn(true);
++        doReturn(null).when(activity).getInitialReferrer();
++        doNothing().when(activity).startActivityAsUser(any(Intent.class), any(UserHandle.class));
++        return activity;
++    }
++
+     @Test
+     public void getCurrentReferrer_hasReferrerExtra_shouldNotEqual() {
+         String referrer = "com.abc";
+diff --git a/tests/spa_unit/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtilsTest.kt b/tests/spa_unit/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtilsTest.kt
+index 92f15513035e6e4389472d21599d6355d08f9653..1b7eb6d84438281df09ecf6c2ecd00ab31ae367f 100644
+--- a/tests/spa_unit/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtilsTest.kt
++++ b/tests/spa_unit/src/com/android/settings/activityembedding/EmbeddedDeepLinkUtilsTest.kt
+@@ -17,15 +17,23 @@
+ package com.android.settings.activityembedding
+ 
+ import android.content.Context
++import android.content.ContextWrapper
+ import android.content.Intent
+ import android.net.Uri
++import android.os.Bundle
++import android.os.IBinder
++import android.os.UserHandle
+ import android.platform.test.flag.junit.SetFlagsRule
+ import android.provider.Settings
+ import androidx.test.core.app.ApplicationProvider
+ import androidx.test.ext.junit.runners.AndroidJUnit4
++import com.android.settings.SettingsActivity.EXTRA_INITIAL_REFERRER
+ import com.android.settings.SettingsActivity.EXTRA_IS_DEEPLINK_HOME_STARTED_FROM_SEARCH
++import com.android.settings.SettingsActivity.EXTRA_SHOW_FRAGMENT_ARGUMENTS
++import com.android.settings.SettingsActivity.EXTRA_USER_HANDLE
+ import com.android.settings.activityembedding.EmbeddedDeepLinkUtils.getTrampolineIntent
+ import com.android.settings.activityembedding.EmbeddedDeepLinkUtils.getTrampolineIntentForSearchResult
++import com.android.settings.activityembedding.EmbeddedDeepLinkUtils.tryStartMultiPaneDeepLink
+ import com.android.settings.homepage.DeepLinkHomepageActivityInternal
+ import com.google.common.truth.Truth.assertThat
+ import org.junit.Rule
+@@ -66,6 +74,49 @@ class EmbeddedDeepLinkUtilsTest {
+         assertThat(parsedIntent.action).isEqualTo(intent.action)
+     }
+ 
++    @Test
++    fun getTrampolineIntent_shouldNotHaveReferrerAndUserExtras() {
++        val intent = Intent(Settings.ACTION_DISPLAY_SETTINGS)
++            .putExtra(EXTRA_INITIAL_REFERRER, "com.test")
++            .putExtra(EXTRA_USER_HANDLE, UserHandle.of(10))
++
++        val resultIntent = getTrampolineIntent(intent, "menu_key")
++
++        assertThat(resultIntent.hasExtra(EXTRA_INITIAL_REFERRER)).isFalse()
++        assertThat(resultIntent.hasExtra(EXTRA_USER_HANDLE)).isFalse()
++    }
++
++    @Test
++    fun tryStartMultiPaneDeepLink_unknownCaller_shouldRemoveUserExtras() {
++        var startedIntent: Intent? = null
++        val testContext = object : ContextWrapper(context) {
++            override fun getActivityToken(): IBinder? = null
++
++            override fun startActivity(intent: Intent) {
++                startedIntent = intent
++            }
++        }
++        val args = Bundle().apply {
++            putParcelable(Intent.EXTRA_USER, UserHandle.of(10))
++            putString("other", "value")
++        }
++        val intent = Intent(Settings.ACTION_DISPLAY_SETTINGS)
++            .putExtra(Intent.EXTRA_USER, UserHandle.of(10))
++            .putExtra(Intent.EXTRA_USER_ID, 10)
++            .putExtra(EXTRA_IS_DEEPLINK_HOME_STARTED_FROM_SEARCH, true)
++            .putExtra(EXTRA_SHOW_FRAGMENT_ARGUMENTS, args)
++
++        tryStartMultiPaneDeepLink(testContext, intent)
++
++        val resultIntent = startedIntent!!
++        assertThat(resultIntent.hasExtra(Intent.EXTRA_USER)).isFalse()
++        assertThat(resultIntent.hasExtra(Intent.EXTRA_USER_ID)).isFalse()
++        assertThat(resultIntent.hasExtra(EXTRA_IS_DEEPLINK_HOME_STARTED_FROM_SEARCH)).isFalse()
++        val resultArgs = resultIntent.getBundleExtra(EXTRA_SHOW_FRAGMENT_ARGUMENTS)!!
++        assertThat(resultArgs.containsKey(Intent.EXTRA_USER)).isFalse()
++        assertThat(resultArgs.getString("other")).isEqualTo("value")
++    }
++
+     @Test
+     fun getTrampolineIntent_shouldNotHaveNewTaskFlag() {
+         val intent = Intent("com.android.settings.SEARCH_RESULT_TRAMPOLINE")

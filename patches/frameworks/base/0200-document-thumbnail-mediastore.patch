@@ -1,0 +1,99 @@
+diff --git a/core/java/com/android/internal/content/storage/FileSystemProvider.java b/core/java/com/android/internal/content/storage/FileSystemProvider.java
+index 61a70cff2c0a8f86875becf5e8124ecf1d629f62..90571c66024e67735765efe192632b7a56cc0601 100644
+--- a/core/java/com/android/internal/content/storage/FileSystemProvider.java
++++ b/core/java/com/android/internal/content/storage/FileSystemProvider.java
+@@ -43,6 +43,7 @@ import android.os.FileObserver;
+ import android.os.FileUtils;
+ import android.os.Handler;
+ import android.os.ParcelFileDescriptor;
++import android.os.storage.StorageManager;
+ import android.provider.DocumentsContract;
+ import android.provider.DocumentsContract.Document;
+ import android.provider.DocumentsProvider;
+@@ -906,6 +907,15 @@ public abstract class FileSystemProvider extends DocumentsProvider {
+     }
+ 
+     private ParcelFileDescriptor openFileForRead(final File target) throws FileNotFoundException {
++        return openFileForRead(target, null);
++    }
++
++    private ParcelFileDescriptor openFileForRead(final File target,
++            @Nullable CancellationSignal signal) throws FileNotFoundException {
++        if (signal != null) {
++            signal.throwIfCanceled();
++        }
++
+         final Uri uri = MediaStore.scanFile(getContext().getContentResolver(), target);
+         if (uri == null) {
+             Log.w(TAG, "Failed to retrieve media store URI for: " + target);
+@@ -918,8 +928,12 @@ public abstract class FileSystemProvider extends DocumentsProvider {
+         final Bundle opts = new Bundle();
+         opts.putInt(MediaStore.EXTRA_MEDIA_CAPABILITIES_UID, Binder.getCallingUid());
+ 
+-        final AssetFileDescriptor afd =
+-                getContext().getContentResolver().openTypedAssetFileDescriptor(uri, "*/*", opts);
++        if (signal != null) {
++            signal.throwIfCanceled();
++        }
++
++        final AssetFileDescriptor afd = getContext().getContentResolver()
++                .openTypedAssetFileDescriptor(uri, "*/*", opts, signal);
+         if (afd == null) {
+             Log.w(TAG, "Failed to open with media_capabilities uid for URI: " + uri);
+             return ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY);
+@@ -1041,13 +1055,41 @@ public abstract class FileSystemProvider extends DocumentsProvider {
+     public AssetFileDescriptor openDocumentThumbnail(
+             String documentId, Point sizeHint, CancellationSignal signal)
+             throws FileNotFoundException {
+-        final File file = getFileForDocId(documentId);
+-        return openImageThumbnail(file);
++        if (signal != null) {
++            signal.throwIfCanceled();
++        }
++
++        final File visibleFile = getFileForDocId(documentId, true);
++        if (visibleFile == null) {
++            return openImageThumbnail(getFileForDocId(documentId));
++        }
++        if (!isOnExternalStorage(visibleFile)) {
++            return openImageThumbnail(visibleFile);
++        }
++        if (!visibleFile.isFile()) {
++            throw new FileNotFoundException("Not a file: " + documentId);
++        }
++        try {
++            // Open through MediaStore like openDocument, so that the calling app gets the same
++            // redacted content.
++            return openImageThumbnail(visibleFile, openFileForRead(visibleFile, signal));
++        } catch (IllegalArgumentException | IllegalStateException | SecurityException e) {
++            throw new FileNotFoundException("Failed to open thumbnail: " + e);
++        }
++    }
++
++    private boolean isOnExternalStorage(File file) {
++        final StorageManager storageManager = getContext().getSystemService(StorageManager.class);
++        return storageManager != null && storageManager.getStorageVolume(file) != null;
+     }
+ 
+     protected final AssetFileDescriptor openImageThumbnail(File file) throws FileNotFoundException {
+-        final ParcelFileDescriptor pfd =
+-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
++        return openImageThumbnail(file,
++                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY));
++    }
++
++    /** Takes ownership of {@code pfd}. */
++    private static AssetFileDescriptor openImageThumbnail(File file, ParcelFileDescriptor pfd) {
+         try {
+             final ExifInterface exif = new ExifInterface(file.getAbsolutePath());
+ 
+@@ -1073,6 +1115,9 @@ public abstract class FileSystemProvider extends DocumentsProvider {
+                 return new AssetFileDescriptor(pfd, thumb[0], thumb[1], extras);
+             }
+         } catch (IOException e) {
++        } catch (Throwable t) {
++            IoUtils.closeQuietly(pfd);
++            throw t;
+         }
+ 
+         // Do full file decoding, we don't need to handle the orientation

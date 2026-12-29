@@ -1,0 +1,186 @@
+diff --git a/src/com/android/mms/service/MmsService.java b/src/com/android/mms/service/MmsService.java
+index 63cd9041cf55385909b0534eaf78699c49672507..5201df847010acfd53e008342647e9237313f0e2 100644
+--- a/src/com/android/mms/service/MmsService.java
++++ b/src/com/android/mms/service/MmsService.java
+@@ -60,6 +60,7 @@ import android.text.TextUtils;
+ import android.util.EventLog;
+ import android.util.SparseArray;
+ 
++import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.telephony.IMms;
+ import com.android.internal.telephony.SmsApplication;
+ import com.android.internal.telephony.flags.Flags;
+@@ -121,6 +122,12 @@ public class MmsService extends Service implements MmsRequest.RequestManager {
+     /** Message status property: whether the message has been read. */
+     public static final String MESSAGE_STATUS_READ = "read";
+ 
++    // Config values that add subscriber data or free-form headers to the HTTP request
++    private static final String[] RESTRICTED_CONFIG_OVERRIDE_KEYS = {
++            SmsManager.MMS_CONFIG_HTTP_PARAMS,
++            SmsManager.MMS_CONFIG_NAI_SUFFIX,
++    };
++
+     // Pending requests that are waiting for the SIM to be available
+     // If a different SIM is currently used by previous requests, the following
+     // requests will stay in this queue until that SIM finishes its current requests in
+@@ -220,6 +227,40 @@ public class MmsService extends Service implements MmsRequest.RequestManager {
+         return config;
+     }
+ 
++    /**
++     * Applies the config overrides of the calling package to the carrier MMS config.
++     *
++     * <p>Only the default SMS app can override the extra HTTP headers and the NAI suffix. For any
++     * other package that also chooses the URL of the request, the carrier values are left out too,
++     * because they can contain subscriber data.
++     */
++    @VisibleForTesting
++    void applyConfigOverrides(Bundle mmsConfig, Bundle configOverrides, String locationUrl,
++            String callingPkg, int callingUser) {
++        if (configOverrides == null && locationUrl == null) {
++            return;
++        }
++        if (!isDefaultSmsApp(callingPkg, callingUser)) {
++            for (String key : RESTRICTED_CONFIG_OVERRIDE_KEYS) {
++                if (configOverrides != null) {
++                    configOverrides.remove(key);
++                }
++                if (locationUrl != null) {
++                    mmsConfig.remove(key);
++                }
++            }
++        }
++        if (configOverrides != null) {
++            mmsConfig.putAll(configOverrides);
++        }
++    }
++
++    @VisibleForTesting
++    protected boolean isDefaultSmsApp(String packageName, int userId) {
++        return SmsApplication.isDefaultSmsApplicationAsUser(this, packageName,
++                UserHandle.of(userId));
++    }
++
+     private IMms.Stub mStub = new IMms.Stub() {
+         @Override
+         public void sendMessage(int subId, int callingUser, String callingPkg,
+@@ -301,9 +342,7 @@ public class MmsService extends Service implements MmsRequest.RequestManager {
+             }
+ 
+             // Apply overrides
+-            if (configOverrides != null) {
+-                mmsConfig.putAll(configOverrides);
+-            }
++            applyConfigOverrides(mmsConfig, configOverrides, locationUrl, callingPkg, callingUser);
+ 
+             // Make sure MMS is enabled
+             if (!mmsConfig.getBoolean(SmsManager.MMS_CONFIG_MMS_ENABLED)) {
+@@ -413,9 +452,7 @@ public class MmsService extends Service implements MmsRequest.RequestManager {
+             }
+ 
+             // Apply overrides
+-            if (configOverrides != null) {
+-                mmsConfig.putAll(configOverrides);
+-            }
++            applyConfigOverrides(mmsConfig, configOverrides, locationUrl, callingPkg, callingUser);
+ 
+             // Make sure MMS is enabled
+             if (!mmsConfig.getBoolean(SmsManager.MMS_CONFIG_MMS_ENABLED)) {
+diff --git a/tests/robotests/src/com/android/mms/service/MmsServiceRoboTest.java b/tests/robotests/src/com/android/mms/service/MmsServiceRoboTest.java
+index e1fca4f369581165e5b94e3d0cf6f5e236cf6d57..152c598381e3d76c819650c75de9283b5c426284 100644
+--- a/tests/robotests/src/com/android/mms/service/MmsServiceRoboTest.java
++++ b/tests/robotests/src/com/android/mms/service/MmsServiceRoboTest.java
+@@ -34,10 +34,12 @@ import android.content.pm.ProviderInfo;
+ import android.database.Cursor;
+ import android.database.MatrixCursor;
+ import android.net.Uri;
++import android.os.Bundle;
+ import android.os.ParcelFileDescriptor;
+ import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.UserHandle;
++import android.telephony.SmsManager;
+ import android.telephony.TelephonyManager;
+ 
+ import androidx.test.core.app.ApplicationProvider;
+@@ -66,6 +68,7 @@ public final class MmsServiceRoboTest {
+ 
+     public static class TestMmsService extends MmsService {
+         private TelephonyManager mMockTelephonyManager;
++        private String mDefaultSmsPackage;
+ 
+         @Override
+         public void onCreate() {
+@@ -87,6 +90,11 @@ public final class MmsServiceRoboTest {
+             }
+             return super.getSystemService(name);
+         }
++
++        @Override
++        protected boolean isDefaultSmsApp(String packageName, int userId) {
++            return packageName.equals(mDefaultSmsPackage);
++        }
+     }
+ 
+     public static class TestVoicemailProvider extends ContentProvider {
+@@ -285,4 +293,60 @@ public final class MmsServiceRoboTest {
+ 
+         assertThat(result).isEqualTo(expectedPdu);
+     }
++
++    private static Bundle newConfig(String prefix) {
++        Bundle config = new Bundle();
++        config.putString(SmsManager.MMS_CONFIG_HTTP_PARAMS, prefix + "Params");
++        config.putString(SmsManager.MMS_CONFIG_NAI_SUFFIX, prefix + "Suffix");
++        config.putString(SmsManager.MMS_CONFIG_USER_AGENT, prefix + "Agent");
++        return config;
++    }
++
++    @Test
++    public void testApplyConfigOverrides_defaultSmsApp_appliesAll() {
++        ((TestMmsService) mmsService).mDefaultSmsPackage = "sms.package";
++        Bundle config = newConfig("carrier");
++
++        mmsService.applyConfigOverrides(config, newConfig("app"), "http://example.com",
++                "sms.package", CALLING_USER);
++
++        assertThat(config.getString(SmsManager.MMS_CONFIG_HTTP_PARAMS)).isEqualTo("appParams");
++        assertThat(config.getString(SmsManager.MMS_CONFIG_NAI_SUFFIX)).isEqualTo("appSuffix");
++        assertThat(config.getString(SmsManager.MMS_CONFIG_USER_AGENT)).isEqualTo("appAgent");
++    }
++
++    @Test
++    public void testApplyConfigOverrides_otherAppWithUrl_dropsRestrictedValues() {
++        Bundle config = newConfig("carrier");
++
++        mmsService.applyConfigOverrides(config, newConfig("app"), "http://example.com",
++                "other.package", CALLING_USER);
++
++        assertThat(config.containsKey(SmsManager.MMS_CONFIG_HTTP_PARAMS)).isFalse();
++        assertThat(config.containsKey(SmsManager.MMS_CONFIG_NAI_SUFFIX)).isFalse();
++        assertThat(config.getString(SmsManager.MMS_CONFIG_USER_AGENT)).isEqualTo("appAgent");
++    }
++
++    @Test
++    public void testApplyConfigOverrides_otherAppWithUrlOnly_dropsCarrierValues() {
++        Bundle config = newConfig("carrier");
++
++        mmsService.applyConfigOverrides(config, /* configOverrides= */ null, "http://example.com",
++                "other.package", CALLING_USER);
++
++        assertThat(config.containsKey(SmsManager.MMS_CONFIG_HTTP_PARAMS)).isFalse();
++        assertThat(config.containsKey(SmsManager.MMS_CONFIG_NAI_SUFFIX)).isFalse();
++    }
++
++    @Test
++    public void testApplyConfigOverrides_otherAppWithoutUrl_keepsCarrierValues() {
++        Bundle config = newConfig("carrier");
++
++        mmsService.applyConfigOverrides(config, newConfig("app"), /* locationUrl= */ null,
++                "other.package", CALLING_USER);
++
++        assertThat(config.getString(SmsManager.MMS_CONFIG_HTTP_PARAMS)).isEqualTo("carrierParams");
++        assertThat(config.getString(SmsManager.MMS_CONFIG_NAI_SUFFIX)).isEqualTo("carrierSuffix");
++        assertThat(config.getString(SmsManager.MMS_CONFIG_USER_AGENT)).isEqualTo("appAgent");
++    }
+ }

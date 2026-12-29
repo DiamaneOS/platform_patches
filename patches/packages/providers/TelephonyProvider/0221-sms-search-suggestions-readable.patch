@@ -1,0 +1,133 @@
+diff --git a/src/com/android/providers/telephony/MmsSmsProvider.java b/src/com/android/providers/telephony/MmsSmsProvider.java
+index 4ccf23f2400d9e6f0715ad0c8b0af57e0525c64b..f83aaa43e9f3febb0e5ed0fdb846c8bc3b95f65c 100644
+--- a/src/com/android/providers/telephony/MmsSmsProvider.java
++++ b/src/com/android/providers/telephony/MmsSmsProvider.java
+@@ -52,6 +52,7 @@ import android.telephony.SubscriptionManager;
+ import android.text.TextUtils;
+ import android.util.Log;
+ 
++import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.telephony.SmsApplication;
+ import com.android.internal.telephony.TelephonyStatsLog;
+ import com.android.internal.telephony.flags.Flags;
+@@ -214,10 +215,6 @@ public class MmsSmsProvider extends ContentProvider {
+ 
+     private static final String[] EMPTY_STRING_ARRAY = new String[0];
+ 
+-    private static final String[] SEARCH_STRING = new String[1];
+-    private static final String SEARCH_QUERY = "SELECT snippet(words, '', ' ', '', 1, 1) as " +
+-            "snippet FROM words WHERE index_text MATCH ?";
+-
+     private static final String SMS_CONVERSATION_CONSTRAINT = "(" +
+             Sms.TYPE + " != " + Sms.MESSAGE_TYPE_DRAFT + ")";
+ 
+@@ -294,6 +291,34 @@ public class MmsSmsProvider extends ContentProvider {
+                 + "ORDER BY thread_id ASC, date DESC";
+     }
+ 
++    /**
++     * Returns the query for search suggestions. A word is only suggested when the message it comes
++     * from is in the table the caller can read and belongs to one of its subscriptions.
++     */
++    @VisibleForTesting
++    static String getSearchSuggestQuery(String smsTable, String pduTable,
++            boolean canReadRestrictedMessages, String selectionBySubIds) {
++        String subIdClause = selectionBySubIds.replace("'", "");
++        String smsReadRestrictionClause = "";
++        String mmsReadRestrictionClause = "";
++        if (!canReadRestrictedMessages) {
++            smsReadRestrictionClause =
++                    " AND " + getRestrictedTextSearchQueryWhereClause(smsTable);
++            mmsReadRestrictionClause =
++                    " AND " + getRestrictedTextSearchQueryWhereClause(pduTable);
++        }
++
++        return "SELECT snippet(words, '', ' ', '', 1, 1) as snippet FROM words "
++                + "WHERE index_text MATCH ? "
++                + "AND ((words.table_to_use=1 AND EXISTS (SELECT 1 FROM " + smsTable
++                + " WHERE " + smsTable + "._id=words.source_id"
++                + " AND " + smsTable + "." + subIdClause + smsReadRestrictionClause + "))"
++                + " OR (words.table_to_use=2 AND EXISTS (SELECT 1 FROM part," + pduTable
++                + " WHERE part._id=words.source_id AND part.mid=" + pduTable + "._id"
++                + " AND " + pduTable + "." + subIdClause + mmsReadRestrictionClause + ")))"
++                + " ORDER BY snippet LIMIT 50;";
++    }
++
+     /**
+      *  Returns the WHERE clause with {@link ReadRestriction.RESTRICTED} column set to 0 to filter
+      *  out restricted messages.
+@@ -689,7 +714,7 @@ public class MmsSmsProvider extends ContentProvider {
+                     return emptyCursor;
+                 }
+ 
+-                SEARCH_STRING[0] = uri.getQueryParameter("pattern") + '*' ;
++                String searchPattern = uri.getQueryParameter("pattern") + "*";
+ 
+                 // find the words which match the pattern using the snippet function.  The
+                 // snippet function parameters mainly describe how to format the result.
+@@ -703,9 +728,9 @@ public class MmsSmsProvider extends ContentProvider {
+                             "with this query");
+                 }
+ 
+-                String searchQuery = SEARCH_QUERY + " AND " + selectionBySubIds.replace("'", "")
+-                        + " ORDER BY snippet LIMIT 50;";
+-                cursor = db.rawQuery(searchQuery, SEARCH_STRING);
++                cursor = db.rawQuery(getSearchSuggestQuery(smsTable, pduTable,
++                        canReadRestrictedMessages, selectionBySubIds),
++                        new String[] { searchPattern });
+                 break;
+             }
+             case URI_MESSAGE_ID_TO_THREAD: {
+diff --git a/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java b/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java
+index fc79f98f77bfc0c4e8863fd9ee629277f0de3a4e..c4de9f3cf3d6e7f18557b5e460f9f81b54513402 100644
+--- a/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java
++++ b/tests/src/com/android/providers/telephony/MmsSmsProviderTest.java
+@@ -39,6 +39,7 @@ import android.content.pm.PackageManager;
+ import android.content.pm.ProviderInfo;
+ import android.content.res.Resources;
+ import android.database.Cursor;
++import android.database.sqlite.SQLiteDatabase;
+ import android.net.Uri;
+ import android.os.UserHandle;
+ import android.platform.test.annotations.DisableFlags;
+@@ -319,6 +320,40 @@ public class MmsSmsProviderTest {
+         }
+     }
+ 
++    private static List<String> getSuggestions(SQLiteDatabase db, boolean canReadRestricted) {
++        List<String> suggestions = new ArrayList<>();
++        try (Cursor cursor = db.rawQuery(MmsSmsProvider.getSearchSuggestQuery("sms", "pdu",
++                canReadRestricted, "sub_id IN ('1','-1')"), new String[] {"code*"})) {
++            while (cursor.moveToNext()) {
++                suggestions.add(cursor.getString(0).trim());
++            }
++        }
++        return suggestions;
++    }
++
++    @Test
++    public void testSearchSuggestQuery_onlyReadableMessages() {
++        try (SQLiteDatabase db = SQLiteDatabase.create(null)) {
++            db.execSQL("CREATE TABLE sms (_id INTEGER PRIMARY KEY, sub_id INTEGER, "
++                    + "restricted INTEGER)");
++            db.execSQL("CREATE TABLE pdu (_id INTEGER PRIMARY KEY, sub_id INTEGER, "
++                    + "restricted INTEGER)");
++            db.execSQL("CREATE TABLE part (_id INTEGER PRIMARY KEY, mid INTEGER)");
++            db.execSQL("CREATE VIRTUAL TABLE words USING FTS3 (_id INTEGER PRIMARY KEY, "
++                    + "index_text TEXT, source_id INTEGER, table_to_use INTEGER, "
++                    + "sub_id INTEGER)");
++            db.execSQL("INSERT INTO sms VALUES (1, 1, 0), (2, 1, 1), (3, 2, 0)");
++            db.execSQL("INSERT INTO pdu VALUES (4, 1, 0), (5, 1, 1), (6, 2, 0)");
++            db.execSQL("INSERT INTO part VALUES (14, 4), (15, 5), (16, 6)");
++            db.execSQL("INSERT INTO words VALUES (1, 'codea', 1, 1, 1), (2, 'codeb', 2, 1, 1), "
++                    + "(3, 'codec', 3, 1, 2), (4, 'coded', 14, 2, 1), (5, 'codee', 15, 2, 1), "
++                    + "(6, 'codef', 16, 2, 2), (7, 'codeg', 99, 1, 1)");
++
++            assertEquals(List.of("codea", "coded"), getSuggestions(db, false));
++            assertEquals(List.of("codea", "codeb", "coded", "codee"), getSuggestions(db, true));
++        }
++    }
++
+     private void insertPresetData() {
+         // Insert common data for all tests
+         try {

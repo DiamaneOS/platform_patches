@@ -1,0 +1,157 @@
+diff --git a/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp b/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp
+index d0647dc89fdebc249cf64a83694ab0148fb01ec3..90c5d2d7e1ea2d36790648709ed2fce92a2ab05c 100644
+--- a/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp
++++ b/services/surfaceflinger/FrontEnd/LayerSnapshot.cpp
+@@ -23,6 +23,9 @@
+ #include <renderengine/ColorSpaces.h>
+ #include <utils/Log.h>
+ 
++#include <cmath>
++#include <optional>
++
+ #include "Layer.h"
+ #include "LayerSnapshot.h"
+ #include "Tracking/DirtyScope.h"
+@@ -237,27 +240,49 @@ bool LayerSnapshot::isContentOpaque() const {
+     return fillsColor() && color.get().a == 1.0_hf;
+ }
+ 
++// Returns the rounded bounds, or nothing if they are empty or do not fit into an integer rect.
++static std::optional<Rect> toIntegerBounds(const FloatRect& bounds) {
++    static constexpr float kMin = -2147483648.f;
++    // The largest float below 2^31.
++    static constexpr float kMax = 2147483520.f;
++    if (!bounds.isValid() || bounds.left < kMin || bounds.top < kMin || bounds.right > kMax ||
++        bounds.bottom > kMax || bounds.getWidth() > kMax || bounds.getHeight() > kMax) {
++        return std::nullopt;
++    }
++    const Rect rect(bounds);
++    return rect.isEmpty() ? std::nullopt : std::make_optional(rect);
++}
++
+ Region LayerSnapshot::getOpaqueRegion() const {
+-    if (!FlagManager::getInstance().rounded_corner_opaque_optimization()) {
+-        return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+-    }
++    const bool optimizeRoundedCorners =
++            FlagManager::getInstance().rounded_corner_opaque_optimization();
++    if (!optimizeRoundedCorners) {
++        if (!isOpaque) {
++            return Region();
++        }
++    } else {
++        if (!contentOpaque.get() &&
++            !(roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) {
++            return Region();
++        }
+ 
+-    if (!contentOpaque.get() &&
+-        !(roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) {
+-        return Region();
++        if (color.get().a != 1.f) {
++            return Region();
++        }
+     }
+ 
+-    if (color.get().a != 1.f) {
++    const std::optional<Rect> integerBounds = toIntegerBounds(geomLayerBounds.toFloatRect());
++    if (!integerBounds) {
+         return Region();
+     }
++    const Rect& bounds = *integerBounds;
+ 
+     const bool hasRounding =
+             roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius();
+-    if (!hasRounding) {
+-        return Region(Rect(geomLayerBounds));
++    if (!optimizeRoundedCorners || !hasRounding) {
++        return Region(bounds);
+     }
+ 
+-    const Rect bounds(geomLayerBounds);
+     const gui::CornerRadii& radii = roundedCorner.hasSfDrawnRadius()
+             ? roundedCorner.sfDrawnRadii.get()
+             : roundedCorner.clientDrawnRadii.get();
+@@ -267,10 +292,14 @@ Region LayerSnapshot::getOpaqueRegion() const {
+     const float maxRadiusY =
+             std::max({radii.topLeft.y, radii.topRight.y, radii.bottomLeft.y, radii.bottomRight.y});
+ 
+-    const int32_t rX = static_cast<int32_t>(std::ceil(maxRadiusX));
+-    const int32_t rY = static_cast<int32_t>(std::ceil(maxRadiusY));
++    // Compare as floats, because a large radius does not fit into an integer.
++    const float insetX = std::ceil(maxRadiusX);
++    const float insetY = std::ceil(maxRadiusY);
+ 
+-    if (2 * rX < bounds.getWidth() && 2 * rY < bounds.getHeight()) {
++    if (insetX >= 0 && insetY >= 0 && 2 * insetX < static_cast<float>(bounds.getWidth()) &&
++        2 * insetY < static_cast<float>(bounds.getHeight())) {
++        const int32_t rX = static_cast<int32_t>(insetX);
++        const int32_t rY = static_cast<int32_t>(insetY);
+         Rect innerRect = bounds;
+         innerRect.inset(rX, 0, rX, 0);
+         Region opaqueRegion(innerRect);
+diff --git a/services/surfaceflinger/Layer.cpp b/services/surfaceflinger/Layer.cpp
+index 39189baf018efa047835e936d190734948f08d1b..9ec289e2e3180c8d8c692dee63b21e654d9e1a33 100644
+--- a/services/surfaceflinger/Layer.cpp
++++ b/services/surfaceflinger/Layer.cpp
+@@ -1708,13 +1708,24 @@ void Layer::setIsSmallDirty(frontend::LayerSnapshot* snapshot) {
+     }
+ 
+     // Transform to screen space.
+-    bounds = snapshot->localTransform.transform(bounds);
++    const FloatRect screenBounds = snapshot->localTransform.transform(bounds.toFloatRect());
++    if (!screenBounds.isValid()) {
++        snapshot->isSmallDirty = false;
++        return;
++    }
++
++    // The area has to fit into an uint32_t.
++    static constexpr float kAreaLimit = 4294967296.f;
++    const float area = screenBounds.getWidth() * screenBounds.getHeight();
++    if (area < 0.f || !(area < kAreaLimit)) {
++        snapshot->isSmallDirty = false;
++        return;
++    }
+ 
+     // If the damage region is a small dirty, this could give the hint for the layer history that
+     // it could suppress the heuristic rate when calculating.
+     snapshot->isSmallDirty =
+-            mFlinger->mScheduler->isSmallDirtyArea(mOwnerAppId,
+-                                                   bounds.getWidth() * bounds.getHeight());
++            mFlinger->mScheduler->isSmallDirtyArea(mOwnerAppId, static_cast<uint32_t>(area));
+ }
+ 
+ uint64_t Layer::getPendingBufferId() {
+diff --git a/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp b/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
+index aa65dff0fc96316192d7fffbe2e925dc51ebfee5..31158bac5e281d84d3b857cf9babe36829495b81 100644
+--- a/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
++++ b/services/surfaceflinger/tests/unittests/LayerSnapshotTest.cpp
+@@ -153,6 +153,28 @@ TEST_F(LayerSnapshotTest, opaqueRegionWithRoundedCorners) {
+     EXPECT_TRUE(expectedOpaqueRegion.hasSameRects(snapshot->getOpaqueRegion()));
+ }
+ 
++TEST_F(LayerSnapshotTest, opaqueRegionIsEmptyForOutOfRangeValues) {
++    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
++                              rounded_corner_opaque_optimization,
++                      true);
++    LayerSnapshot snapshot;
++    snapshot.contentOpaque = true;
++    snapshot.color.setA(1.f);
++
++    snapshot.geomLayerBounds = FloatRect(0, 0, 10, 10);
++    EXPECT_TRUE(Region(Rect(0, 0, 10, 10)).hasSameRects(snapshot.getOpaqueRegion()));
++
++    snapshot.geomLayerBounds = FloatRect(0, 0, 3.0e9f, 10);
++    EXPECT_TRUE(snapshot.getOpaqueRegion().isEmpty());
++
++    snapshot.geomLayerBounds = FloatRect(-2.0e9f, 0, 2.0e9f, 10);
++    EXPECT_TRUE(snapshot.getOpaqueRegion().isEmpty());
++
++    snapshot.geomLayerBounds = FloatRect(0, 0, 10, 10);
++    snapshot.roundedCorner.sfDrawnRadii = gui::CornerRadii(3.0e9f);
++    EXPECT_TRUE(snapshot.getOpaqueRegion().isEmpty());
++}
++
+ // update using parent snapshot data
+ TEST_F(LayerSnapshotTest, croppedByParent) {
+     /// MAKE ALL LAYERS VISIBLE BY DEFAULT

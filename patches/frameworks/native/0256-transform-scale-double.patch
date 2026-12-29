@@ -1,0 +1,39 @@
+diff --git a/libs/ui/Transform.cpp b/libs/ui/Transform.cpp
+index 711481c3700a89d610f714c0b486c15505b41908..471ed2fb9753894bd88b827237580e39225d748a 100644
+--- a/libs/ui/Transform.cpp
++++ b/libs/ui/Transform.cpp
+@@ -146,11 +146,16 @@ float Transform::det() const {
+ }
+ 
+ float Transform::getScaleX() const {
+-    return sqrt((dsdx() * dsdx()) + (dtdx() * dtdx()));
++    // Square in double precision. Large float values overflow to infinity.
++    const double x = dsdx();
++    const double y = dtdx();
++    return static_cast<float>(sqrt((x * x) + (y * y)));
+ }
+ 
+ float Transform::getScaleY() const {
+-    return sqrt((dtdy() * dtdy()) + (dsdy() * dsdy()));
++    const double x = dtdy();
++    const double y = dsdy();
++    return static_cast<float>(sqrt((x * x) + (y * y)));
+ }
+ 
+ void Transform::reset() {
+diff --git a/libs/ui/tests/Transform_test.cpp b/libs/ui/tests/Transform_test.cpp
+index fa584e40bf26910d1ddf0142b8075ad1433a7770..a483c5680acc3393936dc621bb0225640c1c3699 100644
+--- a/libs/ui/tests/Transform_test.cpp
++++ b/libs/ui/tests/Transform_test.cpp
+@@ -57,4 +57,11 @@ TEST(TransformTest, scaling_hasCorrectType) {
+     EXPECT_TRUE((identityTransform * 2.0).getType() == Transform::SCALE);
+ }
+ 
++TEST(TransformTest, getScale_largeValuesStayFinite) {
++    Transform t;
++    t.set(1e30f, 0, 0, 1e30f);
++    EXPECT_FLOAT_EQ(t.getScaleX(), 1e30f);
++    EXPECT_FLOAT_EQ(t.getScaleY(), 1e30f);
++}
++
+ } // namespace android::ui

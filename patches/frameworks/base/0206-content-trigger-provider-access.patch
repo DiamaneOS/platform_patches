@@ -1,0 +1,698 @@
+diff --git a/apex/jobscheduler/service/java/com/android/server/job/controllers/ContentObserverController.java b/apex/jobscheduler/service/java/com/android/server/job/controllers/ContentObserverController.java
+index 122fe695c70b55415ace1636064475a44909158f..ded48d1023f4288adb164c2795b373bfd49868f9 100644
+--- a/apex/jobscheduler/service/java/com/android/server/job/controllers/ContentObserverController.java
++++ b/apex/jobscheduler/service/java/com/android/server/job/controllers/ContentObserverController.java
+@@ -18,12 +18,19 @@ package com.android.server.job.controllers;
+ 
+ import static com.android.server.job.JobSchedulerService.sElapsedRealtimeClock;
+ 
++import android.annotation.NonNull;
++import android.annotation.Nullable;
+ import android.annotation.UserIdInt;
++import android.app.ActivityManagerInternal;
+ import android.app.job.JobInfo;
++import android.content.ContentProvider;
++import android.content.pm.PackageManager;
+ import android.database.ContentObserver;
+ import android.net.Uri;
+ import android.os.Handler;
++import android.os.Process;
+ import android.os.UserHandle;
++import android.text.TextUtils;
+ import android.util.ArrayMap;
+ import android.util.ArraySet;
+ import android.util.IndentingPrintWriter;
+@@ -33,12 +40,15 @@ import android.util.SparseArray;
+ import android.util.TimeUtils;
+ import android.util.proto.ProtoOutputStream;
+ 
++import com.android.internal.annotations.VisibleForTesting;
+ import com.android.server.AppSchedulingModuleThread;
++import com.android.server.LocalServices;
+ import com.android.server.job.JobSchedulerService;
+ import com.android.server.job.StateControllerProto;
+ import com.android.server.job.StateControllerProto.ContentObserverController.Observer.TriggerContentData;
+ 
+ import java.util.ArrayList;
++import java.util.Objects;
+ import java.util.function.Predicate;
+ 
+ /**
+@@ -68,10 +78,70 @@ public final class ContentObserverController extends StateController {
+     final SparseArray<ArrayMap<JobInfo.TriggerContentUri, ObserverInstance>> mObservers =
+             new SparseArray<>();
+     final Handler mHandler;
++    private final ActivityManagerInternal mActivityManagerInternal;
++    private final PackageManager.OnPermissionsChangedListener mOnPermissionsChangedListener;
+ 
+     public ContentObserverController(JobSchedulerService service) {
+         super(service);
+         mHandler = new Handler(AppSchedulingModuleThread.get().getLooper());
++        mActivityManagerInternal = LocalServices.getService(ActivityManagerInternal.class);
++        mOnPermissionsChangedListener =
++                uid -> mHandler.post(() -> handleUidPermissionsChanged(uid));
++    }
++
++    @Override
++    public void onSystemServicesReady() {
++        final PackageManager packageManager = mContext.getPackageManager();
++        if (packageManager != null) {
++            packageManager.addOnPermissionsChangeListener(mOnPermissionsChangedListener);
++        }
++    }
++
++    private void handleUidPermissionsChanged(int uid) {
++        synchronized (mLock) {
++            reevaluateStateLocked(uid);
++        }
++    }
++
++    @Override
++    public void reevaluateStateLocked(int uid) {
++        for (int i = mTrackedTasks.size() - 1; i >= 0; i--) {
++            final JobStatus js = mTrackedTasks.valueAt(i);
++            if ((js.getUid() == uid || js.getSourceUid() == uid)
++                    && js.contentObserverJobInstance != null) {
++                js.contentObserverJobInstance.reevaluateObserversLocked();
++            }
++        }
++    }
++
++    /**
++     * Whether both the app that scheduled a job and the app that it was scheduled for can access
++     * the provider of {@code uri}.
++     */
++    @VisibleForTesting
++    boolean canObserveUri(@NonNull Uri uri, @UserIdInt int userId, int callingUid,
++            int sourceUid) {
++        if (mActivityManagerInternal == null) {
++            return false;
++        }
++        final String authority = uri.getAuthority();
++        // The job names the user to observe, the URI must not name another one.
++        if (TextUtils.isEmpty(authority) || authority.indexOf('@') != -1) {
++            return false;
++        }
++        if (mActivityManagerInternal.checkContentProviderAccessForUid(
++                authority, userId, callingUid) != null) {
++            return false;
++        }
++        return sourceUid == callingUid
++                || sourceUid == Process.INVALID_UID
++                || mActivityManagerInternal.checkContentProviderAccessForUid(
++                        authority, userId, sourceUid) == null;
++    }
++
++    @Nullable
++    private static String getAuthorityWithoutUserId(@Nullable Uri uri) {
++        return uri == null ? null : ContentProvider.getAuthorityWithoutUserId(uri.getAuthority());
+     }
+ 
+     @Override
+@@ -86,6 +156,7 @@ public final class ContentObserverController extends StateController {
+             }
+             mTrackedTasks.add(taskStatus);
+             taskStatus.setTrackingController(JobStatus.TRACKING_CONTENT);
++            taskStatus.contentObserverJobInstance.pruneDisallowedChangesLocked();
+             boolean havePendingUris = false;
+             // If there is a previous job associated with the new job, propagate over
+             // any pending content URI trigger reports.
+@@ -95,13 +166,15 @@ public final class ContentObserverController extends StateController {
+             // If we have previously reported changed authorities/uris, then we failed
+             // to complete the job with them so will re-record them to report again.
+             if (taskStatus.changedAuthorities != null) {
+-                havePendingUris = true;
+                 if (taskStatus.contentObserverJobInstance.mChangedAuthorities == null) {
+                     taskStatus.contentObserverJobInstance.mChangedAuthorities
+                             = new ArraySet<>();
+                 }
+                 for (String auth : taskStatus.changedAuthorities) {
+-                    taskStatus.contentObserverJobInstance.mChangedAuthorities.add(auth);
++                    final String authority = ContentProvider.getAuthorityWithoutUserId(auth);
++                    if (!TextUtils.isEmpty(authority)) {
++                        taskStatus.contentObserverJobInstance.mChangedAuthorities.add(authority);
++                    }
+                 }
+                 if (taskStatus.changedUris != null) {
+                     if (taskStatus.contentObserverJobInstance.mChangedUris == null) {
+@@ -110,7 +183,11 @@ public final class ContentObserverController extends StateController {
+                     for (Uri uri : taskStatus.changedUris) {
+                         taskStatus.contentObserverJobInstance.mChangedUris.add(uri);
+                     }
++                } else {
++                    taskStatus.contentObserverJobInstance.markPreRebootUrisLost();
+                 }
++                taskStatus.contentObserverJobInstance.pruneDisallowedChangesLocked();
++                havePendingUris = taskStatus.contentObserverJobInstance.mChangedAuthorities != null;
+             }
+             taskStatus.changedAuthorities = null;
+             taskStatus.changedUris = null;
+@@ -127,11 +204,15 @@ public final class ContentObserverController extends StateController {
+     public void prepareForExecutionLocked(JobStatus taskStatus) {
+         if (taskStatus.hasContentTriggerConstraint()) {
+             if (taskStatus.contentObserverJobInstance != null) {
+-                taskStatus.changedUris = taskStatus.contentObserverJobInstance.mChangedUris;
++                // The access may have changed since the changes were recorded.
++                taskStatus.contentObserverJobInstance.reevaluateObserversLocked();
++                taskStatus.changedUris = taskStatus.contentObserverJobInstance.mHasLostPreRebootUris
++                        ? null : taskStatus.contentObserverJobInstance.mChangedUris;
+                 taskStatus.changedAuthorities
+                         = taskStatus.contentObserverJobInstance.mChangedAuthorities;
+                 taskStatus.contentObserverJobInstance.mChangedUris = null;
+                 taskStatus.contentObserverJobInstance.mChangedAuthorities = null;
++                taskStatus.contentObserverJobInstance.mHasLostPreRebootUris = false;
+             }
+         }
+     }
+@@ -140,16 +221,23 @@ public final class ContentObserverController extends StateController {
+     public void unprepareFromExecutionLocked(JobStatus taskStatus) {
+         if (taskStatus.hasContentTriggerConstraint()) {
+             if (taskStatus.contentObserverJobInstance != null) {
+-                if (taskStatus.contentObserverJobInstance.mChangedUris == null) {
+-                    taskStatus.contentObserverJobInstance.mChangedUris = taskStatus.changedUris;
+-                } else {
+-                    taskStatus.contentObserverJobInstance.mChangedUris
+-                            .addAll(taskStatus.changedUris);
++                if (taskStatus.changedAuthorities != null && taskStatus.changedUris == null) {
++                    taskStatus.contentObserverJobInstance.markPreRebootUrisLost();
++                    if (taskStatus.isConstraintSatisfied(JobStatus.CONSTRAINT_CONTENT_TRIGGER)) {
++                        taskStatus.contentObserverJobInstance.unscheduleLocked();
++                    }
++                } else if (!taskStatus.contentObserverJobInstance.mHasLostPreRebootUris) {
++                    if (taskStatus.contentObserverJobInstance.mChangedUris == null) {
++                        taskStatus.contentObserverJobInstance.mChangedUris = taskStatus.changedUris;
++                    } else if (taskStatus.changedUris != null) {
++                        taskStatus.contentObserverJobInstance.mChangedUris
++                                .addAll(taskStatus.changedUris);
++                    }
+                 }
+                 if (taskStatus.contentObserverJobInstance.mChangedAuthorities == null) {
+                     taskStatus.contentObserverJobInstance.mChangedAuthorities =
+                             taskStatus.changedAuthorities;
+-                } else {
++                } else if (taskStatus.changedAuthorities != null) {
+                     taskStatus.contentObserverJobInstance.mChangedAuthorities
+                             .addAll(taskStatus.changedAuthorities);
+                 }
+@@ -166,22 +254,29 @@ public final class ContentObserverController extends StateController {
+             if (taskStatus.contentObserverJobInstance != null) {
+                 taskStatus.contentObserverJobInstance.unscheduleLocked();
+                 if (incomingJob != null) {
+-                    if (taskStatus.contentObserverJobInstance != null
+-                            && taskStatus.contentObserverJobInstance.mChangedAuthorities != null) {
++                    if (taskStatus.contentObserverJobInstance.mChangedAuthorities != null) {
+                         // We are stopping this job, but it is going to be replaced by this given
+                         // incoming job.  We want to propagate our state over to it, so we don't
+                         // lose any content changes that had happened since the last one started.
+                         // If there is a previous job associated with the new job, propagate over
+                         // any pending content URI trigger reports.
+-                        if (incomingJob.contentObserverJobInstance == null) {
+-                            incomingJob.contentObserverJobInstance = new JobInstance(incomingJob);
++                        if (incomingJob.hasContentTriggerConstraint()) {
++                            if (incomingJob.contentObserverJobInstance == null) {
++                                incomingJob.contentObserverJobInstance =
++                                        new JobInstance(incomingJob);
++                            }
++                            incomingJob.contentObserverJobInstance.mChangedAuthorities
++                                    = taskStatus.contentObserverJobInstance.mChangedAuthorities;
++                            incomingJob.contentObserverJobInstance.mChangedUris
++                                    = taskStatus.contentObserverJobInstance.mChangedUris;
++                            incomingJob.contentObserverJobInstance.mHasLostPreRebootUris
++                                    = taskStatus.contentObserverJobInstance.mHasLostPreRebootUris;
++                            // The new job can observe other URIs than the old one.
++                            incomingJob.contentObserverJobInstance.pruneDisallowedChangesLocked();
+                         }
+-                        incomingJob.contentObserverJobInstance.mChangedAuthorities
+-                                = taskStatus.contentObserverJobInstance.mChangedAuthorities;
+-                        incomingJob.contentObserverJobInstance.mChangedUris
+-                                = taskStatus.contentObserverJobInstance.mChangedUris;
+                         taskStatus.contentObserverJobInstance.mChangedAuthorities = null;
+                         taskStatus.contentObserverJobInstance.mChangedUris = null;
++                        taskStatus.contentObserverJobInstance.mHasLostPreRebootUris = false;
+                     }
+                     // We won't detach the content observers here, because we want to
+                     // allow them to continue monitoring so we don't miss anything...  and
+@@ -229,21 +324,32 @@ public final class ContentObserverController extends StateController {
+                 Slog.i(TAG, "onChange(self=" + selfChange + ") for " + uri
+                         + " when mUri=" + mUri + " mUserId=" + mUserId);
+             }
++            if (uri == null) {
++                return;
++            }
+             synchronized (mLock) {
+                 final int N = mJobs.size();
+                 for (int i=0; i<N; i++) {
+                     JobInstance inst = mJobs.valueAt(i);
+-                    if (inst.mChangedUris == null) {
+-                        inst.mChangedUris = new ArraySet<>();
+-                    }
+-                    if (inst.mChangedUris.size() < MAX_URIS_REPORTED) {
+-                        inst.mChangedUris.add(uri);
++                    if (!inst.mHasLostPreRebootUris) {
++                        if (inst.mChangedUris == null) {
++                            inst.mChangedUris = new ArraySet<>();
++                        }
++                        if (inst.mChangedUris.size() < MAX_URIS_REPORTED) {
++                            inst.mChangedUris.add(uri);
++                        }
+                     }
+                     if (inst.mChangedAuthorities == null) {
+                         inst.mChangedAuthorities = new ArraySet<>();
+                     }
+-                    inst.mChangedAuthorities.add(uri.getAuthority());
+-                    inst.scheduleLocked();
++                    final String authority = getAuthorityWithoutUserId(uri);
++                    if (!TextUtils.isEmpty(authority)) {
++                        inst.mChangedAuthorities.add(authority);
++                    }
++                    if (!inst.mHasLostPreRebootUris || !inst.mJobStatus.isConstraintSatisfied(
++                            JobStatus.CONSTRAINT_CONTENT_TRIGGER)) {
++                        inst.scheduleLocked();
++                    }
+                 }
+             }
+         }
+@@ -269,6 +375,12 @@ public final class ContentObserverController extends StateController {
+         ArraySet<Uri> mChangedUris;
+         ArraySet<String> mChangedAuthorities;
+ 
++        /**
++         * Set when the changed URIs are not known, as only the authorities are kept over a reboot.
++         * The job then only gets the authorities.
++         */
++        boolean mHasLostPreRebootUris;
++
+         boolean mTriggerPending;
+ 
+         // This constructor must be called with the master job scheduler lock held.
+@@ -276,50 +388,170 @@ public final class ContentObserverController extends StateController {
+             mJobStatus = jobStatus;
+             mExecuteRunner = new TriggerRunnable(this);
+             mTimeoutRunner = new TriggerRunnable(this);
+-            final JobInfo.TriggerContentUri[] uris = jobStatus.getJob().getTriggerContentUris();
+-            final int sourceUserId = jobStatus.getSourceUserId();
+-            ArrayMap<JobInfo.TriggerContentUri, ObserverInstance> observersOfUser =
+-                    mObservers.get(sourceUserId);
+-            if (observersOfUser == null) {
+-                observersOfUser = new ArrayMap<>();
+-                mObservers.put(sourceUserId, observersOfUser);
+-            }
+-            if (uris != null) {
+-                for (JobInfo.TriggerContentUri uri : uris) {
+-                    ObserverInstance obs = observersOfUser.get(uri);
+-                    if (obs == null) {
+-                        obs = new ObserverInstance(mHandler, uri, jobStatus.getSourceUserId());
+-                        observersOfUser.put(uri, obs);
+-                        final boolean andDescendants = (uri.getFlags() &
+-                                JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS) != 0;
+-                        if (DEBUG) {
+-                            Slog.v(TAG, "New observer " + obs + " for " + uri.getUri()
+-                                    + " andDescendants=" + andDescendants
+-                                    + " sourceUserId=" + sourceUserId);
+-                        }
++            syncObserversLocked(/* initial= */ true);
++        }
++
++        /**
++         * Attaches this job to the observers of all trigger URIs that it can access, and detaches
++         * it from those that it can no longer access.
++         */
++        private void syncObserversLocked(boolean initial) {
++            final JobInfo.TriggerContentUri[] triggers =
++                    mJobStatus.getJob().getTriggerContentUris();
++            if (triggers == null) {
++                return;
++            }
++            final int sourceUserId = mJobStatus.getSourceUserId();
++            final int callingUid = mJobStatus.getUid();
++            final int sourceUid = mJobStatus.getSourceUid();
++            final ArrayMap<String, Boolean> accessByAuthority = new ArrayMap<>();
++            for (JobInfo.TriggerContentUri trigger : triggers) {
++                if (trigger == null || trigger.getUri() == null) {
++                    continue;
++                }
++                final Uri uri = trigger.getUri();
++                final String authority = uri.getAuthority();
++                Boolean canObserve = accessByAuthority.get(authority);
++                if (canObserve == null) {
++                    canObserve = canObserveUri(uri, sourceUserId, callingUid, sourceUid);
++                    accessByAuthority.put(authority, canObserve);
++                }
++
++                final ObserverInstance attached = findAttachedObserverLocked(sourceUserId, trigger);
++                if (!canObserve) {
++                    if (initial || attached != null) {
++                        Slog.w(TAG, "Not observing authority " + authority + " for "
++                                + mJobStatus.toShortString() + ": no access to the provider");
++                    }
++                    if (attached != null) {
++                        detachSingleObserverLocked(attached);
++                        mMyObservers.remove(attached);
++                    }
++                    continue;
++                }
++                if (attached != null) {
++                    continue;
++                }
++
++                ArrayMap<JobInfo.TriggerContentUri, ObserverInstance> observersOfUser =
++                        mObservers.get(sourceUserId);
++                if (observersOfUser == null) {
++                    observersOfUser = new ArrayMap<>();
++                    mObservers.put(sourceUserId, observersOfUser);
++                }
++                final boolean andDescendants = (trigger.getFlags()
++                        & JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS) != 0;
++                ObserverInstance obs = observersOfUser.get(trigger);
++                if (obs == null) {
++                    obs = new ObserverInstance(mHandler, trigger, sourceUserId);
++                    if (DEBUG) {
++                        Slog.v(TAG, "New observer " + obs + " for " + uri
++                                + " andDescendants=" + andDescendants
++                                + " sourceUserId=" + sourceUserId);
++                    }
++                    try {
+                         mContext.getContentResolver().registerContentObserver(
+-                                uri.getUri(),
+-                                andDescendants,
+-                                obs,
+-                                sourceUserId
+-                        );
+-                    } else {
+-                        if (DEBUG) {
+-                            final boolean andDescendants = (uri.getFlags() &
+-                                    JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS) != 0;
+-                            Slog.v(TAG, "Reusing existing observer " + obs + " for " + uri.getUri()
+-                                    + " andDescendants=" + andDescendants);
++                                uri, andDescendants, obs, sourceUserId);
++                    } catch (SecurityException | IllegalArgumentException e) {
++                        if (initial) {
++                            throw e;
+                         }
++                        Slog.w(TAG, "Unable to register observer for " + uri + " on "
++                                + mJobStatus.toShortString(), e);
++                        continue;
++                    }
++                    observersOfUser.put(trigger, obs);
++                } else if (DEBUG) {
++                    Slog.v(TAG, "Reusing existing observer " + obs + " for " + uri
++                            + " andDescendants=" + andDescendants);
++                }
++                obs.mJobs.add(this);
++                mMyObservers.add(obs);
++            }
++        }
++
++        @Nullable
++        private ObserverInstance findAttachedObserverLocked(@UserIdInt int userId,
++                JobInfo.TriggerContentUri trigger) {
++            for (int i = mMyObservers.size() - 1; i >= 0; i--) {
++                final ObserverInstance obs = mMyObservers.get(i);
++                if (obs.mUserId == userId && Objects.equals(obs.mUri, trigger)) {
++                    return obs;
++                }
++            }
++            return null;
++        }
++
++        private boolean hasAttachedAuthorityLocked(@NonNull String authority) {
++            for (int i = mMyObservers.size() - 1; i >= 0; i--) {
++                if (authority.equals(
++                        getAuthorityWithoutUserId(mMyObservers.get(i).mUri.getUri()))) {
++                    return true;
++                }
++            }
++            return false;
++        }
++
++        /** Checks the access to the trigger URIs again and drops changes without access. */
++        void reevaluateObserversLocked() {
++            syncObserversLocked(/* initial= */ false);
++            // A job whose trigger already fired still runs, so it keeps an authority to report.
++            pruneDisallowedChangesLocked(
++                    mJobStatus.isConstraintSatisfied(JobStatus.CONSTRAINT_CONTENT_TRIGGER));
++        }
++
++        void markPreRebootUrisLost() {
++            mHasLostPreRebootUris = true;
++            mChangedUris = null;
++        }
++
++        void pruneDisallowedChangesLocked() {
++            pruneDisallowedChangesLocked(/* keepLastAuthority= */ false);
++        }
++
++        private void pruneDisallowedChangesLocked(boolean keepLastAuthority) {
++            if (mChangedAuthorities == null && mChangedUris == null) {
++                return;
++            }
++            if (mChangedAuthorities != null) {
++                for (int i = mChangedAuthorities.size() - 1; i >= 0; i--) {
++                    if (!hasAttachedAuthorityLocked(mChangedAuthorities.valueAt(i))
++                            && (!keepLastAuthority || mChangedAuthorities.size() > 1)) {
++                        mChangedAuthorities.removeAt(i);
+                     }
+-                    obs.mJobs.add(this);
+-                    mMyObservers.add(obs);
++                }
++                if (mChangedAuthorities.isEmpty()) {
++                    mChangedAuthorities = null;
+                 }
+             }
++            boolean removedUris = false;
++            if (mChangedUris != null) {
++                for (int i = mChangedUris.size() - 1; i >= 0; i--) {
++                    final String authority = getAuthorityWithoutUserId(mChangedUris.valueAt(i));
++                    if (TextUtils.isEmpty(authority) || !hasAttachedAuthorityLocked(authority)) {
++                        mChangedUris.removeAt(i);
++                        removedUris = true;
++                    }
++                }
++                if (mChangedUris.isEmpty()) {
++                    mChangedUris = null;
++                }
++            }
++            if (mChangedAuthorities == null && mChangedUris == null) {
++                mHasLostPreRebootUris = false;
++                unscheduleLocked();
++            } else if (removedUris && mChangedUris == null && mChangedAuthorities != null) {
++                markPreRebootUrisLost();
++            }
+         }
+ 
+         void trigger() {
+             boolean reportChange = false;
+             synchronized (mLock) {
++                if (mTriggerPending) {
++                    // This can drop all changes and unschedule the trigger.
++                    reevaluateObserversLocked();
++                }
+                 if (mTriggerPending) {
+                     final long nowElapsed = sElapsedRealtimeClock.millis();
+                     if (mJobStatus.setContentTriggerConstraintSatisfied(nowElapsed, true)) {
+@@ -343,7 +575,7 @@ public final class ContentObserverController extends StateController {
+                 mHandler.postDelayed(mTimeoutRunner, mJobStatus.getTriggerContentMaxDelay());
+             }
+             mHandler.removeCallbacks(mExecuteRunner);
+-            if (mChangedUris.size() >= URIS_URGENT_THRESHOLD) {
++            if (mChangedUris != null && mChangedUris.size() >= URIS_URGENT_THRESHOLD) {
+                 // If we start getting near the limit, GO NOW!
+                 mHandler.post(mExecuteRunner);
+             } else {
+@@ -362,18 +594,22 @@ public final class ContentObserverController extends StateController {
+         void detachLocked() {
+             final int N = mMyObservers.size();
+             for (int i=0; i<N; i++) {
+-                final ObserverInstance obs = mMyObservers.get(i);
+-                obs.mJobs.remove(this);
+-                if (obs.mJobs.size() == 0) {
+-                    if (DEBUG) {
+-                        Slog.i(TAG, "Unregistering observer " + obs + " for " + obs.mUri.getUri());
+-                    }
+-                    mContext.getContentResolver().unregisterContentObserver(obs);
+-                    ArrayMap<JobInfo.TriggerContentUri, ObserverInstance> observerOfUser =
+-                            mObservers.get(obs.mUserId);
+-                    if (observerOfUser != null) {
+-                        observerOfUser.remove(obs.mUri);
+-                    }
++                detachSingleObserverLocked(mMyObservers.get(i));
++            }
++            mMyObservers.clear();
++        }
++
++        private void detachSingleObserverLocked(ObserverInstance obs) {
++            obs.mJobs.remove(this);
++            if (obs.mJobs.isEmpty()) {
++                if (DEBUG) {
++                    Slog.i(TAG, "Unregistering observer " + obs + " for " + obs.mUri.getUri());
++                }
++                mContext.getContentResolver().unregisterContentObserver(obs);
++                ArrayMap<JobInfo.TriggerContentUri, ObserverInstance> observerOfUser =
++                        mObservers.get(obs.mUserId);
++                if (observerOfUser != null) {
++                    observerOfUser.remove(obs.mUri);
+                 }
+             }
+         }
+@@ -392,6 +628,7 @@ public final class ContentObserverController extends StateController {
+             pw.print(" from ");
+             UserHandle.formatUid(pw, js.getSourceUid());
+             pw.println();
++            dumpUnattachedTriggersLocked(pw, js);
+         }
+         pw.println();
+ 
+@@ -455,6 +692,8 @@ public final class ContentObserverController extends StateController {
+                                 for (int k = 0; k < inst.mChangedUris.size(); k++) {
+                                     pw.println(inst.mChangedUris.valueAt(k));
+                                 }
++                            } else if (inst.mHasLostPreRebootUris) {
++                                pw.println("          Changed URIs lost across reboot");
+                             }
+                             pw.decreaseIndent();
+                         } else {
+@@ -469,6 +708,32 @@ public final class ContentObserverController extends StateController {
+         }
+     }
+ 
++    private void dumpUnattachedTriggersLocked(IndentingPrintWriter pw, JobStatus js) {
++        final JobInstance inst = js.contentObserverJobInstance;
++        final JobInfo.TriggerContentUri[] triggers = js.getJob().getTriggerContentUris();
++        if (inst == null || triggers == null) {
++            return;
++        }
++        boolean printedHeader = false;
++        for (JobInfo.TriggerContentUri trigger : triggers) {
++            if (trigger == null || trigger.getUri() == null
++                    || inst.findAttachedObserverLocked(js.getSourceUserId(), trigger) != null) {
++                continue;
++            }
++            if (!printedHeader) {
++                pw.increaseIndent();
++                pw.println("Unattached trigger URIs:");
++                pw.increaseIndent();
++                printedHeader = true;
++            }
++            pw.println(trigger.getUri());
++        }
++        if (printedHeader) {
++            pw.decreaseIndent();
++            pw.decreaseIndent();
++        }
++    }
++
+     @Override
+     public void dumpControllerStateLocked(ProtoOutputStream proto, long fieldId,
+             Predicate<JobStatus> predicate) {
+diff --git a/services/tests/mockingservicestests/src/com/android/server/job/controllers/ContentObserverControllerTest.java b/services/tests/mockingservicestests/src/com/android/server/job/controllers/ContentObserverControllerTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab1b66e6bc4afeb3aaae9cbe9195315ccb752829
+--- /dev/null
++++ b/services/tests/mockingservicestests/src/com/android/server/job/controllers/ContentObserverControllerTest.java
+@@ -0,0 +1,106 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.job.controllers;
++
++import static com.android.dx.mockito.inline.extended.ExtendedMockito.doReturn;
++import static com.android.dx.mockito.inline.extended.ExtendedMockito.mockitoSession;
++import static com.android.dx.mockito.inline.extended.ExtendedMockito.when;
++
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++import android.app.ActivityManagerInternal;
++import android.content.Context;
++import android.net.Uri;
++import android.os.Process;
++
++import androidx.test.runner.AndroidJUnit4;
++
++import com.android.server.LocalServices;
++import com.android.server.job.JobSchedulerService;
++
++import org.junit.After;
++import org.junit.Before;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.mockito.Mock;
++import org.mockito.MockitoSession;
++import org.mockito.quality.Strictness;
++
++@RunWith(AndroidJUnit4.class)
++public class ContentObserverControllerTest {
++    private static final int USER_ID = 0;
++    private static final int UID_WITH_ACCESS = 10001;
++    private static final int UID_WITHOUT_ACCESS = 10002;
++    private static final String AUTHORITY = "com.example.provider";
++    private static final Uri URI = Uri.parse("content://" + AUTHORITY + "/items");
++
++    private ContentObserverController mController;
++
++    private MockitoSession mMockingSession;
++    @Mock
++    private ActivityManagerInternal mActivityManagerInternal;
++    @Mock
++    private Context mContext;
++    @Mock
++    private JobSchedulerService mJobSchedulerService;
++
++    @Before
++    public void setUp() {
++        mMockingSession = mockitoSession()
++                .initMocks(this)
++                .strictness(Strictness.LENIENT)
++                .mockStatic(LocalServices.class)
++                .startMocking();
++        when(mJobSchedulerService.getTestableContext()).thenReturn(mContext);
++        when(mJobSchedulerService.getLock()).thenReturn(mJobSchedulerService);
++        when(mJobSchedulerService.getConstants())
++                .thenReturn(new JobSchedulerService.Constants());
++        doReturn(mActivityManagerInternal)
++                .when(() -> LocalServices.getService(ActivityManagerInternal.class));
++        doReturn(null).when(mActivityManagerInternal)
++                .checkContentProviderAccessForUid(AUTHORITY, USER_ID, UID_WITH_ACCESS);
++        doReturn("no access").when(mActivityManagerInternal)
++                .checkContentProviderAccessForUid(AUTHORITY, USER_ID, UID_WITHOUT_ACCESS);
++        mController = new ContentObserverController(mJobSchedulerService);
++    }
++
++    @After
++    public void tearDown() {
++        if (mMockingSession != null) {
++            mMockingSession.finishMocking();
++        }
++    }
++
++    @Test
++    public void testCanObserveUri_checksCallingAndSourceUid() {
++        assertTrue(mController.canObserveUri(URI, USER_ID, UID_WITH_ACCESS, UID_WITH_ACCESS));
++        assertTrue(mController.canObserveUri(URI, USER_ID, UID_WITH_ACCESS, Process.INVALID_UID));
++        assertFalse(
++                mController.canObserveUri(URI, USER_ID, UID_WITHOUT_ACCESS, UID_WITH_ACCESS));
++        assertFalse(
++                mController.canObserveUri(URI, USER_ID, UID_WITH_ACCESS, UID_WITHOUT_ACCESS));
++    }
++
++    @Test
++    public void testCanObserveUri_refusesOtherUserAndMissingAuthority() {
++        assertFalse(mController.canObserveUri(Uri.parse("content://10@" + AUTHORITY + "/items"),
++                USER_ID, UID_WITH_ACCESS, UID_WITH_ACCESS));
++        assertFalse(mController.canObserveUri(Uri.parse("content:///items"),
++                USER_ID, UID_WITH_ACCESS, UID_WITH_ACCESS));
++    }
++}

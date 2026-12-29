@@ -1,0 +1,130 @@
+diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+index b5214ef07856c447614c08a7bd59f64957881f02..69edd969729442bdd185521131fec37c932f3caf 100644
+--- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
++++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+@@ -2914,6 +2914,59 @@ final class InstallPackageHelper {
+         updateSettingsInternalLI(newPackage, allUsers, installRequest);
+     }
+ 
++    /**
++     * Returns {@code permissionStates} without the grants of app op permissions that an app without
++     * the permission to grant permissions requests for itself when it installs its own update.
++     */
++    @VisibleForTesting
++    ArrayMap<String, Integer> removeSelfGrantedAppOpPermissionStates(
++            @NonNull ArrayMap<String, Integer> permissionStates, @NonNull String packageName,
++            @Nullable InstallSource installSource) {
++        if (installSource == null || permissionStates.isEmpty()) {
++            return permissionStates;
++        }
++        final Computer snapshot = mPm.snapshotComputer();
++        final int installerUid;
++        if (isSelfUpdateWithoutGrantPermission(snapshot, packageName,
++                installSource.mInstallerPackageName, installSource.mInstallerPackageUid)) {
++            installerUid = installSource.mInstallerPackageUid;
++        } else if (isSelfUpdateWithoutGrantPermission(snapshot, packageName,
++                installSource.mOriginalInstallerPackageName,
++                installSource.mOriginalInstallerUid)) {
++            installerUid = installSource.mOriginalInstallerUid;
++        } else {
++            return permissionStates;
++        }
++
++        ArrayMap<String, Integer> filteredStates = permissionStates;
++        for (int i = 0; i < permissionStates.size(); i++) {
++            final String permissionName = permissionStates.keyAt(i);
++            final Integer state = permissionStates.valueAt(i);
++            if (state == null || state != PackageInstaller.SessionParams.PERMISSION_STATE_GRANTED
++                    || !PackageInstallerService.INSTALLER_CHANGEABLE_APP_OP_PERMISSIONS.contains(
++                            permissionName)) {
++                continue;
++            }
++            if (filteredStates == permissionStates) {
++                filteredStates = new ArrayMap<>(permissionStates);
++            }
++            filteredStates.remove(permissionName);
++            Slog.w(TAG, "Ignoring grant of " + permissionName + " for self-update of "
++                    + packageName + " by uid " + installerUid);
++            EventLog.writeEvent(0x534e4554, "567498148", installerUid, permissionName);
++        }
++        return filteredStates;
++    }
++
++    private static boolean isSelfUpdateWithoutGrantPermission(@NonNull Computer snapshot,
++            @NonNull String packageName, @Nullable String installerPackageName, int installerUid) {
++        return packageName.equals(installerPackageName)
++                && UserHandle.isApp(installerUid)
++                && snapshot.checkUidPermission(
++                        android.Manifest.permission.INSTALL_GRANT_RUNTIME_PERMISSIONS,
++                        installerUid) != PackageManager.PERMISSION_GRANTED;
++    }
++
+     private void updateSettingsInternalLI(AndroidPackage pkg,
+             int[] allUsers, InstallRequest installRequest) {
+         Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, "updateSettingsInternal");
+@@ -3136,6 +3189,8 @@ final class InstallPackageHelper {
+                 } else {
+                     var permissionStates = installRequest.getPermissionStates();
+                     if (permissionStates != null) {
++                        permissionStates = removeSelfGrantedAppOpPermissionStates(
++                                permissionStates, pkgName, installRequest.getInstallSource());
+                         permissionParamsBuilder
+                                 .setPermissionStates(permissionStates);
+                     }
+diff --git a/services/tests/mockingservicestests/src/com/android/server/pm/InstallPackageHelperTest.kt b/services/tests/mockingservicestests/src/com/android/server/pm/InstallPackageHelperTest.kt
+index dc766d7b7032f2f0071b0223a82d84d40e152680..7fbecf44c47bba29fd02d180ba695f6b0fba5c2f 100644
+--- a/services/tests/mockingservicestests/src/com/android/server/pm/InstallPackageHelperTest.kt
++++ b/services/tests/mockingservicestests/src/com/android/server/pm/InstallPackageHelperTest.kt
+@@ -16,11 +16,13 @@
+ 
+ package com.android.server.pm
+ 
++import android.content.pm.PackageInstaller
+ import android.content.pm.PackageManager
+ import android.content.pm.SignedPackage
+ import android.content.pm.SigningDetails
+ import android.os.Process
+ import android.platform.test.flag.junit.SetFlagsRule
++import android.util.ArrayMap
+ import com.android.server.testutils.whenever
+ import com.google.common.truth.Truth.assertThat
+ import org.junit.Before
+@@ -126,6 +128,38 @@ class InstallPackageHelperTest : PackageHelperTestBase() {
+             .build()
+     }
+ 
++    @Test
++    fun removeSelfGrantedAppOpPermissionStates_selfUpdateWithoutGrantPermission_dropsGrant() {
++        val otherPermission = "com.example.permission.OTHER"
++        val states = ArrayMap<String, Int>()
++        states[android.Manifest.permission.USE_FULL_SCREEN_INTENT] =
++            PackageInstaller.SessionParams.PERMISSION_STATE_GRANTED
++        states[android.Manifest.permission.POST_PROMOTED_NOTIFICATIONS] =
++            PackageInstaller.SessionParams.PERMISSION_STATE_DENIED
++        states[otherPermission] = PackageInstaller.SessionParams.PERMISSION_STATE_GRANTED
++        whenever(mockComputer.checkUidPermission(
++            eq(android.Manifest.permission.INSTALL_GRANT_RUNTIME_PERMISSIONS), eq(STORE_UID)
++        )).thenReturn(PackageManager.PERMISSION_DENIED)
++
++        // An app that updates itself
++        val filtered = installPackageHelper.removeSelfGrantedAppOpPermissionStates(
++            states, STORE_PACKAGE, createInstallSource())
++        assertThat(filtered.keys).containsExactly(
++            android.Manifest.permission.POST_PROMOTED_NOTIFICATIONS, otherPermission)
++        assertThat(states).hasSize(3)
++
++        // An installer that updates another app
++        assertThat(installPackageHelper.removeSelfGrantedAppOpPermissionStates(
++            states, "com.example.app", createInstallSource())).hasSize(3)
++
++        // An installer that can grant permissions
++        whenever(mockComputer.checkUidPermission(
++            eq(android.Manifest.permission.INSTALL_GRANT_RUNTIME_PERMISSIONS), eq(STORE_UID)
++        )).thenReturn(PackageManager.PERMISSION_GRANTED)
++        assertThat(installPackageHelper.removeSelfGrantedAppOpPermissionStates(
++            states, STORE_PACKAGE, createInstallSource())).hasSize(3)
++    }
++
+     @Test
+     fun installPackages_deviceAdminOnExternalStorage_failsVerification() {
+         // Create an InstallRequest mock targeting external storage

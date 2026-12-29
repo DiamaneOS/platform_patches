@@ -1,0 +1,193 @@
+diff --git a/src/com/android/server/telecom/Call.java b/src/com/android/server/telecom/Call.java
+index bb9b28617371f515a3b9a91dbefc6251ad698ad9..5ddd370a5a5333c2a36c07aec40e2750a19a0625 100644
+--- a/src/com/android/server/telecom/Call.java
++++ b/src/com/android/server/telecom/Call.java
+@@ -769,6 +769,12 @@ public class Call implements CreateConnectionResponse, EventManager.Loggable,
+      */
+     private boolean mIsSelfManaged = false;
+ 
++    /**
++     * Indicates whether any target {@link PhoneAccount} of this call was self-managed. This stays
++     * set when the account of the call changes.
++     */
++    private boolean mHasSelfManagedTargetPhoneAccount = false;
++
+     private boolean mIsTransactionalCall = false;
+     private CallingPackageIdentity mCallingPackageIdentity = new CallingPackageIdentity();
+     private boolean mSkipAutoUnhold = false;
+@@ -1876,6 +1882,38 @@ public class Call implements CreateConnectionResponse, EventManager.Loggable,
+                 callerNumberVerificationStatus));
+     }
+ 
++    /**
++     * Sets the caller number verification status that a {@link ConnectionService} reported. Only
++     * the status of a {@link ConnectionService} for managed calls is used.
++     */
++    public void setCallerNumberVerificationStatusFromConnectionService(
++            @Annotation.VerificationStatus int callerNumberVerificationStatus) {
++        if (callerNumberVerificationStatus != Connection.VERIFICATION_STATUS_NOT_VERIFIED
++                && !canConnectionServiceSetVerificationStatus()) {
++            Log.w(this, "setCallerNumberVerificationStatusFromConnectionService: ignoring %d "
++                    + "from untrusted ConnectionService", callerNumberVerificationStatus);
++            callerNumberVerificationStatus = Connection.VERIFICATION_STATUS_NOT_VERIFIED;
++        }
++        setCallerNumberVerificationStatus(callerNumberVerificationStatus);
++    }
++
++    /**
++     * @return {@code true} if the {@link ConnectionService} of this call may tell whether the
++     * caller number was verified.
++     */
++    public boolean canConnectionServiceSetVerificationStatus() {
++        if (isSelfManaged()) {
++            return false;
++        }
++        PhoneAccount phoneAccount = getPhoneAccountFromHandle();
++        updateSelfManagedTargetPhoneAccount(phoneAccount);
++        if (mHasSelfManagedTargetPhoneAccount) {
++            return false;
++        }
++        return phoneAccount != null
++                || isModifyPhoneStatePermissionGranted(mTargetPhoneAccountHandle);
++    }
++
+     public @Annotation.VerificationStatus int getCallerNumberVerificationStatus() {
+         return mCallerNumberVerificationStatus;
+     }
+@@ -2184,6 +2222,7 @@ public class Call implements CreateConnectionResponse, EventManager.Loggable,
+     public void setTargetPhoneAccount(PhoneAccountHandle accountHandle) {
+         if (!Objects.equals(mTargetPhoneAccountHandle, accountHandle)) {
+             mTargetPhoneAccountHandle = accountHandle;
++            updateSelfManagedTargetPhoneAccount(getPhoneAccountFromHandle());
+             // Update the last MO emergency call in the helper, if applicable.
+             if (isEmergencyCall() && !isIncoming()) {
+                 mCallsManager.getEmergencyCallHelper().setLastOutgoingEmergencyCallPAH(
+@@ -2217,17 +2256,17 @@ public class Call implements CreateConnectionResponse, EventManager.Loggable,
+     }
+ 
+     public PhoneAccount getPhoneAccountFromHandle() {
+-        if (getTargetPhoneAccount() == null) {
++        PhoneAccountRegistrar registrar = mCallsManager.getPhoneAccountRegistrar();
++        if (getTargetPhoneAccount() == null || registrar == null) {
+             return null;
+         }
+-        PhoneAccount phoneAccount = mCallsManager.getPhoneAccountRegistrar()
+-                .getPhoneAccountUnchecked(getTargetPhoneAccount());
++        return registrar.getPhoneAccountUnchecked(getTargetPhoneAccount());
++    }
+ 
+-        if (phoneAccount == null) {
+-            return null;
++    private void updateSelfManagedTargetPhoneAccount(PhoneAccount phoneAccount) {
++        if (phoneAccount != null && phoneAccount.isSelfManaged()) {
++            mHasSelfManagedTargetPhoneAccount = true;
+         }
+-
+-        return phoneAccount;
+     }
+ 
+     public void handlePhoneAccountChanged(PhoneAccount phoneAccount) {
+@@ -3085,7 +3124,8 @@ public class Call implements CreateConnectionResponse, EventManager.Loggable,
+         for (String id : connection.getConferenceableConnectionIds()) {
+             mConferenceableCalls.add(idMapper.getCall(id));
+         }
+-        setCallerNumberVerificationStatus(connection.getCallerNumberVerificationStatus());
++        setCallerNumberVerificationStatusFromConnectionService(
++                connection.getCallerNumberVerificationStatus());
+         mIsBulkStateUpdateInProgress = false;
+ 
+         switch (mCallDirection) {
+@@ -3899,6 +3939,17 @@ public class Call implements CreateConnectionResponse, EventManager.Loggable,
+         if (extras == null) {
+             return;
+         }
++        if (source == SOURCE_CONNECTION_SERVICE
++                && extras.containsKey(Connection.EXTRA_CALLER_NUMBER_VERIFICATION_STATUS)
++                && !canConnectionServiceSetVerificationStatus()) {
++            Log.w(this, "putExtras: dropping verification status from untrusted "
++                    + "ConnectionService");
++            extras = new Bundle(extras);
++            extras.remove(Connection.EXTRA_CALLER_NUMBER_VERIFICATION_STATUS);
++            if (extras.isEmpty()) {
++                return;
++            }
++        }
+         if (mExtras == null) {
+             mExtras = new Bundle();
+         }
+@@ -3936,7 +3987,8 @@ public class Call implements CreateConnectionResponse, EventManager.Loggable,
+                     extras.getInt(Connection.EXTRA_CALLER_NUMBER_VERIFICATION_STATUS);
+             if (mCallerNumberVerificationStatus != callerNumberVerificationStatus) {
+                 Log.addEvent(this, LogUtils.Events.VERSTAT_CHANGED, callerNumberVerificationStatus);
+-                setCallerNumberVerificationStatus(callerNumberVerificationStatus);
++                setCallerNumberVerificationStatusFromConnectionService(
++                        callerNumberVerificationStatus);
+             }
+         }
+ 
+diff --git a/src/com/android/server/telecom/CallsManager.java b/src/com/android/server/telecom/CallsManager.java
+index 07952026a21340ad399791fa4a686810eb40b475..5578f7a71d94eca8b59f0623229f796e75d0a3bf 100644
+--- a/src/com/android/server/telecom/CallsManager.java
++++ b/src/com/android/server/telecom/CallsManager.java
+@@ -6154,7 +6154,8 @@ public class CallsManager extends Call.ListenerBase
+         call.setHandle(connection.getHandle(), connection.getHandlePresentation());
+         call.setCallerDisplayName(connection.getCallerDisplayName(),
+                 connection.getCallerDisplayNamePresentation());
+-        call.setCallerNumberVerificationStatus(connection.getCallerNumberVerificationStatus());
++        call.setCallerNumberVerificationStatusFromConnectionService(
++                connection.getCallerNumberVerificationStatus());
+         // For existing connections, use the phone account user handle to determine the user
+         // association with the call.
+         UserHandle associatedUser = UserUtil.getAssociatedUserForCall(getPhoneAccountRegistrar(),
+diff --git a/tests/src/com/android/server/telecom/tests/CallTest.java b/tests/src/com/android/server/telecom/tests/CallTest.java
+index b212aa7be1d0c31c1a7e74d88aa0831a1e827bff..c17760c4a4a99dcaeeee15a1303113c8be5ca822 100644
+--- a/tests/src/com/android/server/telecom/tests/CallTest.java
++++ b/tests/src/com/android/server/telecom/tests/CallTest.java
+@@ -2559,4 +2559,47 @@ public class CallTest extends TelecomTestCase {
+         assertTrue(call.isExternalCall());
+         assertTrue(call.isExternalTetheredCall());
+     }
++
++    @Test
++    @SmallTest
++    public void testVerificationStatus_managedCall_isSet() {
++        Call call = createCall("1");
++        Bundle extras = new Bundle();
++        extras.putInt(Connection.EXTRA_CALLER_NUMBER_VERIFICATION_STATUS,
++                Connection.VERIFICATION_STATUS_PASSED);
++
++        call.putConnectionServiceExtras(extras);
++
++        assertEquals(Connection.VERIFICATION_STATUS_PASSED,
++                call.getCallerNumberVerificationStatus());
++    }
++
++    @Test
++    @SmallTest
++    public void testVerificationStatus_selfManagedAccount_isDropped() {
++        doReturn(new PhoneAccount.Builder(SIM_1_HANDLE, "voip")
++                .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED).build())
++                .when(mMockPhoneAccountRegistrar).getPhoneAccountUnchecked(eq(SIM_1_HANDLE));
++        Call call = createCall("1");
++        Bundle extras = new Bundle();
++        extras.putInt(Connection.EXTRA_CALLER_NUMBER_VERIFICATION_STATUS,
++                Connection.VERIFICATION_STATUS_PASSED);
++        extras.putInt("other", 1);
++
++        call.putConnectionServiceExtras(extras);
++
++        assertEquals(Connection.VERIFICATION_STATUS_NOT_VERIFIED,
++                call.getCallerNumberVerificationStatus());
++        assertFalse(call.getExtras().containsKey(
++                Connection.EXTRA_CALLER_NUMBER_VERIFICATION_STATUS));
++        assertEquals(1, call.getExtras().getInt("other"));
++
++        // The call stays untrusted after its account changed
++        doReturn(SIM_1_ACCOUNT).when(mMockPhoneAccountRegistrar).getPhoneAccountUnchecked(
++                eq(SIM_1_HANDLE));
++        call.setCallerNumberVerificationStatusFromConnectionService(
++                Connection.VERIFICATION_STATUS_PASSED);
++        assertEquals(Connection.VERIFICATION_STATUS_NOT_VERIFIED,
++                call.getCallerNumberVerificationStatus());
++    }
+ }

@@ -1,0 +1,233 @@
+diff --git a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+index 7f044db2a27a91d0e8405017a67c44854f76c40d..d7338ccbd04ec7e189fa456385a1199696d23a48 100644
+--- a/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
++++ b/services/core/java/com/android/server/wm/BackgroundActivityStartController.java
+@@ -129,6 +129,9 @@ public class BackgroundActivityStartController {
+     private static final long GRACE_PERIOD_RATE_LIMIT_WINDOW_MS = 60000;
+     private static final int GRACE_PERIOD_RATE_LIMIT_PRUNE_SIZE = 64;
+ 
++    /** Time in which an app can start an activity after its quick settings dialog was hidden. */
++    private static final long QS_DIALOG_HIDDEN_GRACE_PERIOD_MS = 1000;
++
+     private static final BalCheckConfiguration BAL_CHECK_FOREGROUND = new BalCheckConfiguration(
+             /* isCheckingForFgsStarts */ false,
+             /* checkVisibility */ true,
+@@ -862,6 +865,7 @@ public class BackgroundActivityStartController {
+         private boolean mInGracePeriod;
+         private boolean mAllowsNewTask;
+         private boolean mVisibleOrForeground;
++        private boolean mSuppressGracePeriodDeprecationWarning;
+         private SparseBooleanArray mAdditionalBalCodes;
+         // Whether this verdict may authorise a launch into a pinned task, and the uids whose
+         // pinned task it may not authorise because their own state produced the verdict.
+@@ -1047,6 +1051,18 @@ public class BackgroundActivityStartController {
+             return mVisibleOrForeground;
+         }
+ 
++        BalVerdict suppressGracePeriodDeprecationWarning() {
++            if (mImmutable) {
++                throw new IllegalStateException();
++            }
++            mSuppressGracePeriodDeprecationWarning = true;
++            return this;
++        }
++
++        boolean shouldSuppressGracePeriodDeprecationWarning() {
++            return mSuppressGracePeriodDeprecationWarning;
++        }
++
+         void setPinnedLaunchAuth(int blockedUid0, int blockedUid1, int blockedUid2,
+                 int blockedUid3) {
+             if (mImmutable) {
+@@ -1657,7 +1673,8 @@ public class BackgroundActivityStartController {
+         if (evaluateVisibleOnly) {
+             return evaluateChain(state, basedOnRealCaller, mCheckCallerVisible,
+                     mCheckCallerSdkSandbox, mCheckCallerPcc,
+-                    mCheckCallerNonAppVisible, mCheckCallerProcessAllowsForeground);
++                    mCheckCallerNonAppVisible, mCheckCallerProcessAllowsForeground,
++                    mCheckCallerRecentlyHiddenQsDialog);
+         }
+         if (state.isPendingIntent()) {
+             // PendingIntents should mostly be allowed by the sender (real caller) or a permission
+@@ -1673,7 +1690,7 @@ public class BackgroundActivityStartController {
+                     mCheckCallerProcessAllowsBackground, mCheckCallerVisible,
+                     mCheckCallerSdkSandbox, mCheckCallerPcc,
+                     mCheckCallerNonAppVisible, mCheckCallerProcessAllowsForeground,
+-                    mCheckCallerProcessInGracePeriod);
++                    mCheckCallerRecentlyHiddenQsDialog, mCheckCallerProcessInGracePeriod);
+         }
+         return evaluateChain(state, basedOnRealCaller, mCheckCallerVisible,
+                 mCheckCallerSdkSandbox, mCheckCallerPcc,
+@@ -1685,7 +1702,8 @@ public class BackgroundActivityStartController {
+                 mCheckCallerDeviceOwner, mCheckCallerAffiliatedProfileOwner,
+                 mCheckCallerCompanionApp, mCheckCallerHasBackgroundPermission,
+                 mCheckCallerHasSawPermission, mCheckCallerHasBgStartAppOp,
+-                mCheckCallerProcessAllowsBackground, mCheckCallerProcessInGracePeriod);
++                mCheckCallerProcessAllowsBackground, mCheckCallerRecentlyHiddenQsDialog,
++                mCheckCallerProcessInGracePeriod);
+     }
+ 
+     interface BalExemptionCheck {
+@@ -2006,6 +2024,20 @@ public class BackgroundActivityStartController {
+     // Don't abort if the callerApp or other processes of that uid are allowed in any way.
+     private final BalExemptionCheck mCheckCallerProcessAllowsBackground =
+             state -> checkProcessAllowsBal(state.mCallerApp, state, BAL_CHECK_BACKGROUND);
++    // Allow a start shortly after the last quick settings tile dialog of the app was hidden.
++    private final BalExemptionCheck mCheckCallerRecentlyHiddenQsDialog = state -> {
++        final boolean appSwitchAllowedOrFg = state.mAppSwitchState == APP_SWITCH_ALLOW
++                || state.mAppSwitchState == APP_SWITCH_FG_ONLY
++                || isHomeApp(state.mCallingUid, state.mCallingPackage);
++        if (appSwitchAllowedOrFg && getService().mActiveUids.hasRecentlyHiddenQsDialog(
++                state.mCallingUid, QS_DIALOG_HIDDEN_GRACE_PERIOD_MS,
++                getService().getLastStopAppSwitchesTime())) {
++            return applyGracePeriodRateLimit(new BalVerdict(BAL_ALLOW_GRACE_PERIOD,
++                    "callingUid recently hid a quick settings tile dialog").allowNewTask()
++                    .suppressGracePeriodDeprecationWarning(), state, false /* isRealCaller */);
++        }
++        return BalVerdict.BLOCK;
++    };
+     private final BalExemptionCheck mCheckCallerProcessInGracePeriodUnlimited =
+             state -> checkProcessAllowsBal(state.mCallerApp, state, BAL_CHECK_GRACE_PERIOD);
+     private final BalExemptionCheck mCheckCallerProcessInGracePeriod =
+@@ -2989,7 +3021,8 @@ public class BackgroundActivityStartController {
+                             (state.mOriginatingPendingIntent != null));
+         }
+ 
+-        if (logIfOnlyAllowedBy(finalVerdict, state, BAL_ALLOW_GRACE_PERIOD)) {
++        if (!finalVerdict.shouldSuppressGracePeriodDeprecationWarning()
++                && logIfOnlyAllowedBy(finalVerdict, state, BAL_ALLOW_GRACE_PERIOD)) {
+             String abortDebugMessage = "Activity start is only allowed by grace period. "
+                     + "This may stop working in the future. "
+                     + "intent: " + state.mIntent;
+diff --git a/services/core/java/com/android/server/wm/MirrorActiveUids.java b/services/core/java/com/android/server/wm/MirrorActiveUids.java
+index 8cee3a6f69747177a991ce571c4c50b2ded1092a..4edea1f2f12f5e70b3af38a72f8128a1a3f8b2cc 100644
+--- a/services/core/java/com/android/server/wm/MirrorActiveUids.java
++++ b/services/core/java/com/android/server/wm/MirrorActiveUids.java
+@@ -17,6 +17,7 @@
+ package com.android.server.wm;
+ 
+ import static android.app.ActivityManager.PROCESS_STATE_NONEXISTENT;
++import static android.view.WindowManager.LayoutParams.TYPE_QS_DIALOG;
+ 
+ import android.app.ActivityManager.ProcessState;
+ import android.os.SystemClock;
+@@ -41,6 +42,10 @@ class MirrorActiveUids {
+     private final SparseArray<SparseIntArray> mNumNonAppVisibleWindowMapByType = new SparseArray();
+     /** Uid -> last wallpaper interaction time (elapsed realtime). */
+     private final SparseLongArray mWallpaperInteractionTimes = new SparseLongArray();
++    /** Uid -> last time a quick settings tile dialog was shown (uptime). */
++    private final SparseLongArray mQsDialogShownTimes = new SparseLongArray();
++    /** Uid -> time the last quick settings tile dialog was hidden (elapsed realtime). */
++    private final SparseLongArray mQsDialogHiddenTimes = new SparseLongArray();
+ 
+     synchronized void onUidActive(int uid, int procState) {
+         mUidStates.put(uid, procState);
+@@ -64,7 +69,18 @@ class MirrorActiveUids {
+     /** Called when the surface of non-application (exclude toast) window is shown or hidden. */
+     synchronized void onNonAppSurfaceVisibilityChanged(int uid, int type, boolean visible) {
+         updateCount(uid, visible, mNumNonAppVisibleWindowMap);
+-        updateCount(uid, visible, getNumNonAppVisibleWindowMapByType(type));
++        final SparseIntArray visibleWindowsOfType = getNumNonAppVisibleWindowMapByType(type);
++        final int previousCount = visibleWindowsOfType.get(uid);
++        updateCount(uid, visible, visibleWindowsOfType);
++        if (type != TYPE_QS_DIALOG) {
++            return;
++        }
++        if (visible) {
++            mQsDialogShownTimes.put(uid, SystemClock.uptimeMillis());
++            mQsDialogHiddenTimes.delete(uid);
++        } else if (previousCount > 0 && visibleWindowsOfType.get(uid) == 0) {
++            mQsDialogHiddenTimes.put(uid, SystemClock.elapsedRealtime());
++        }
+     }
+ 
+     private SparseIntArray getNumNonAppVisibleWindowMapByType(int type) {
+@@ -126,6 +142,20 @@ class MirrorActiveUids {
+         pw.println("]");
+     }
+ 
++    /**
++     * Returns {@code true} if the last quick settings tile dialog of the uid was hidden less than
++     * {@code timeoutMs} ago and was shown after {@code lastStopAppSwitchesTime} (uptime).
++     */
++    synchronized boolean hasRecentlyHiddenQsDialog(int uid, long timeoutMs,
++            long lastStopAppSwitchesTime) {
++        final long hiddenTime = mQsDialogHiddenTimes.get(uid, 0);
++        if (hiddenTime <= 0 || mQsDialogShownTimes.get(uid, 0) <= lastStopAppSwitchesTime) {
++            return false;
++        }
++        final long now = SystemClock.elapsedRealtime();
++        return now >= hiddenTime && now - hiddenTime < timeoutMs;
++    }
++
+     synchronized void onWallpaperInteraction(int uid) {
+         mWallpaperInteractionTimes.put(uid, SystemClock.elapsedRealtime());
+     }
+diff --git a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
+index 945282224f7d15f651149b6ba048376738500cc2..f24b1162ed25861c01ea6a8154e1e37f39ed3b35 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/BackgroundActivityStartControllerExemptionTests.java
+@@ -31,6 +31,7 @@ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_AFFILIATED_PROFILE_OWNER;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_PERSISTENT_SYSTEM_PROCESS;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_FOREGROUND;
++import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_GRACE_PERIOD;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_NON_APP_VISIBLE_WINDOW;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_VISIBLE_SYSTEM_WINDOW;
+ import static com.android.server.wm.BackgroundActivityStartController.BAL_ALLOW_PERMISSION;
+@@ -56,6 +57,7 @@ import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.content.pm.PackageManagerInternal;
++import android.os.SystemClock;
+ import android.os.UserHandle;
+ import android.platform.test.annotations.Presubmit;
+ import android.platform.test.flag.junit.CheckFlagsRule;
+@@ -520,6 +522,47 @@ public class BackgroundActivityStartControllerExemptionTests {
+                 BAL_ALLOW_NON_APP_VISIBLE_WINDOW);
+     }
+ 
++    @Test
++    public void testCaller_quickSettingsDialogJustHidden_allowed() {
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_1,
++                WindowManager.LayoutParams.TYPE_QS_DIALOG, true);
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_1,
++                WindowManager.LayoutParams.TYPE_QS_DIALOG, false);
++
++        assertThat(checkCallerAfterQuickSettingsDialog().getCode())
++                .isEqualTo(BAL_ALLOW_GRACE_PERIOD);
++    }
++
++    @Test
++    public void testCaller_quickSettingsDialogHiddenAfterHomePressed_blocked() {
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_1,
++                WindowManager.LayoutParams.TYPE_QS_DIALOG, true);
++        when(mService.getLastStopAppSwitchesTime()).thenReturn(SystemClock.uptimeMillis());
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_1,
++                WindowManager.LayoutParams.TYPE_QS_DIALOG, false);
++
++        assertThat(checkCallerAfterQuickSettingsDialog().getCode()).isEqualTo(BAL_BLOCK);
++    }
++
++    @Test
++    public void testCaller_otherWindowJustHidden_blocked() {
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_1,
++                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, true);
++        mActiveUids.onNonAppSurfaceVisibilityChanged(REGULAR_UID_1,
++                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, false);
++
++        assertThat(checkCallerAfterQuickSettingsDialog().getCode()).isEqualTo(BAL_BLOCK);
++    }
++
++    private BalVerdict checkCallerAfterQuickSettingsDialog() {
++        when(mService.getBalAppSwitchesState()).thenReturn(APP_SWITCH_ALLOW);
++        BackgroundActivityStartController.BalState balState = mController.new BalState(
++                REGULAR_UID_1, REGULAR_PID_1, REGULAR_PACKAGE_1, REGULAR_UID_2, REGULAR_PID_2,
++                mCallerApp, mPendingIntentRecord, false /* allowBalExemptionForSystemProcess */,
++                mResultRecord, TEST_INTENT, mCheckedOptions);
++        return mController.checkBackgroundActivityStartAllowedByCaller(balState);
++    }
++
+     @Test
+     public void testCaller_appHasVisibleWallpaper_blockedWithoutInteraction() {
+         int callingUid = REGULAR_UID_1;
