@@ -8661,8 +8661,8 @@
       "kind": "fix",
       "files": {
         "libs/gui/BLASTBufferQueue.cpp": [
-          "100644 3560d1f11783d3c5c87c86f8e47a44285a638fd6",
-          "100644 3b8034342f9661d3281e0ec732f188bd6cb5cf6b"
+          "100644 82909544ea5e0b994e511600910c405cbe78b8a4",
+          "100644 eb807a327bc00e8db626282d4b3b709a9da32248"
         ],
         "libs/gui/SurfaceComposerClient.cpp": [
           "100644 84be4dcf68d03152756b862608b2c016a25fc48b",
